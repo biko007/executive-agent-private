@@ -451,3 +451,14 @@ describe('4a: Kostendeckel je Lauf und Zuordnungsfragen', () => {
     expect(zuordnungsFragen([v({ kurz: 'Mieter Huber' })] as any, (t) => t.replace('Huber', '[Mieter]'))[0].kurz).toBe('Mieter [Mieter]');
   });
 });
+
+describe('vorgangsFrist mit eigenen Fristen', () => {
+  test('offene Owner-Frist bleibt, wenn Element-Fristen abgelaufen sind (v-02785f44)', async () => {
+    const { vorgangsFrist } = await import('../lauf.js');
+    const el: any = { bewertung: { bis: '2026-11-09', fakten: { fristen: [] } } };
+    expect(vorgangsFrist([el], '2026-11-13T08:00:00Z')).toEqual({ frist: null, fristAbgelaufen: '2026-11-09' });
+    expect(vorgangsFrist([el], '2026-11-13T08:00:00Z', [{ termin: '2026-11-20' }, { termin: '2026-11-11', erledigt: '2026-11-09' }]))
+      .toEqual({ frist: '2026-11-20', fristAbgelaufen: null });
+    expect(vorgangsFrist([el], '2026-11-13T08:00:00Z', [{ termin: '2026-11-21' }, { termin: '2026-12-06' }]).frist).toBe('2026-11-21');
+  });
+});

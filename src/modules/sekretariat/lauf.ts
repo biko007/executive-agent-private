@@ -70,6 +70,8 @@ export interface Vorgang {
   /** Nächste Frist in der Zukunft; liegt keine mehr vor, steht die letzte vergangene in `fristAbgelaufen`. */
   frist: string | null;
   fristAbgelaufen?: string | null;
+  /** Von Owner/cc gesetzte Fristen (Korrektur, Fristabgleich); offene zählen für `frist` mit. */
+  fristen?: Array<{ termin: string; erledigt?: string }>;
   vorschlag: Vorschlag;
   naechsterSchritt: string;
   begruendung: string;
@@ -192,9 +194,12 @@ export function vorgangPerThread(e: Element, s: Speicher): string | null {
  * als „abgelaufen – prüfen" geführt (Chat-Review 27.10.2026: 31.12.2024,
  * 24.09.2025 standen als Frist).
  */
-export function vorgangsFrist(elemente: Array<ElementStand | undefined>, jetztIso: string): { frist: string | null; fristAbgelaufen: string | null } {
+export function vorgangsFrist(elemente: Array<ElementStand | undefined>, jetztIso: string,
+  eigene: Vorgang['fristen'] = []): { frist: string | null; fristAbgelaufen: string | null } {
   const heute = jetztIso.slice(0, 10);
-  const alle = elemente.flatMap((st) => st?.bewertung ? [st.bewertung.bis, ...st.bewertung.fakten.fristen.map((f) => f.datum)] : [])
+  /* Offene Owner-/cc-Fristen zählen mit: ein neues Element darf sie nicht verdrängen (v-02785f44, 10.11.2026). */
+  const offen = (Array.isArray(eigene) ? eigene : []).filter((f) => f && !f.erledigt).map((f) => f.termin?.slice(0, 10));
+  const alle = [...elemente.flatMap((st) => st?.bewertung ? [st.bewertung.bis, ...st.bewertung.fakten.fristen.map((f) => f.datum)] : []), ...offen]
     .filter((x): x is string => !!x).sort();
   const kuenftig = alle.filter((d) => d >= heute);
   return { frist: kuenftig[0] ?? null, fristAbgelaufen: kuenftig.length ? null : alle[alle.length - 1] ?? null };
@@ -365,7 +370,7 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
     if (b.relevant && e.datum >= juengstes) {
       v.vorschlag = b.vorschlag; v.naechsterSchritt = b.naechsterSchritt; v.begruendung = b.begruendung;
     }
-    Object.assign(v, vorgangsFrist(v.elemente.map((k) => (k === e.kennung ? { ...st, bewertung: b } : s.elemente[k])), zeit));
+    Object.assign(v, vorgangsFrist(v.elemente.map((k) => (k === e.kennung ? { ...st, bewertung: b } : s.elemente[k])), zeit, v.fristen));
     if (!v.objekt && b.objekt) v.objekt = b.objekt;
     Object.assign(st, { status: 'vorschlag', vorgang: v.kennung, wartend: undefined });
     st.kette.vorschlag = zeit;

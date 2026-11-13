@@ -25,7 +25,7 @@ export function vorgangsZeilen(vorgaenge: Vorgang[], elemente: Record<string, El
 { zeilen: Array<{ v: Vorgang; el: ElementStand[] }>; kenntnis: number } {
   /* Frist immer frisch aus den Elementen: eine gestern gültige Frist ist heute abgelaufen. */
   const zeilen = vorgaenge.filter((v) => v.vorschlag !== 'f' && v.status !== 'erledigt' && v.status !== 'abgelegt')
-    .map((v) => ({ v: { ...v, ...vorgangsFrist(v.elemente.map((k) => elemente[k]), jetzt.toISOString()) }, el: v.elemente.map((k) => elemente[k]).filter(Boolean) }))
+    .map((v) => ({ v: { ...v, ...vorgangsFrist(v.elemente.map((k) => elemente[k]), jetzt.toISOString(), v.fristen) }, el: v.elemente.map((k) => elemente[k]).filter(Boolean) }))
     .sort((a, b) => (a.v.frist ?? '9999').localeCompare(b.v.frist ?? '9999') || b.v.aktualisiert.localeCompare(a.v.aktualisiert));
   return { zeilen, kenntnis: vorgaenge.filter((v) => v.vorschlag === 'f' && v.status !== 'erledigt').length };
 }
