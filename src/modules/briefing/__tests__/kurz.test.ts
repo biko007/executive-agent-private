@@ -10,7 +10,7 @@ import { describe, test, expect } from 'bun:test';
 import {
   RUBRIK, alsTelegramHtml, abendZeilen,
   morgenKurzZeilen, abendKurzZeilen, handelnAbschnitt, zuordnungKurz, ccHeuteZeilen,
-  zeilenZahl, etappenAm, ccLoginKurz, bankingHandlungZeilen, istNkFrist, istInfoFrist,
+  zeilenZahl, etappenAm, ccLoginKurz, bankingHandlungZeilen, istNkFrist, istInfoFrist, istCcFrist,
   HANDELN_ZEILEN_MAX, FRISTEN_URL, DASHBOARD_URL, MORGEN_ZEILEN_ZIEL, ABEND_ZEILEN_ZIEL,
 } from '../index.js';
 import type { HandelnFrist, MorgenKurzDaten, AbendKurzDaten, CcReport, NkFrist, VorbriefingStand } from '../index.js';
@@ -119,7 +119,8 @@ describe('Kurzfassung Morgen', () => {
     const t = h.join('\n');
     // privat, Fuhrpark, ZZ5 (kein Mietobjekt) bleiben einzeln
     expect(h).toContain('• Fuhrpark — ⛵ Boot Versicherung: morgen (16.11.)');
-    expect(h).toContain('• privat — Banking-Prüfung: Kontoeingang 25 € Helly Hansen: morgen (16.11.)');
+    // cc-Prüffrist (Banking-Prüfung) erscheint nicht (Nachtrag 3)
+    expect(t).not.toContain('Helly Hansen');
     expect(h).toContain('• ZZ5 — ZZ5 Soletausch 19.11.: Zugang Zelterweg und Uhrzeit geklärt?: übermorgen (17.11.)');
     // Mietobjekte MG24/N24/S28/I83: keine Einzelzeile, eine NK-Zeile
     expect(t).not.toMatch(/Grundsteuer|Hausgeld|Angebot Dach|Alte Mahnung/);
@@ -147,6 +148,22 @@ describe('Kurzfassung Morgen', () => {
     expect(istInfoFrist('Info: Fertigstellung')).toBe(true);
     expect(istInfoFrist('Informationspflicht Mieter')).toBe(false);
     expect(handelnAbschnitt([{ bereich: 'privat', titel: 'Info: x', termin: '2026-11-15', tage: 0 }], [])).toEqual([]);
+  });
+  test('nur Owner-Handlungen: cc-Prüffristen raus, „Owner …" bleibt (Nachtrag 3)', () => {
+    const h = handelnAbschnitt([
+      { bereich: 'privat', titel: 'Banking-Prüfung: Eingang Gutschrift G1965 (1.665,99 €) und Erstattung F3000', termin: '2026-11-16', tage: 0 },
+      { bereich: 'privat', titel: 'AGI Summit: Eingang Erstattung 249 USD (02.11.) auf …9023 prüfen; Beleg weitergeleitet?', termin: '2026-11-16', tage: 0 },
+      { bereich: 'privat', titel: 'Owner lädt Oktober-Statement im IB-Portal und legt es ab', termin: '2026-11-16', tage: 0 },
+      { bereich: 'privat', titel: 'Owner an hbc: Fragebogen, Fotos, Bankverbindung; Kontoeingang später prüfen', termin: '2026-11-16', tage: 0 },
+      { bereich: 'Fuhrpark', titel: '🚗 Tesla Model 3 TÜV', termin: '2026-10-28', tage: -18 },
+    ], []);
+    const t = h.join('\n');
+    expect(t).not.toMatch(/G1965|AGI Summit/);
+    expect(t).toContain('Owner lädt Oktober-Statement');
+    expect(t).toContain('Owner an hbc');
+    expect(t).toContain('Tesla Model 3 TÜV: 18 Tg. überfällig');
+    expect(istCcFrist('Banking-Prüfung: Kontoeingang 25 € Helly Hansen')).toBe(true);
+    expect(istCcFrist('ZZ5 Soletausch 19.11.: Zugang Zelterweg und Uhrzeit geklärt?')).toBe(false);
   });
   test('max. 5 Einzelzeilen + Zähler bleibt', () => {
     const viele = Array.from({ length: 8 }, (_, i) => ({ bereich: 'privat', titel: `Frist ${i}`, termin: '2026-11-15', tage: 0 }));

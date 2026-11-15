@@ -2265,7 +2265,8 @@ export default function (api: any) {
     const kurzZeilen = morgenKurzZeilen({
       datumKurz: datumKurzTag(kurzTag),
       zustellung: eintrag ? zustellText(eintrag) : undefined,
-      ort: `${locLabel}${ortszeitHinweis(ortsZone, now)}`,
+      // Zone wie im Kopf (Reiseplan), nicht die GPS-Zone — sonst wechselt „MEZ −8/−9" (Nachtrag 3)
+      ort: `${locLabel}${ortszeitHinweis(kurzZone, now)}`,
       sonne: { auf: astro.sunrise, unter: astro.sunset },
       wetter: weatherResult ? {
         jetztTemp: weatherResult.currentTemp, jetztText: weatherResult.currentDesc,

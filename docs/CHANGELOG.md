@@ -37,6 +37,9 @@ Nachtrag 2 (22:50) — „Jetzt handeln“ ohne NK und Info: Fristen aus dem NK-
 eine Zählerzeile „🏠 NK: n offen (m überfällig) → Tagesübersicht“; Info-/Hinweis-Fristen
 (`istInfoFrist`) nie. ZZ5 und privat bleiben einzeln.
 
+Nachtrag 3 (23:25) — nur Owner-Handlungen: cc-Prüffristen („Banking-Prüfung …“, „Eingang … prüfen“,
+`istCcFrist`) nicht in Telegram; 📍-Zeile morgens und abends mit der Zone des Reiseplans (nicht GPS).
+
 ## Stand 2026-11-03 — Sekretariat: sprechende Kurzbezeichnungen statt v-Kennungen
 
 Owner-Anweisung 03.11.2026 21:53. Jeder Vorgang trägt `kurz` (`<Objekt>-<Thema>-<Gegenüber>`, ohne

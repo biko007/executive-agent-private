@@ -81,6 +81,18 @@ export function istNkFrist(f: Pick<HandelnFrist, 'bereich' | 'titel'>): boolean 
   return objekte.some(o => NK_OBJEKTE.includes(o)) || NK_STICHWORTE.test(`${f.bereich} ${f.titel}`);
 }
 
+/**
+ * Prüffrist, die cc ausführt („Banking-Prüfung: …", „Kontoeingang … prüfen") —
+ * kein Owner-Handeln, läuft im Hintergrund und in der Vollfassung weiter
+ * (Nachtrag 3, 15.11.2026 23:25). Was mit „Owner" beginnt, bleibt immer.
+ * Ein Feld „verantwortlich" haben die Sekretariat-Fristen nicht, deshalb die Textregel.
+ */
+export function istCcFrist(titel: string): boolean {
+  const t = String(titel || '');
+  if (/^\s*Owner\b/i.test(t)) return false;
+  return /^\s*Banking-Prüfung\b/i.test(t) || /\b(Konto)?[Ee]ingang\b[^;]{0,80}\bprüfen\b/.test(t);
+}
+
 /** Reine Info-Frist („Info: Fertigstellung …", „Hinweis – …") — kein Handlungsbedarf, nur Vollfassung. */
 export function istInfoFrist(titel: string): boolean {
   return /^\s*(Info|Hinweis)\b\s*[:\-–]/i.test(String(titel || ''));
@@ -162,7 +174,8 @@ export function handelnZeile(f: HandelnFrist): string {
 export function handelnAbschnitt(fristen: HandelnFrist[], ausfall: string[]): string[] {
   const rang = (f: HandelnFrist) => (f.veraltet ? 3 : f.tage === 0 ? 0 : f.tage < 0 ? 1 : 2);
   /* NK nie einzeln, Info nie (Owner-Vorgabe 15.11.2026: NK-Timelines nur als Link). */
-  const imFenster = fristen.filter(f => f.tage <= HANDELN_TAGE && !istInfoFrist(f.titel));
+  /* Nur Owner-Handlungen: Info- und cc-Prüffristen nie (Nachträge 2 und 3). */
+  const imFenster = fristen.filter(f => f.tage <= HANDELN_TAGE && !istInfoFrist(f.titel) && !istCcFrist(f.titel));
   const nk = imFenster.filter(f => f.nk || istNkFrist(f));
   const faellig = imFenster.filter(f => !(f.nk || istNkFrist(f)))
     .sort((a, b) => rang(a) - rang(b) || (a.tage < 0 && b.tage < 0 ? b.tage - a.tage : a.tage - b.tage)

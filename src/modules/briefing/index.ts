@@ -59,7 +59,7 @@ export {
   HANDELN_TAGE, HANDELN_ZEILEN_MAX, ZUORDNUNG_KURZ_MAX, TERMINE_KURZ_MAX, CC_LOGIN_WARN_TAGE,
   MORGEN_ZEILEN_ZIEL, ABEND_ZEILEN_ZIEL, DASHBOARD_URL, FRISTEN_URL, BANKING_URL,
   handelnZeile, handelnAbschnitt, zuordnungKurz, morgenKurzZeilen, abendKurzZeilen, ccHeuteZeilen,
-  zeilenZahl, etappenAm, ccLoginKurz, istNkFrist, istInfoFrist, NK_OBJEKTE,
+  zeilenZahl, etappenAm, ccLoginKurz, istNkFrist, istInfoFrist, istCcFrist, NK_OBJEKTE,
 } from './kurz.js';
 export type { KurzTermin, KurzEtappe, HandelnFrist, KurzWetter, MorgenKurzDaten, AbendKurzDaten } from './kurz.js';
 
