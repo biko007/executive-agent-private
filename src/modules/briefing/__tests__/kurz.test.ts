@@ -10,7 +10,7 @@ import { describe, test, expect } from 'bun:test';
 import {
   RUBRIK, alsTelegramHtml, abendZeilen,
   morgenKurzZeilen, abendKurzZeilen, handelnAbschnitt, zuordnungKurz, ccHeuteZeilen,
-  zeilenZahl, etappenAm, ccLoginKurz, bankingHandlungZeilen,
+  zeilenZahl, etappenAm, ccLoginKurz, bankingHandlungZeilen, istNkFrist, istInfoFrist,
   HANDELN_ZEILEN_MAX, FRISTEN_URL, DASHBOARD_URL, MORGEN_ZEILEN_ZIEL, ABEND_ZEILEN_ZIEL,
 } from '../index.js';
 import type { HandelnFrist, MorgenKurzDaten, AbendKurzDaten, CcReport, NkFrist, VorbriefingStand } from '../index.js';
@@ -114,17 +114,45 @@ describe('Kurzfassung Morgen', () => {
     expect(text).not.toContain('Panamera TÜV');              // 106 Tage
     expect(text).not.toContain('Abholtermin Porsche');       // 5 Tage
   });
-  test('Jetzt handeln: heute, überfällig, ≤ 2 Tage; max. 5 + Zähler mit Link', () => {
+  test('Jetzt handeln: NK nie einzeln, nur Zählerzeile mit Link (Nachtrag 22:50)', () => {
     const h = handelnAbschnitt(FRISTEN, []);
-    const einzeln = h.filter(z => /^(🔴|⚠️|•) /.test(z));
-    expect(einzeln.length).toBe(HANDELN_ZEILEN_MAX);
-    expect(h[2]).toBe('⚠️ S28 — Grundsteuer Q4: heute');
-    expect(h).toContain('🔴 MG24 — Angebot Dach Antwort: 3 Tg. überfällig → Freigabe Vorgang MG24-Dach-Angebot');
-    expect(h).toContain('🔴 I83 — Hausgeld-Abrechnung Antwort Verwaltung: 5 Tg. überfällig');
-    // 7 fällige (heute 1, überfällig 3, ≤ 2 Tage 3) → 2 weitere
-    expect(h[h.length - 1]).toBe(`+ 2 weitere → ${FRISTEN_URL}`);
+    const t = h.join('\n');
+    // privat, Fuhrpark, ZZ5 (kein Mietobjekt) bleiben einzeln
+    expect(h).toContain('• Fuhrpark — ⛵ Boot Versicherung: morgen (16.11.)');
+    expect(h).toContain('• privat — Banking-Prüfung: Kontoeingang 25 € Helly Hansen: morgen (16.11.)');
+    expect(h).toContain('• ZZ5 — ZZ5 Soletausch 19.11.: Zugang Zelterweg und Uhrzeit geklärt?: übermorgen (17.11.)');
+    // Mietobjekte MG24/N24/S28/I83: keine Einzelzeile, eine NK-Zeile
+    expect(t).not.toMatch(/Grundsteuer|Hausgeld|Angebot Dach|Alte Mahnung/);
+    expect(h[h.length - 1]).toBe(`🏠 NK: 4 offen (3 überfällig) → ${FRISTEN_URL}`);
     expect(FRISTEN_URL).toBe('https://app.bikobickel.de/dashboard/?tab=heute');
-    expect(h.join('\n')).not.toContain('Nachfass');
+    expect(t).not.toContain('Nachfass');
+  });
+  test('NK-Tageslauf-Fristen (nk: true) und NK-Stichworte zählen als NK', () => {
+    const h = handelnAbschnitt([
+      { bereich: 'ZZ5', titel: 'Wartung Wärmepumpe', termin: '2026-11-15', tage: 0, nk: true },
+      { bereich: 'abc-raum', titel: 'SWT EEG-Abrechnung prüfen', termin: '2026-11-14', tage: -1 },
+      { bereich: 'privat', titel: 'Casameta-Eingabe korrigieren', termin: '2026-11-16', tage: 1 },
+    ], []);
+    expect(h).toEqual(['', `${RUBRIK}⚡ Jetzt handeln`, `🏠 NK: 3 offen (1 überfällig) → ${FRISTEN_URL}`]);
+    expect(istNkFrist({ bereich: 'N24/MG24', titel: 'x' })).toBe(true);
+    expect(istNkFrist({ bereich: 'ZZ5', titel: 'Soletausch' })).toBe(false);
+  });
+  test('Info-Fristen nie in Jetzt handeln; ohne NK keine NK-Zeile', () => {
+    const h = handelnAbschnitt([
+      { bereich: 'privat', titel: 'Info: Fertigstellung Panamera TUT-ZZ 2E (13.11. 15:00)', termin: '2026-11-13', tage: -2 },
+      { bereich: 'privat', titel: 'Hinweis – Paket kommt', termin: '2026-11-15', tage: 0 },
+      { bereich: 'privat', titel: 'Abholtermin Porsche', termin: '2026-11-16', tage: 1 },
+    ], []);
+    expect(h).toEqual(['', `${RUBRIK}⚡ Jetzt handeln`, '• privat — Abholtermin Porsche: morgen (16.11.)']);
+    expect(istInfoFrist('Info: Fertigstellung')).toBe(true);
+    expect(istInfoFrist('Informationspflicht Mieter')).toBe(false);
+    expect(handelnAbschnitt([{ bereich: 'privat', titel: 'Info: x', termin: '2026-11-15', tage: 0 }], [])).toEqual([]);
+  });
+  test('max. 5 Einzelzeilen + Zähler bleibt', () => {
+    const viele = Array.from({ length: 8 }, (_, i) => ({ bereich: 'privat', titel: `Frist ${i}`, termin: '2026-11-15', tage: 0 }));
+    const h = handelnAbschnitt(viele, []);
+    expect(h.filter(z => z.startsWith('⚠️ ')).length).toBe(HANDELN_ZEILEN_MAX);
+    expect(h[h.length - 1]).toBe(`+ 3 weitere → ${FRISTEN_URL}`);
   });
   test('Zuordnungsfragen mit Freigabewort; Quellenausfall nur als eine Zeile', () => {
     expect(text).toContain('• I83-Kaution-Doris: Entwurf – Korrektur Kaution an Doris → Freigabe Vorgang I83-Kaution-Doris');

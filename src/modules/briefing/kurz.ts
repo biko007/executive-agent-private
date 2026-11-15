@@ -62,6 +62,28 @@ export interface HandelnFrist {
   freigabe?: string;
   /** lange überfällig und unbearbeitet — rückt ans Ende */
   veraltet?: boolean;
+  /** NK-/Objektfrist: erscheint nie einzeln, nur in der Zählerzeile „🏠 NK" (Nachtrag 15.11.2026 22:50) */
+  nk?: boolean;
+}
+
+/**
+ * Mietobjekte, deren Fristen Nebenkosten-/Objektverwaltung sind (Kürzel laut
+ * PROJECT_OVERLAY.md). ZZ5 und „privat" gehören nicht dazu: Sie bleiben
+ * einzeln unter „Jetzt handeln".
+ */
+export const NK_OBJEKTE = ['MG24', 'N24', 'L19', 'S28', 'I83', 'D4'];
+/** Stichworte für NK-Themen ohne Mietobjekt-Kürzel (z. B. abc-raum/N24 SWT-EEG). */
+const NK_STICHWORTE = /\b(NK|Nebenkosten|Casameta|energiekonzept|EEG|SWT)\b/i;
+
+/** Sekretariat-Frist eines Mietobjekts oder mit NK-Stichwort? (NK-Tageslauf-Fristen setzt der Aufrufer selbst auf nk.) */
+export function istNkFrist(f: Pick<HandelnFrist, 'bereich' | 'titel'>): boolean {
+  const objekte = String(f.bereich || '').toUpperCase().split(/[\/,\s]+/);
+  return objekte.some(o => NK_OBJEKTE.includes(o)) || NK_STICHWORTE.test(`${f.bereich} ${f.titel}`);
+}
+
+/** Reine Info-Frist („Info: Fertigstellung …", „Hinweis – …") — kein Handlungsbedarf, nur Vollfassung. */
+export function istInfoFrist(titel: string): boolean {
+  return /^\s*(Info|Hinweis)\b\s*[:\-–]/i.test(String(titel || ''));
 }
 
 export interface KurzWetter {
@@ -139,12 +161,19 @@ export function handelnZeile(f: HandelnFrist): string {
  */
 export function handelnAbschnitt(fristen: HandelnFrist[], ausfall: string[]): string[] {
   const rang = (f: HandelnFrist) => (f.veraltet ? 3 : f.tage === 0 ? 0 : f.tage < 0 ? 1 : 2);
-  const faellig = fristen.filter(f => f.tage <= HANDELN_TAGE)
+  /* NK nie einzeln, Info nie (Owner-Vorgabe 15.11.2026: NK-Timelines nur als Link). */
+  const imFenster = fristen.filter(f => f.tage <= HANDELN_TAGE && !istInfoFrist(f.titel));
+  const nk = imFenster.filter(f => f.nk || istNkFrist(f));
+  const faellig = imFenster.filter(f => !(f.nk || istNkFrist(f)))
     .sort((a, b) => rang(a) - rang(b) || (a.tage < 0 && b.tage < 0 ? b.tage - a.tage : a.tage - b.tage)
       || a.bereich.localeCompare(b.bereich));
   const zeilen = faellig.slice(0, HANDELN_ZEILEN_MAX).map(handelnZeile);
   const mehr = faellig.length - HANDELN_ZEILEN_MAX;
   if (mehr > 0) zeilen.push(`+ ${mehr} weitere → ${FRISTEN_URL}`);
+  if (nk.length) {
+    const ueber = nk.filter(f => f.tage < 0).length;
+    zeilen.push(`🏠 NK: ${nk.length} offen${ueber ? ` (${ueber} überfällig)` : ''} → ${FRISTEN_URL}`);
+  }
   if (ausfall.length) zeilen.push(ausfallZeile(ausfall.join(', ')));
   if (!zeilen.length) return [];
   return ['', `${RUBRIK}⚡ Jetzt handeln`, ...zeilen];

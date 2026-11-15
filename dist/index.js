@@ -1486,8 +1486,9 @@ export default function (api) {
         const fristen = [];
         const ausfall = [];
         if (rNk.status === 'fulfilled') {
+            // Alles aus dem NK-Tageslauf (NK-Pflichten, Objektfristen) ist NK: nur als Zählerzeile (15.11.2026 22:50)
             for (const f of rNk.value)
-                fristen.push({ bereich: f.objekt, titel: f.bezeichnung, termin: f.termin, tage: f.tage, veraltet: f.veraltet });
+                fristen.push({ bereich: f.objekt, titel: f.bezeichnung, termin: f.termin, tage: f.tage, veraltet: f.veraltet, nk: true });
         }
         else
             ausfall.push('NK-Fristen');

@@ -32,6 +32,11 @@ alle 5 min `--nach-plan` (−15 bis −3 min). NK-Tageslauf berücksichtigt das 
 Hinweis: Der GPS-Standort aus /location bleibt Grundlage für Wetter und Sonne (f17b30d); für den
 Sendezeitpunkt taugt er nicht, weil er den Ort von morgen früh nicht kennt.
 
+Nachtrag 2 (22:50) — „Jetzt handeln“ ohne NK und Info: Fristen aus dem NK-Tageslauf, von Mietobjekten
+(`NK_OBJEKTE`) und mit NK-Stichwort (Casameta, energiekonzept, EEG, SWT, NK) erscheinen nur noch als
+eine Zählerzeile „🏠 NK: n offen (m überfällig) → Tagesübersicht“; Info-/Hinweis-Fristen
+(`istInfoFrist`) nie. ZZ5 und privat bleiben einzeln.
+
 ## Stand 2026-11-03 — Sekretariat: sprechende Kurzbezeichnungen statt v-Kennungen
 
 Owner-Anweisung 03.11.2026 21:53. Jeder Vorgang trägt `kurz` (`<Objekt>-<Thema>-<Gegenüber>`, ohne

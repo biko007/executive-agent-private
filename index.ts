@@ -1715,7 +1715,8 @@ export default function (api: any) {
     const fristen: HandelnFrist[] = [];
     const ausfall: string[] = [];
     if (rNk.status === 'fulfilled') {
-      for (const f of rNk.value) fristen.push({ bereich: f.objekt, titel: f.bezeichnung, termin: f.termin, tage: f.tage, veraltet: f.veraltet });
+      // Alles aus dem NK-Tageslauf (NK-Pflichten, Objektfristen) ist NK: nur als Zählerzeile (15.11.2026 22:50)
+      for (const f of rNk.value) fristen.push({ bereich: f.objekt, titel: f.bezeichnung, termin: f.termin, tage: f.tage, veraltet: f.veraltet, nk: true });
     } else ausfall.push('NK-Fristen');
     if (rFp.status === 'fulfilled') {
       for (const w of rFp.value as any[]) {
