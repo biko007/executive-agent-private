@@ -76,6 +76,8 @@ export interface KurzWetter {
 export interface MorgenKurzDaten {
   /** „So 15.11." */
   datumKurz: string;
+  /** Zustellzeit „07:00 San Francisco (16:00 Berlin)" aus dem Ortszeit-Zeitplan */
+  zustellung?: string;
   /** „Vancouver (Ortszeit, MEZ −9 h)" */
   ort: string;
   sonne: { auf: string; unter: string } | null;
@@ -100,6 +102,7 @@ export interface MorgenKurzDaten {
 
 export interface AbendKurzDaten {
   datumKurz: string;
+  zustellung?: string;
   ort: string;
   termineMorgen: KurzTermin[] | null;
   etappenMorgen: KurzEtappe[];
@@ -191,7 +194,7 @@ function fussZeilen(ccLogin: string | null): string[] {
 /* ── Morgen und Abend ────────────────────────────────────────────────────── */
 
 export function morgenKurzZeilen(d: MorgenKurzDaten): string[] {
-  const zeilen = [`${RUBRIK}☀️ Morgenbriefing ${d.datumKurz}`];
+  const zeilen = [`${RUBRIK}☀️ Morgenbriefing ${d.datumKurz}${d.zustellung ? ` · ${d.zustellung}` : ''}`];
   zeilen.push(`📍 ${d.ort}${d.sonne ? ` · 🌅 ${d.sonne.auf} 🌇 ${d.sonne.unter}` : ''}`);
   zeilen.push(wetterZeile(d.wetter));
 
@@ -227,7 +230,7 @@ export function ccHeuteZeilen(reports: CcReport[] | null): string[] {
 }
 
 export function abendKurzZeilen(d: AbendKurzDaten): string[] {
-  const zeilen = [`${RUBRIK}🌙 Abendbriefing ${d.datumKurz}`, `📍 ${d.ort}`];
+  const zeilen = [`${RUBRIK}🌙 Abendbriefing ${d.datumKurz}${d.zustellung ? ` · ${d.zustellung}` : ''}`, `📍 ${d.ort}`];
   zeilen.push(...tagAbschnitt('📆 Morgen', d.termineMorgen, d.etappenMorgen));
   zeilen.push(...handelnAbschnitt(d.fristen, d.fristAusfall));
   /* Quellenausfälle der Vorlauf-Suche meldet nur das Morgenbriefing (einmal täglich). */

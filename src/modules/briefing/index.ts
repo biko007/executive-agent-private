@@ -27,7 +27,7 @@ export type {
   CcLoginStand, VorbriefingStand,
 } from './abschnitte.js';
 
-export { naechsteAktion, minutenVon, NACHHOL_MINUTEN, NACHHOL_FENSTER_MINUTEN, MAX_VERSUCHE } from './planer.js';
+export { naechsteAktion, aktionNachVerspaetung, minutenVon, NACHHOL_MINUTEN, NACHHOL_FENSTER_MINUTEN, MAX_VERSUCHE } from './planer.js';
 export type { Aktion, Tagesstand } from './planer.js';
 
 export {
@@ -46,7 +46,7 @@ export {
   ERLEDIGT_DATEI, ladeErledigt, vermerkeErledigt, leseOffeneCcReports, pruefeOffeneAktionen,
   yahooPostfachStand, postfaecherVereint, leseVorbriefing, VORBRIEFING_DATEI,
   leseSekretariatFristen, SEKRETARIAT_VORGAENGE, SEKRETARIAT_VORLAUF_TAGE, leseFristenErledigt,
-  leseCcLoginStand, leseReiseSegmente, leseBankingHandlung, bankingHandlungZeilen, WOCHENCHECK_STAND, UNKLAR_ANZEIGE_STUNDEN,
+  leseCcLoginStand, leseReiseSegmente, leseReiseFluege, leseBankingHandlung, bankingHandlungZeilen, WOCHENCHECK_STAND, UNKLAR_ANZEIGE_STUNDEN,
 } from './quellen.js';
 export type { ErledigtEintrag, PostfachStand, ImapLesend } from './quellen.js';
 
@@ -62,5 +62,12 @@ export {
   zeilenZahl, etappenAm, ccLoginKurz,
 } from './kurz.js';
 export type { KurzTermin, KurzEtappe, HandelnFrist, KurzWetter, MorgenKurzDaten, AbendKurzDaten } from './kurz.js';
+
+export {
+  HEIMAT, VORLAUF_MINUTEN, VORLAUF_SPAETESTENS_MINUTEN, ZEITPLAN_DATEI, ZEITPLAN_ALT_STUNDEN,
+  reiseFluege, aufenthalt, planEintrag, tagesplan, faelligerEintrag, faelligerVorlauf, zustellText, planZeile, ortsZoneVon,
+  schreibeZeitplan, leseZeitplan, morgenNochGeplant,
+} from './zeitplan.js';
+export type { Aufenthalt, ReiseFluege, PlanEintrag, ZeitplanStand } from './zeitplan.js';
 
 export { registerBriefingHttpRoutes } from './routes.js';

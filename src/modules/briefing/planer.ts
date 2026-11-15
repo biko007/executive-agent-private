@@ -48,11 +48,19 @@ export function naechsteAktion(jetzt: string, sollzeit: string, stand: Tagesstan
   const j = minutenVon(jetzt);
   const s = minutenVon(sollzeit);
   if (j === null || s === null) return null;
+  return aktionNachVerspaetung(j - s, stand);
+}
+
+/**
+ * Dieselbe Regel mit der Verspätung in Minuten — für Sollzeiten in Ortszeit
+ * (zeitplan.ts, 15.11.2026), die über Mitternacht UTC fallen können.
+ */
+export function aktionNachVerspaetung(verspaetung: number, stand: Tagesstand | null): Aktion {
+  if (!Number.isFinite(verspaetung)) return null;
   if (stand?.status === 'gesendet') return null;
   if (stand?.fehlerGemeldet) return null;
 
   const versuche = stand?.versuche ?? 0;
-  const verspaetung = j - s;
 
   // Planmäßig: genau in der Sollminute, nur wenn heute noch nichts versucht wurde.
   if (verspaetung === 0 && versuche === 0) return 'erzeugen';

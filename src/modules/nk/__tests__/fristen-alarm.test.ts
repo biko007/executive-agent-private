@@ -127,7 +127,10 @@ describe('statische Guards gegen alerts.ts und routes.ts', () => {
     /* Die Fristen stehen seit 26.10.2026 im Morgenbriefing. Fällt es aus,
        muss der Tageslauf wie früher selbst melden — sonst ginge eine Frist
        still verloren. Ein Lesefehler zählt als „nicht zugestellt". */
-    expect(routes).toContain("const imBriefing = await istZugestellt('morgen', berlinDate(0)).catch(() => false);");
+    expect(routes).toContain("const imBriefing = (await istZugestellt('morgen', berlinDate(0)).catch(() => false))");
+    /* Seit 15.11.2026 (Briefing zur Ortszeit): ein noch geplantes Morgenbriefing des
+       Ortstags deckt den Tag ebenfalls ab; ohne frische Plandatei zählt es nicht. */
+    expect(routes).toContain('|| morgenNochGeplant(leseZeitplan(), new Date());');
     expect(alerts).toContain('const senden = opts.senden !== false;');
   });
 

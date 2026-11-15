@@ -17,7 +17,7 @@ import {
   handleNkRerender, handleNkServe, handleNkRunList, handleNkRunDetail,
 } from '../nk/routes.js';
 import { handleObligationsAlert, handleFristenAlert } from '../nk/alerts.js';
-import { istZugestellt } from '../briefing/index.js';
+import { istZugestellt, morgenNochGeplant, leseZeitplan } from '../briefing/index.js';
 import { berlinDate } from '../../shared/utils/index.js';
 import {
   sollstellungErzeugen, zahlungenZuordnen, ampelJeMieter, ampelJeObjekt,
@@ -1171,7 +1171,11 @@ export function registerAssetsHttpRoutes(api: any) {
                Briefing heute zugestellt, entfällt die eigene Meldung; fehlt
                es — Ausfall, Gateway aus —, meldet dieser Lauf wie bisher.
                So geht keine Frist verloren, wenn das Briefing ausfällt. */
-            const imBriefing = await istZugestellt('morgen', berlinDate(0)).catch(() => false);
+            /* Seit 15.11.2026 kommt das Morgenbriefing zur Ortszeit (zeitplan.ts):
+               Steht es für den Ortstag noch aus, deckt es den Tag ebenfalls ab —
+               fällt es dann aus, meldet der Taktgeber selbst. */
+            const imBriefing = (await istZugestellt('morgen', berlinDate(0)).catch(() => false))
+              || morgenNochGeplant(leseZeitplan(), new Date());
             const nk = await handleObligationsAlert({ senden: !imBriefing });
             const fristen = await handleFristenAlert({ senden: !imBriefing });
             json(res, 200, {

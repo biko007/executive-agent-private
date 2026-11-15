@@ -49,6 +49,7 @@ import {
 } from '../src/modules/sekretariat/index.js';
 import { fristAbgleich, type GesendeteMail } from '../src/modules/sekretariat/fristabgleich.js';
 import { zuordnungsFragen, vorgaengeSeitVorlauf, VORBRIEFING_DECKEL_USD } from '../src/modules/sekretariat/index.js';
+import { leseZeitplan, tagesplan, faelligerVorlauf, ZEITPLAN_ALT_STUNDEN } from '../src/modules/briefing/index.js';
 import type { VorbriefingStand } from '../src/modules/briefing/index.js';
 import { ImapFlow } from 'imapflow';
 
@@ -76,6 +77,10 @@ const env = (k: string) => (process.env[k] ?? '').trim();
 /* Vorlauf-Suche 15 Minuten vor jedem Briefing (Vorschlag 4a, Owner-Freigabe
    07.11.2026): Timer neuheiten-vorbriefing.timer 06:45 und 20:45 Berlin. */
 const vorbriefing = argv.includes('--vorbriefing');
+/* Seit 15.11.2026: Timer alle 5 min, die Suche startet nur 15 min vor einem
+   Briefing laut Ortszeit-Zeitplan (briefing/zeitplan.ts, Plandatei vom Gateway). */
+const nachPlan = argv.includes('--nach-plan');
+const VORBRIEFING_ERLEDIGT = path.join(PERSONAL, 'neuheiten', 'vorbriefing-erledigt.json');
 const VORBRIEFING_DATEI = path.join(PERSONAL, 'neuheiten', 'vorbriefing.json');
 const VORBRIEFING_ZEITLIMIT_MS = 10 * 60_000;
 const DATA = 'data@bikolino.com';
@@ -795,11 +800,39 @@ async function vorbriefingLauf(): Promise<number> {
   return code;
 }
 
+/**
+ * Ist laut Zeitplan jetzt eine Vorlauf-Suche dran? Liefert den Schlüssel
+ * „morgen|2026-11-16" oder null. Ohne frische Plandatei (Gateway aus) gilt der
+ * Plan ohne Reisen, also Berliner Zeit 07:00/21:00.
+ */
+function vorlaufNachPlan(jetzt: Date): string | null {
+  const stand = leseZeitplan();
+  const frisch = stand && jetzt.getTime() - Date.parse(stand.erstellt) < ZEITPLAN_ALT_STUNDEN * 3600_000;
+  const plan = frisch ? stand!.eintraege : tagesplan(jetzt, { morgen: '07:00', abend: '21:00' }, []);
+  const e = faelligerVorlauf(plan, jetzt);
+  if (!e) return null;
+  const schluessel = `${e.art}|${e.datum}`;
+  return ladeJsonSicher<{ schluessel?: string }>(VORBRIEFING_ERLEDIGT).schluessel === schluessel ? null : schluessel;
+}
+
 async function main(): Promise<number> {
+  let vorlaufSchluessel: string | null = null;
+  if (vorbriefing && nachPlan) {
+    vorlaufSchluessel = vorlaufNachPlan(new Date());
+    if (!vorlaufSchluessel) return 0; // nichts fällig — still beenden, ohne Sperre
+  }
   const frei = sperre(SPERRE);
   if (!frei) { log('neuheiten: ein anderer Lauf ist aktiv — übersprungen'); return 0; }
   try {
-    if (vorbriefing) return await vorbriefingLauf();
+    if (vorbriefing) {
+      const code = await vorbriefingLauf();
+      if (vorlaufSchluessel) {
+        fs.mkdirSync(path.dirname(VORBRIEFING_ERLEDIGT), { recursive: true });
+        fs.writeFileSync(VORBRIEFING_ERLEDIGT, JSON.stringify({ schluessel: vorlaufSchluessel, zeit: new Date().toISOString() }));
+        log(`vorbriefing: nach Plan für ${vorlaufSchluessel}`);
+      }
+      return code;
+    }
     if (sekNachlauf || sekNurBericht) return await sekretariatLauf(true);
     if (!nur && !nachlauf && !probe && sekEinstellungen().modus === 'ki' && env('ANTHROPIC_API_KEY')) {
       return await sekretariatLauf(false);

@@ -12,6 +12,7 @@ import { listTrips } from '../travel/index.js';
 import { kopfblockLesen } from '../report-telegram/index.js';
 import { ccEinordnung, VERALTET_TAGE } from './abschnitte.js';
 import type { CcLoginStand, CcReport, FristErledigt, KontoStand, NkFrist, ReiseKurz, TradingStatus, TradingTag, VorbriefingStand } from './abschnitte.js';
+import { reiseFluege, type ReiseFluege } from './zeitplan.js';
 import { AKTION_TAGE, berichtTag, entwurfStand, istSendeAktion, mailZiele, offeneAktionen } from './aktionen.js';
 import type { MailKurz, MailZiel, OffeneAktionen } from './aktionen.js';
 
@@ -318,6 +319,11 @@ export async function leseTradingStatus(): Promise<TradingStatus> {
 export function leseTradingTagesbuch(): TradingTag[] {
   const d = JSON.parse(fs.readFileSync(TRADING_TAGESBUCH, 'utf-8'));
   return Array.isArray(d) ? d : [];
+}
+
+/** Flüge je Reise für den Ortszeit-Zeitplan (zeitplan.ts, 15.11.2026). */
+export function leseReiseFluege(): ReiseFluege[] {
+  return reiseFluege(listTrips());
 }
 
 /** Alle Reisesegmente (Flüge, Umstiege …) für die Etappen der Kurzfassung. */

@@ -24,6 +24,14 @@ die Vorlauf-Suche sammelt alle seit dem letzten Vorlauf berührten Vorgänge fü
 Wochencheck Banking war bereits Digest (Kopfblock, 3 Punkte, Report als Anhang) — unverändert, Test
 ergänzt. Probe ohne Versand: `GET http://127.0.0.1:18789/api/internal/briefing-probe?art=morgen|abend`.
 
+Nachtrag 22:27 — Briefings zur Ortszeit (`briefing/zeitplan.ts`): 07:00/21:00 gelten in der Zone des
+Aufenthaltsorts aus den Reiseflügen (Reisetag morgens Abflugort, abends Ankunftsort; sonst Berlin).
+Taktgeber rechnet den Plan jede Minute, schreibt `artifacts/personal/briefing/zeitplan.json`, Marke
+(Art, Briefingtag) gegen Doppelsendung. Kopf „07:00 San Francisco (16:00 Berlin)“. Vorlauf-Suche
+alle 5 min `--nach-plan` (−15 bis −3 min). NK-Tageslauf berücksichtigt das noch geplante Briefing.
+Hinweis: Der GPS-Standort aus /location bleibt Grundlage für Wetter und Sonne (f17b30d); für den
+Sendezeitpunkt taugt er nicht, weil er den Ort von morgen früh nicht kennt.
+
 ## Stand 2026-11-03 — Sekretariat: sprechende Kurzbezeichnungen statt v-Kennungen
 
 Owner-Anweisung 03.11.2026 21:53. Jeder Vorgang trägt `kurz` (`<Objekt>-<Thema>-<Gegenüber>`, ohne

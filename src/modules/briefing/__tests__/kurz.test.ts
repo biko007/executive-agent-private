@@ -156,6 +156,12 @@ describe('Kurzfassung Morgen', () => {
     const z = morgenKurzZeilen(morgenDaten({ termineHeute: [{ zeit: '12:25–14:20', titel: '✈ AC564 YVR → SFO' }] })).join('\n');
     expect(z.match(/AC564/g)?.length).toBe(1);
   });
+  test('Zustellzeit im Kopf (Ortszeit-Zeitplan)', () => {
+    expect(morgenKurzZeilen(morgenDaten({ zustellung: '07:00 San Francisco (16:00 Berlin)' }))[0])
+      .toBe(`${RUBRIK}☀️ Morgenbriefing So 15.11. · 07:00 San Francisco (16:00 Berlin)`);
+    expect(abendKurzZeilen(abendDaten({ zustellung: '21:00 San Francisco (06:00 Berlin)' }))[0])
+      .toBe(`${RUBRIK}🌙 Abendbriefing So 15.11. · 21:00 San Francisco (06:00 Berlin)`);
+  });
   test('Kalenderausfall bleibt sichtbar', () => {
     expect(morgenKurzZeilen(morgenDaten({ termineHeute: null })).join('\n')).toContain('⚠️ Kalender nicht abrufbar');
   });

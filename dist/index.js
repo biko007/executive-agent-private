@@ -35,7 +35,7 @@ import { runMigrations, query as dbQuery } from "./src/shared/db/index.js";
 import { insertLocationEvent } from "./src/modules/location/store.js";
 import { sleep, fetchWithTimeout, berlinDate, targetsWithoutOrigin, } from "./src/shared/utils/index.js";
 import { loadSettings, getLocationSettings, setSetting, refreshSettingsCache, startSettingsCacheRefresh, ABEND_BRIEFING_STANDARD, } from "./src/shared/settings/index.js";
-import { ausfallZeile, alsTelegramHtml, ccAbschnittMorgen, nkAbschnitt, bankingAbschnitt, tradingZeilen, reisenAbschnitt, gewichtAlterZusatz, abendZeilen, ABEND_FRISTEN_TAGE, naechsteAktion, holeBriefing, speichereVersuch, markiereGesendet, markiereFehlerGemeldet, astroOrtszeit, ortszeitHinweis, speichereZeitzone, leseCcReports, leseNkFristen, leseKonten, leseTradingStatus, leseTradingTagesbuch, leseReisen, registerBriefingHttpRoutes, pruefeOffeneAktionen, leseSekretariatFristen, leseFristenErledigt, leseCcLoginStand, ccLoginZeile, yahooPostfachStand, postfaecherVereint, zuordnungsAbschnitt, leseVorbriefing, zonenOffsetMin, BERLIN as BRIEFING_BERLIN, leseZeitzonen, HANDELN_TAGE, morgenKurzZeilen, abendKurzZeilen, etappenAm, ccLoginKurz, zeilenZahl, leseReiseSegmente, leseBankingHandlung, } from "./src/modules/briefing/index.js";
+import { ausfallZeile, alsTelegramHtml, ccAbschnittMorgen, nkAbschnitt, bankingAbschnitt, tradingZeilen, reisenAbschnitt, gewichtAlterZusatz, abendZeilen, ABEND_FRISTEN_TAGE, holeBriefing, speichereVersuch, markiereGesendet, markiereFehlerGemeldet, astroOrtszeit, ortszeitHinweis, speichereZeitzone, leseCcReports, leseNkFristen, leseKonten, leseTradingStatus, leseTradingTagesbuch, leseReisen, registerBriefingHttpRoutes, pruefeOffeneAktionen, leseSekretariatFristen, leseFristenErledigt, leseCcLoginStand, ccLoginZeile, yahooPostfachStand, postfaecherVereint, zuordnungsAbschnitt, leseVorbriefing, zonenOffsetMin, BERLIN as BRIEFING_BERLIN, leseZeitzonen, HANDELN_TAGE, morgenKurzZeilen, abendKurzZeilen, etappenAm, ccLoginKurz, zeilenZahl, leseReiseSegmente, leseBankingHandlung, leseReiseFluege, aktionNachVerspaetung, tagesplan, faelligerEintrag, schreibeZeitplan, zustellText, planZeile, ortsZoneVon, NACHHOL_FENSTER_MINUTEN, } from "./src/modules/briefing/index.js";
 import { ImapFlow } from "imapflow";
 import { graphGet, graphPost, graphDelete, } from "./src/shared/m365/index.js";
 import { istUnsererRueckruf, parseCallbackEvent } from './src/shared/telegram-callback/index.js';
@@ -1526,11 +1526,11 @@ export default function (api) {
             return ccLoginKurz(null, null, heute);
         }
     }
-    /** „So 15.11." */
-    function datumKurzBerlin(d) {
-        const wt = new Intl.DateTimeFormat('de-DE', { timeZone: 'Europe/Berlin', weekday: 'short' }).format(d).replace('.', '');
-        const tm = new Intl.DateTimeFormat('de-DE', { timeZone: 'Europe/Berlin', day: '2-digit', month: '2-digit' }).format(d);
-        return `${wt} ${tm}`;
+    /** „So 15.11." für einen Kalendertag YYYY-MM-DD. */
+    function datumKurzTag(tag) {
+        const d = new Date(`${tag}T12:00:00Z`);
+        const wt = new Intl.DateTimeFormat('de-DE', { timeZone: 'UTC', weekday: 'short' }).format(d).replace('.', '');
+        return `${wt} ${tag.slice(8, 10)}.${tag.slice(5, 7)}.`;
     }
     /**
      * Gesendete Elemente und Entwürfe des Geschäftspostfachs, nur lesend — für die
@@ -1592,21 +1592,26 @@ export default function (api) {
      * Termine morgen, Fristen ≤ 14 Tage (Fuhrpark + NK). Liefert die Zeilen;
      * Telegram-HTML und Mailtext entstehen daraus beim Versand.
      */
-    async function generateAbendZeilen() {
+    /** `eintrag`: Planeintrag des Ortszeit-Zeitplans (15.11.2026); ohne ihn gilt der Berliner Tag. */
+    async function generateAbendZeilen(eintrag) {
         const jetzt = new Date();
+        /* Briefingtag: aus dem Ortszeit-Zeitplan (15.11.2026), sonst der Berliner Tag.
+           Um 21:00 San Francisco ist es in Berlin schon der nächste Tag. */
+        const heute = eintrag?.datum ?? berlinDate(0);
+        const morgenTag = tagVerschieben(heute, 1) ?? berlinDate(1);
         const datumLang = new Intl.DateTimeFormat('de-DE', {
-            timeZone: 'Europe/Berlin', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
-        }).format(jetzt);
-        const heute = berlinDate(0);
-        /* Kurzfassung (15.11.2026): Ortszeitzone aus dem Morgenbriefing des Tages, Ort wie im Morgenbriefing. */
-        const abendZone = leseZeitzonen()[`morgen|${heute}`] ?? null;
+            timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
+        }).format(new Date(`${heute}T12:00:00Z`));
+        /* Kurzfassung: Zone des Planeintrags; ohne ihn die des Morgenbriefings. */
+        const abendZone = eintrag ? ortsZoneVon(eintrag, jetzt) : (leseZeitzonen()[`morgen|${heute}`] ?? null);
+        const ortsTagesbeginn = new Date(Date.parse(`${heute}T00:00:00Z`) - ortsOffsetMin(abendZone) * 60_000);
         const kurzVorab = Promise.allSettled([
-            termineOrtstag(berlinDate(1), abendZone),
+            termineOrtstag(morgenTag, abendZone),
             kurzFristen(heute),
             getBestEffortLocationForBriefing(jetzt),
         ]);
         const [rCc, rTermine, rFuhrpark, rNk, rOffen, rSek, rErl] = await Promise.allSettled([
-            Promise.resolve().then(() => leseCcReports(berlinerTagesbeginn(jetzt))),
+            Promise.resolve().then(() => leseCcReports(ortsTagesbeginn)),
             termineMorgenZeilen(),
             fuhrparkFristZeilen(ABEND_FRISTEN_TAGE),
             leseNkFristen(ABEND_FRISTEN_TAGE),
@@ -1623,10 +1628,11 @@ export default function (api) {
         const [kTermine, kFristen, kOrt] = await kurzVorab;
         const kf = kFristen.status === 'fulfilled' ? kFristen.value : { fristen: [], ausfall: ['Fristen'] };
         const kurz = abendKurzZeilen({
-            datumKurz: datumKurzBerlin(jetzt),
+            datumKurz: datumKurzTag(heute),
+            zustellung: eintrag ? zustellText(eintrag) : undefined,
             ort: `${kOrt.status === 'fulfilled' ? kOrt.value.loc.label : 'Ort unbekannt'}${ortszeitHinweis(abendZone, jetzt)}`,
             termineMorgen: kTermine.status === 'fulfilled' ? kTermine.value : null,
-            etappenMorgen: kurzEtappen(berlinDate(1)),
+            etappenMorgen: kurzEtappen(morgenTag),
             fristen: kf.fristen,
             fristAusfall: kf.ausfall,
             ccReports: wert(rCc),
@@ -1660,7 +1666,7 @@ export default function (api) {
     /** Ortszeitzone des zuletzt erzeugten Morgenbriefings (für die Briefing-API). */
     let letzteBriefingZone = null;
     /** Voll: Ablage + Dashboard (unverändert). Kurz: nur für Telegram (Auftrag 15.11.2026). */
-    async function generateBriefingText() {
+    async function generateBriefingText(eintrag) {
         const tz = 'Europe/Berlin';
         const now = new Date();
         /* RUBRIK markiert eine Ueberschrift. Am Ende wird der ganze Text maskiert
@@ -1689,10 +1695,13 @@ export default function (api) {
         letzteBriefingZone = ortsZone;
         const astro = astroOrtszeit(now, loc.lat, loc.lon, ortsZone);
         /* Kurzfassung: Termine, Fristen und Banking parallel anstoßen; zählt mit gegen die 45 s. */
+        /* Briefingtag und Zone aus dem Ortszeit-Zeitplan (15.11.2026); sonst Berliner Tag und Wetterzone. */
+        const kurzTag = eintrag?.datum ?? berlinDate(0);
+        const kurzZone = eintrag ? ortsZoneVon(eintrag, now) : ortsZone;
         const kurzVorab = Promise.allSettled([
-            termineOrtstag(berlinDate(0), ortsZone),
-            termineOrtstag(berlinDate(1), ortsZone),
-            kurzFristen(berlinDate(0)),
+            termineOrtstag(kurzTag, kurzZone),
+            termineOrtstag(tagVerschieben(kurzTag, 1) ?? berlinDate(1), kurzZone),
+            kurzFristen(kurzTag),
             leseBankingHandlung(now),
         ]);
         let gesundheitKurz = null;
@@ -2038,7 +2047,8 @@ export default function (api) {
         const kf = kFristen.status === 'fulfilled' ? kFristen.value : { fristen: [], ausfall: ['Fristen'] };
         const tradingStatus = wert(rTrading);
         const kurzZeilen = morgenKurzZeilen({
-            datumKurz: datumKurzBerlin(now),
+            datumKurz: datumKurzTag(kurzTag),
+            zustellung: eintrag ? zustellText(eintrag) : undefined,
             ort: `${locLabel}${ortszeitHinweis(ortsZone, now)}`,
             sonne: { auf: astro.sunrise, unter: astro.sunset },
             wetter: weatherResult ? {
@@ -2047,7 +2057,7 @@ export default function (api) {
             } : null,
             termineHeute: kHeute.status === 'fulfilled' ? kHeute.value : null,
             termineMorgen: kMorgen.status === 'fulfilled' && kMorgen.value ? kMorgen.value.length : null,
-            etappenHeute: kurzEtappen(berlinDate(0)),
+            etappenHeute: kurzEtappen(kurzTag),
             fristen: kf.fristen,
             fristAusfall: kf.ausfall,
             zuordnung: leseVorbriefing(),
@@ -3440,7 +3450,7 @@ export default function (api) {
             arbeit,
             new Promise((_, reject) => setTimeout(() => reject(new Error('briefing_timeout')), BRIEFING_TIMEOUT_MS)),
         ]);
-        async function morgenErzeugen() {
+        async function morgenErzeugen(eintrag) {
             // Withings und Oura vorher abgleichen (dürfen scheitern)
             await Promise.allSettled([
                 syncWithingsForBriefing().catch((syncErr) => {
@@ -3450,10 +3460,11 @@ export default function (api) {
                     api.logger.warn(`[executive-agent] Briefing Oura-Sync Fehler (ignoriert): ${syncErr.message}`);
                 }),
             ]);
-            return await generateBriefingText();
+            return await generateBriefingText(eintrag);
         }
-        /** Ein Lauf: erzeugen, zustellen, festhalten. true = per Telegram zugestellt. */
-        async function briefingLauf(art, datum, chatId) {
+        /** Ein Lauf: erzeugen, zustellen, festhalten. true = per Telegram zugestellt.
+         *  `datum` ist der Briefingtag des Ortszeit-Plans (Marke gegen Doppelsendung). */
+        async function briefingLauf(art, datum, chatId, eintrag) {
             /* `voll` geht in die Ablage (Dashboard), `text` = Kurzfassung an Telegram (15.11.2026). */
             let text = '';
             let voll = '';
@@ -3461,7 +3472,7 @@ export default function (api) {
             try {
                 if (art === 'morgen') {
                     letzteBriefingZone = null;
-                    ({ voll, kurz: text } = await mitZeitlimit(morgenErzeugen()));
+                    ({ voll, kurz: text } = await mitZeitlimit(morgenErzeugen(eintrag)));
                     const zone = letzteBriefingZone;
                     if (zone) {
                         try {
@@ -3473,7 +3484,7 @@ export default function (api) {
                     }
                 }
                 else {
-                    const abend = await mitZeitlimit(generateAbendZeilen());
+                    const abend = await mitZeitlimit(generateAbendZeilen(eintrag));
                     voll = alsTelegramHtml(abend.voll);
                     text = alsTelegramHtml(abend.kurz);
                 }
@@ -3546,36 +3557,55 @@ export default function (api) {
                     api.logger.error(`[executive-agent] Briefing-Retry aufgegeben nach 5 Versuchen`);
                     pendingBriefingRetry = null;
                 }
-                // Aktuelle Berliner Zeit als HH:MM
-                const inBerlin = new Date(new Date().toLocaleString('en-US', { timeZone: 'Europe/Berlin' }));
-                const hh = String(inBerlin.getHours()).padStart(2, '0');
-                const mm = String(inBerlin.getMinutes()).padStart(2, '0');
-                const nowHHMM = `${hh}:${mm}`;
-                const today = berlinDate(0);
-                const plan = [
-                    ['morgen', s.briefingTime],
-                    ['abend', s.abendBriefingTime || ABEND_BRIEFING_STANDARD],
-                ];
-                for (const [art, sollzeit] of plan) {
+                /* ORTSZEIT STATT BERLIN (Owner-Vorgabe 15.11.2026): 07:00 und 21:00 gelten
+                   in der Zone des Aufenthaltsorts (zeitplan.ts, Ort aus den Reiseflügen).
+                   Der Plan wird jede Minute aus den Reisedateien neu gerechnet — damit
+                   wirkt ein Reise-Import sofort — und bei Änderung (sonst stündlich) in
+                   ZEITPLAN_DATEI geschrieben; die Vorlauf-Suche und der NK-Tageslauf
+                   lesen ihn. Marke gegen Doppelsendung: (Art, Briefingtag) in `briefings`. */
+                const jetzt = new Date();
+                const zeiten = { morgen: s.briefingTime, abend: s.abendBriefingTime || ABEND_BRIEFING_STANDARD };
+                let tagesPlan;
+                try {
+                    tagesPlan = tagesplan(jetzt, zeiten, leseReiseFluege());
+                }
+                catch (e) {
+                    api.logger.warn(`[executive-agent] Reisedaten für den Briefing-Zeitplan nicht lesbar (${e.message}) — Berliner Zeit`);
+                    tagesPlan = tagesplan(jetzt, zeiten, []);
+                }
+                try {
+                    if (schreibeZeitplan(tagesPlan, jetzt)) {
+                        const kommend = tagesPlan.filter(e => Date.parse(e.sollUtc) > jetzt.getTime()).slice(0, 3);
+                        api.logger.info(`[executive-agent] Briefing-Zeitplan: ${kommend.map(planZeile).join(' | ')}`);
+                    }
+                }
+                catch (e) {
+                    api.logger.warn(`[executive-agent] Briefing-Zeitplan nicht gespeichert: ${e.message}`);
+                }
+                for (const art of ['morgen', 'abend']) {
                     if (laeuft.has(art))
                         continue;
-                    const stand = await holeBriefing(art, today)
-                        .catch(() => lokalerStand.get(`${art}|${today}`) ?? null);
-                    const aktion = naechsteAktion(nowHHMM, sollzeit, stand);
+                    const faellig = faelligerEintrag(tagesPlan, art, jetzt, NACHHOL_FENSTER_MINUTEN);
+                    if (!faellig)
+                        continue;
+                    const datum = faellig.eintrag.datum;
+                    const stand = await holeBriefing(art, datum)
+                        .catch(() => lokalerStand.get(`${art}|${datum}`) ?? null);
+                    const aktion = aktionNachVerspaetung(faellig.verspaetungMin, stand);
                     if (!aktion)
                         continue;
                     laeuft.add(art);
                     try {
                         if (aktion === 'fehlermeldung') {
-                            await meldeAusfall(art, today, chatId, stand?.fehler ?? null);
+                            await meldeAusfall(art, datum, chatId, stand?.fehler ?? null);
                         }
                         else {
                             if (aktion === 'nachholen')
-                                api.logger.warn(`[executive-agent] ${ARTNAME[art]} fehlt um ${nowHHMM} — Nachholversuch`);
-                            const zugestellt = await briefingLauf(art, today, chatId);
+                                api.logger.warn(`[executive-agent] ${ARTNAME[art]} ${datum} fehlt ${faellig.verspaetungMin} min nach Sollzeit — Nachholversuch`);
+                            const zugestellt = await briefingLauf(art, datum, chatId, faellig.eintrag);
                             if (!zugestellt && aktion === 'nachholen') {
-                                const nachher = await holeBriefing(art, today).catch(() => null);
-                                await meldeAusfall(art, today, chatId, nachher?.fehler ?? lokalerStand.get(`${art}|${today}`)?.fehler ?? null);
+                                const nachher = await holeBriefing(art, datum).catch(() => null);
+                                await meldeAusfall(art, datum, chatId, nachher?.fehler ?? lokalerStand.get(`${art}|${datum}`)?.fehler ?? null);
                             }
                         }
                     }
@@ -5073,9 +5103,15 @@ export default function (api) {
                 return;
             }
             try {
-                const kurz = art === 'morgen' ? (await generateBriefingText()).kurz : alsTelegramHtml((await generateAbendZeilen()).kurz);
+                /* Der nächste geplante Eintrag dieser Art (Ortszeit-Zeitplan), damit Kopf und Tag stimmen. */
+                const s = loadSettings();
+                const jetzt = new Date();
+                const plan = tagesplan(jetzt, { morgen: s.briefingTime, abend: s.abendBriefingTime || ABEND_BRIEFING_STANDARD }, leseReiseFluege());
+                const naechster = plan.find(e => e.art === art && Date.parse(e.sollUtc) > jetzt.getTime());
+                const kurz = art === 'morgen' ? (await generateBriefingText(naechster)).kurz : alsTelegramHtml((await generateAbendZeilen(naechster)).kurz);
                 res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-                res.end(JSON.stringify({ ok: true, art, zeilen: zeilenZahl(kurz.split('\n')), zeichen: kurz.length, kurz }));
+                res.end(JSON.stringify({ ok: true, art, zeilen: zeilenZahl(kurz.split('\n')), zeichen: kurz.length, kurz,
+                    plan: plan.filter(e => Date.parse(e.sollUtc) > jetzt.getTime() - 24 * 3600_000).map(planZeile) }));
             }
             catch (e) {
                 res.writeHead(500, { 'Content-Type': 'application/json' });
