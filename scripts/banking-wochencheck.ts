@@ -446,7 +446,9 @@ async function main() {
      Lauf wieder ab dem alten Zeitpunkt. */
   if (!probeZiel) {
     mkdirSync(ARBEITSORDNER, { recursive: true });
-    writeFileSync(MERKDATEI, JSON.stringify({ letzterCheck: new Date(LAUFZEIT).toISOString(), anfangswerte: neueAnfangswerte }, null, 1), 'utf8');
+    /* `unklar`: Zähler für das Morgenbriefing am Folgetag (Telegram-Kurzfassung,
+       Auftrag 15.11.2026) — die Tabelle bleibt im Report. */
+    writeFileSync(MERKDATEI, JSON.stringify({ letzterCheck: new Date(LAUFZEIT).toISOString(), anfangswerte: neueAnfangswerte, unklar: unklar.length }, null, 1), 'utf8');
   }
   process.stdout.write(`DONE → ${zielDatei}\n`);
 }

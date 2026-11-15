@@ -113,18 +113,21 @@ describe('Frühwarnung in der Meldung', () => {
   });
 });
 
-describe('Frühwarnung im Sekretariat-Lauf (Befund 30.10.2026)', () => {
+describe('Frühwarnung im Sekretariat-Lauf (Befund 30.10.2026, seit 15.11.2026 nur im Morgenbriefing)', () => {
   /* Seit modus „ki" läuft nur sekretariatLauf; die Warnung muss dort gerufen
-     und ohne Vorgang eigens gemeldet werden. Statisch, weil das Skript beim
+     werden. Seit 15.11.2026 (Owner-Rüge „Kanal überfrachtet") keine eigene
+     Telegram-Meldung mehr: Sie geht als Quellenzeile in die Vorlauf-Suche und
+     erscheint einmal täglich im Morgenbriefing. Statisch, weil das Skript beim
      Import sofort läuft. */
   const skript = fs.readFileSync(path.resolve(import.meta.dir, '..', '..', '..', '..', 'scripts', 'neuheiten-stunde.ts'), 'utf-8');
-  const sek = skript.slice(skript.indexOf('async function sekretariatLauf'), skript.indexOf('/** iCloud-Frühwarnung als eigene'));
+  const sek = skript.slice(skript.indexOf('async function sekretariatLauf'), skript.indexOf('/** Nachlauf-Report: Vorgangsliste'));
 
-  test('sekretariatLauf ruft spiegelHinweise und meldet auch ohne Vorgang', () => {
+  test('sekretariatLauf ruft spiegelHinweise und gibt sie an die Vorlauf-Suche, ohne eigene Meldung', () => {
     expect(sek.length).toBeGreaterThan(1000);
     expect(sek).toContain('spiegelHinweise(spiegelZustand(SPIEGEL)');
     expect(sek).toContain('hinweise.push(...spiegel.zeilen)');
-    expect(sek.match(/meldeSpiegel\(/g)?.length).toBe(2);
+    expect(sek).toContain("{ name: 'iCloud-Spiegel', ok: false, grund: spiegel.zeilen[0]");
+    expect(skript).not.toContain('meldeSpiegel(');
   });
 });
 

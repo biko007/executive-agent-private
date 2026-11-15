@@ -183,6 +183,8 @@ export interface NkFrist {
   vorlaufHeute?: boolean;
   /** über VERALTET_TAGE überfällig und seit dem Termin nicht bearbeitet */
   veraltet?: boolean;
+  /** Freigabewort, wenn es eines gibt (Sekretariat: „Freigabe Vorgang <Kurz>“) — nur Kurzfassung */
+  freigabe?: string;
 }
 
 /**

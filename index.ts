@@ -102,6 +102,10 @@ import {
   registerBriefingHttpRoutes, pruefeOffeneAktionen, leseSekretariatFristen, leseFristenErledigt,
   leseCcLoginStand, ccLoginZeile, yahooPostfachStand, postfaecherVereint,
   zuordnungsAbschnitt, leseVorbriefing,
+  zonenOffsetMin, BERLIN as BRIEFING_BERLIN, leseZeitzonen,
+  HANDELN_TAGE, morgenKurzZeilen, abendKurzZeilen, etappenAm, ccLoginKurz, zeilenZahl,
+  leseReiseSegmente, leseBankingHandlung,
+  type KurzTermin, type KurzEtappe, type HandelnFrist,
 } from "./src/modules/briefing/index.js";
 import { ImapFlow } from "imapflow";
 import type { PostfachStand } from "./src/modules/briefing/index.js";
@@ -1655,6 +1659,93 @@ export default function (api: any) {
       });
   }
 
+  /* ── Telegram-Kurzfassung (Auftrag 15.11.2026, Owner-Rüge „Kanal überfrachtet") ──
+     Die Vollfassung bleibt unverändert (Ablage + Dashboard); diese Helfer liefern
+     nur die Daten für src/modules/briefing/kurz.ts. Der Tag ist der Kalendertag
+     des Briefings (Berliner Datum), gelesen als Ortskalendertag; Uhrzeiten in
+     Ortszeit. So zeigt das 07:00-Briefing in Vancouver (22:00 Vorabend) den
+     Tag, der beim Lesen am nächsten Morgen beginnt. */
+
+  function ortsOffsetMin(zone: OrtsZeitzone | null): number {
+    return zone && Number.isFinite(zone.utcOffsetMin) ? Math.round(zone.utcOffsetMin) : zonenOffsetMin(BRIEFING_BERLIN, new Date());
+  }
+
+  function uhrOrt(d: Date, offMin: number): string {
+    return new Date(d.getTime() + offMin * 60_000).toISOString().slice(11, 16);
+  }
+
+  /** Termine des Kalendertags `tag` am Ort, Zeiten in Ortszeit; null = Kalender nicht abrufbar. */
+  async function termineOrtstag(tag: string, zone: OrtsZeitzone | null): Promise<KurzTermin[] | null> {
+    if (!m365Enabled) return null;
+    const off = ortsOffsetMin(zone);
+    const von = new Date(Date.parse(`${tag}T00:00:00Z`) - off * 60_000);
+    const bis = new Date(von.getTime() + 24 * 3600_000);
+    const url = `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(m365User)}` +
+      `/calendarView?startDateTime=${encodeURIComponent(von.toISOString())}` +
+      `&endDateTime=${encodeURIComponent(bis.toISOString())}` +
+      `&$select=subject,start,end,isAllDay&$orderby=start/dateTime&$top=50`;
+    const antwort = await graphGet(tenantId, clientId, m365Secret, url).catch(() => null);
+    if (!antwort) return null;
+    const liste: Array<{ sort: number; t: KurzTermin }> = [];
+    for (const ev of antwort.value || []) {
+      const titel = ev.subject || '(kein Titel)';
+      if (ev.isAllDay === true) {
+        // Ganztägig gilt das Datum wörtlich — nur wenn der Tag in der Spanne liegt.
+        const z = kalenderZeitraum(ev);
+        if (z.startTag && z.endTag && z.startTag <= tag && tag <= z.endTag) liste.push({ sort: -1, t: { zeit: 'ganztägig', titel } });
+        continue;
+      }
+      const sZ = graphZeitpunkt(ev.start);
+      if (!sZ) continue;
+      const eZ = graphZeitpunkt(ev.end);
+      liste.push({ sort: sZ.getTime(), t: { zeit: eZ ? `${uhrOrt(sZ, off)}–${uhrOrt(eZ, off)}` : uhrOrt(sZ, off), titel } });
+    }
+    return liste.sort((a, b) => a.sort - b.sort).map(x => x.t);
+  }
+
+  /** Fristen aller Bereiche für „Jetzt handeln"; ausgefallene Quellen getrennt. */
+  async function kurzFristen(heute: string): Promise<{ fristen: HandelnFrist[]; ausfall: string[] }> {
+    const [rNk, rFp, rSek] = await Promise.allSettled([
+      leseNkFristen(HANDELN_TAGE),
+      checkDeadlines(),
+      Promise.resolve().then(() => leseSekretariatFristen(heute)),
+    ]);
+    const fristen: HandelnFrist[] = [];
+    const ausfall: string[] = [];
+    if (rNk.status === 'fulfilled') {
+      for (const f of rNk.value) fristen.push({ bereich: f.objekt, titel: f.bezeichnung, termin: f.termin, tage: f.tage, veraltet: f.veraltet });
+    } else ausfall.push('NK-Fristen');
+    if (rFp.status === 'fulfilled') {
+      for (const w of rFp.value as any[]) {
+        if (!(w.severity === 'overdue' || w.daysLeft <= HANDELN_TAGE)) continue;
+        const label = w.field === 'tuev' ? pruefungLabel(w.vehicleType) : 'Versicherung';
+        fristen.push({ bereich: 'Fuhrpark', titel: `${vehicleIcon(w.vehicleType)} ${w.vehicleName} ${label}`, termin: String(w.date || ''), tage: Number(w.daysLeft) });
+      }
+    } else ausfall.push('Fuhrpark');
+    if (rSek.status === 'fulfilled') {
+      for (const f of rSek.value) fristen.push({ bereich: f.objekt, titel: f.bezeichnung, termin: f.termin, tage: f.tage, veraltet: f.veraltet, freigabe: f.freigabe });
+    } else ausfall.push('Sekretariat-Fristen');
+    return { fristen, ausfall };
+  }
+
+  function kurzEtappen(tag: string): KurzEtappe[] {
+    try { return etappenAm(leseReiseSegmente(), tag); } catch { return []; }
+  }
+
+  function kurzCcLogin(heute: string): string | null {
+    try {
+      const stand = leseCcLoginStand();
+      return ccLoginKurz(ccLoginZeile(stand, heute), stand.ablauf, heute);
+    } catch { return ccLoginKurz(null, null, heute); }
+  }
+
+  /** „So 15.11." */
+  function datumKurzBerlin(d: Date): string {
+    const wt = new Intl.DateTimeFormat('de-DE', { timeZone: 'Europe/Berlin', weekday: 'short' }).format(d).replace('.', '');
+    const tm = new Intl.DateTimeFormat('de-DE', { timeZone: 'Europe/Berlin', day: '2-digit', month: '2-digit' }).format(d);
+    return `${wt} ${tm}`;
+  }
+
   /**
    * Gesendete Elemente und Entwürfe des Geschäftspostfachs, nur lesend — für die
    * Prüfung „Entwurf … senden" in den Briefings (Owner-Auftrag 29.10.2026).
@@ -1713,12 +1804,19 @@ export default function (api: any) {
    * Termine morgen, Fristen ≤ 14 Tage (Fuhrpark + NK). Liefert die Zeilen;
    * Telegram-HTML und Mailtext entstehen daraus beim Versand.
    */
-  async function generateAbendZeilen(): Promise<string[]> {
+  async function generateAbendZeilen(): Promise<{ voll: string[]; kurz: string[] }> {
     const jetzt = new Date();
     const datumLang = new Intl.DateTimeFormat('de-DE', {
       timeZone: 'Europe/Berlin', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
     }).format(jetzt);
     const heute = berlinDate(0);
+    /* Kurzfassung (15.11.2026): Ortszeitzone aus dem Morgenbriefing des Tages, Ort wie im Morgenbriefing. */
+    const abendZone = leseZeitzonen()[`morgen|${heute}`] ?? null;
+    const kurzVorab = Promise.allSettled([
+      termineOrtstag(berlinDate(1), abendZone),
+      kurzFristen(heute),
+      getBestEffortLocationForBriefing(jetzt),
+    ]);
     const [rCc, rTermine, rFuhrpark, rNk, rOffen, rSek, rErl] = await Promise.allSettled([
       Promise.resolve().then(() => leseCcReports(berlinerTagesbeginn(jetzt))),
       termineMorgenZeilen(),
@@ -1733,7 +1831,21 @@ export default function (api: any) {
     const wert = <T,>(r: PromiseSettledResult<T>): T | null => (r.status === 'fulfilled' ? r.value : null);
     const offen = wert(rOffen);
     if (rOffen.status === 'rejected') api.logger.warn(`[abendbriefing] offene Aktionen nicht prüfbar: ${rOffen.reason?.message || rOffen.reason}`);
-    return abendZeilen({
+    const [kTermine, kFristen, kOrt] = await kurzVorab;
+    const kf = kFristen.status === 'fulfilled' ? kFristen.value : { fristen: [], ausfall: ['Fristen'] };
+    const kurz = abendKurzZeilen({
+      datumKurz: datumKurzBerlin(jetzt),
+      ort: `${kOrt.status === 'fulfilled' ? kOrt.value.loc.label : 'Ort unbekannt'}${ortszeitHinweis(abendZone, jetzt)}`,
+      termineMorgen: kTermine.status === 'fulfilled' ? kTermine.value : null,
+      etappenMorgen: kurzEtappen(berlinDate(1)),
+      fristen: kf.fristen,
+      fristAusfall: kf.ausfall,
+      ccReports: wert(rCc),
+      // Neue Vorgänge des Tages: die Stundenläufe melden nicht mehr selbst (15.11.2026)
+      zuordnung: leseVorbriefing(),
+      ccLogin: kurzCcLogin(heute),
+    });
+    const voll = abendZeilen({
       datumLang,
       ccReports: wert(rCc),
       // Fällt die Prüfung ganz aus, bleibt die alte Tagesliste aus ccReports.
@@ -1749,12 +1861,14 @@ export default function (api: any) {
       // Anmeldung von Claude Code (02.11.2026); nur Existenz, Rechte, Ablaufdatei
       ccLogin: (() => { try { return ccLoginZeile(leseCcLoginStand(), heute); } catch { return null; } })(),
     });
+    return { voll, kurz };
   }
 
   /** Ortszeitzone des zuletzt erzeugten Morgenbriefings (für die Briefing-API). */
   let letzteBriefingZone: OrtsZeitzone | null = null;
 
-  async function generateBriefingText(): Promise<string> {
+  /** Voll: Ablage + Dashboard (unverändert). Kurz: nur für Telegram (Auftrag 15.11.2026). */
+  async function generateBriefingText(): Promise<{ voll: string; kurz: string }> {
     const tz  = 'Europe/Berlin';
     const now = new Date();
     /* RUBRIK markiert eine Ueberschrift. Am Ende wird der ganze Text maskiert
@@ -1784,6 +1898,14 @@ export default function (api: any) {
       ? { zeitzone: wetterVorab.zeitzone, utcOffsetMin: wetterVorab.utcOffsetMin ?? 0 } : null;
     letzteBriefingZone = ortsZone;
     const astro = astroOrtszeit(now, loc.lat, loc.lon, ortsZone);
+    /* Kurzfassung: Termine, Fristen und Banking parallel anstoßen; zählt mit gegen die 45 s. */
+    const kurzVorab = Promise.allSettled([
+      termineOrtstag(berlinDate(0), ortsZone),
+      termineOrtstag(berlinDate(1), ortsZone),
+      kurzFristen(berlinDate(0)),
+      leseBankingHandlung(now),
+    ]);
+    let gesundheitKurz: string | null = null;
     parts.push(`${RUBRIK}📅 ${fmtDateFull.format(now)} — ${fmtTime.format(now)} Uhr`);
     parts.push(`📍 ${locLabel}${ortszeitHinweis(ortsZone, now)}`);
     parts.push(`☀️ Aufgang ${astro.sunrise}  •  Untergang ${astro.sunset}`);
@@ -2070,6 +2192,8 @@ export default function (api: any) {
       const activeAlerts = (alerts || []).filter(a => a.severity === 'critical' || a.severity === 'warning');
       if (activeAlerts.length > 0) {
         healthLines.push(`• Alerts:   ${activeAlerts.length > 1 ? `${activeAlerts.length} aktiv` : '⚠️ 1 aktiv'} → "${activeAlerts[0].message}"`);
+        // Kurzfassung: nur der Alert, eine Zeile (Werte stehen im Dashboard)
+        gesundheitKurz = `❤️ ${activeAlerts.length > 1 ? `${activeAlerts.length} Alerts aktiv` : 'Alert'} → "${activeAlerts[0].message}"`;
       }
 
       if (healthLines.length > 0) {
@@ -2116,11 +2240,38 @@ export default function (api: any) {
     /* Telegram-HTML: alles maskieren, dann nur die Rubrikzeilen fett setzen.
        Vorher ging der Text als Markdown raus, ohne parse_mode — im Chat standen
        die Sternchen sichtbar da (Owner, 14.10.2026). */
-    return parts.join('\n').trim().split('\n')
+    const voll = parts.join('\n').trim().split('\n')
       .map(z => z.startsWith('\u0001')
         ? `<b>${htmlEscapeSystem(z.slice(1))}</b>`
         : htmlEscapeSystem(z))
       .join('\n');
+
+    // ── KURZFASSUNG für Telegram (Auftrag 15.11.2026) ──
+    const [kHeute, kMorgen, kFristen, kBanking] = await kurzVorab;
+    const kf = kFristen.status === 'fulfilled' ? kFristen.value : { fristen: [], ausfall: ['Fristen'] };
+    const tradingStatus = wert(rTrading);
+    const kurzZeilen = morgenKurzZeilen({
+      datumKurz: datumKurzBerlin(now),
+      ort: `${locLabel}${ortszeitHinweis(ortsZone, now)}`,
+      sonne: { auf: astro.sunrise, unter: astro.sunset },
+      wetter: weatherResult ? {
+        jetztTemp: weatherResult.currentTemp, jetztText: weatherResult.currentDesc,
+        min: weatherResult.days[0].min, max: weatherResult.days[0].max, regenAb: weatherResult.todayRainHour ?? null,
+      } : null,
+      termineHeute: kHeute.status === 'fulfilled' ? kHeute.value : null,
+      termineMorgen: kMorgen.status === 'fulfilled' && kMorgen.value ? kMorgen.value.length : null,
+      etappenHeute: kurzEtappen(berlinDate(0)),
+      fristen: kf.fristen,
+      fristAusfall: kf.ausfall,
+      zuordnung: leseVorbriefing(),
+      banking: kBanking.status === 'fulfilled' ? kBanking.value : [ausfallZeile('Banking')],
+      gesundheit: gesundheitKurz,
+      // Trading nur bei Fehler oder fehlender Verbindung
+      trading: !tradingStatus ? ausfallZeile('Trading-Agent') : tradingStatus.connected ? null : '📈 Trading (Paper): NICHT verbunden ⚠️',
+      ccLogin: kurzCcLogin(heuteBerlin),
+    });
+    api.logger.info(`[briefing] Kurzfassung Morgen: ${zeilenZahl(kurzZeilen)} Zeilen`);
+    return { voll, kurz: alsTelegramHtml(kurzZeilen) };
   }
 
   api.registerCommand({
@@ -2144,7 +2295,8 @@ export default function (api: any) {
         const timeoutPromise = new Promise<never>((_, reject) =>
           setTimeout(() => reject(new Error('briefing_timeout')), BRIEFING_TIMEOUT_MS)
         );
-        const text = await Promise.race([briefingWork(), timeoutPromise]);
+        /* Telegram bekommt die Kurzfassung (15.11.2026); die Vollfassung steht im Dashboard. */
+        const text = (await Promise.race([briefingWork(), timeoutPromise])).kurz;
         /* Selbst senden statt zurueckgeben: Der Rueckgabeweg des Frameworks
            kennt kein parse_mode, und das Briefing ist seit 14.10.2026 HTML.
            Ohne das stuenden die Tags sichtbar im Chat. */
@@ -3600,7 +3752,7 @@ export default function (api: any) {
       new Promise<never>((_, reject) => setTimeout(() => reject(new Error('briefing_timeout')), BRIEFING_TIMEOUT_MS)),
     ]);
 
-    async function morgenErzeugen(): Promise<string> {
+    async function morgenErzeugen(): Promise<{ voll: string; kurz: string }> {
       // Withings und Oura vorher abgleichen (dürfen scheitern)
       await Promise.allSettled([
         syncWithingsForBriefing().catch((syncErr: any) => {
@@ -3615,20 +3767,23 @@ export default function (api: any) {
 
     /** Ein Lauf: erzeugen, zustellen, festhalten. true = per Telegram zugestellt. */
     async function briefingLauf(art: BriefingArt, datum: string, chatId: string): Promise<boolean> {
+      /* `voll` geht in die Ablage (Dashboard), `text` = Kurzfassung an Telegram (15.11.2026). */
       let text = '';
+      let voll = '';
       let fehler: string | null = null;
       try {
         if (art === 'morgen') {
           letzteBriefingZone = null;
-          text = await mitZeitlimit(morgenErzeugen());
+          ({ voll, kurz: text } = await mitZeitlimit(morgenErzeugen()));
           const zone = letzteBriefingZone as OrtsZeitzone | null;
           if (zone) {
             try { speichereZeitzone(art, datum, zone); }
             catch (e: any) { api.logger.warn(`[executive-agent] Briefing-Zeitzone nicht gespeichert: ${e.message}`); }
           }
         } else {
-          const zeilen = await mitZeitlimit(generateAbendZeilen());
-          text = alsTelegramHtml(zeilen);
+          const abend = await mitZeitlimit(generateAbendZeilen());
+          voll = alsTelegramHtml(abend.voll);
+          text = alsTelegramHtml(abend.kurz);
         }
       } catch (e: any) {
         fehler = e?.message === 'briefing_timeout' ? 'Zeitlimit 45 s überschritten' : String(e?.message || e);
@@ -3646,7 +3801,7 @@ export default function (api: any) {
       lokalerStand.set(`${art}|${datum}`, {
         status, versuche: (vorher?.versuche ?? 0) + 1, fehlerGemeldet: vorher?.fehlerGemeldet ?? false, fehler,
       });
-      await speichereVersuch({ art, datum, textHtml: text, status, telegramOk, mailOk: null, fehler })
+      await speichereVersuch({ art, datum, textHtml: voll || text, status, telegramOk, mailOk: null, fehler })
         .catch((e: any) => api.logger.error(`[executive-agent] ${ARTNAME[art]} nicht gespeichert: ${e.message}`));
 
       if (text && !telegramOk) {
@@ -5264,6 +5419,30 @@ export default function (api: any) {
         api.logger.error(`[arm-wartet] ${e.message}`);
         res.writeHead(500, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: false, error: e.message }));
+      }
+    },
+  });
+
+  // ── Briefing-Probe (localhost only, wie notify) — Auftrag 15.11.2026 ─────
+  /* Erzeugt die Telegram-Kurzfassung mit den aktuellen Daten, sendet NICHTS und
+     speichert nichts. Für Abnahme und Diagnose: GET ?art=morgen|abend. */
+  api.registerHttpRoute({
+    auth: 'plugin', match: 'exact',
+    path: '/api/internal/briefing-probe',
+    handler: async (req: any, res: any) => {
+      const art = new URL(req.url ?? '/', 'http://localhost').searchParams.get('art') === 'abend' ? 'abend' : 'morgen';
+      if (req.method !== 'GET') {
+        res.writeHead(405, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Method not allowed' }));
+        return;
+      }
+      try {
+        const kurz = art === 'morgen' ? (await generateBriefingText()).kurz : alsTelegramHtml((await generateAbendZeilen()).kurz);
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: true, art, zeilen: zeilenZahl(kurz.split('\n')), zeichen: kurz.length, kurz }));
+      } catch (e: any) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: String(e?.message || e) }));
       }
     },
   });

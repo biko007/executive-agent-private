@@ -4,6 +4,26 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## Stand 2026-11-15 — Telegram-Kanal entlastet: Briefing-Kurzfassung, Stundenlauf stumm
+
+Owner-Rüge 15.11.2026 13:19 (Vancouver), Auftrag 22:25 Berlin. Telegram bekommt vom Morgen- und
+Abendbriefing nur noch eine Kurzfassung (`src/modules/briefing/kurz.ts`, reine Funktionen); die
+Vollfassung entsteht unverändert und bleibt in `briefings.text_html` und im Dashboard. Entfallen in
+Telegram: NK-Fristen 30 Tage, Fuhrpark-Fristen (nur noch ≤ 2 Tage/überfällig unter „⚡ Jetzt handeln“),
+offene cc-Aufträge, Posteingang, Entwürfe, Kontensumme/Saldenalter, Gewicht/HRV/Readiness, Trading
+ohne Fehler, Mond/Druck/Übermorgen. Konstanten: `HANDELN_TAGE` 2, `HANDELN_ZEILEN_MAX` 5,
+`TERMINE_KURZ_MAX` 6, `CC_LOGIN_WARN_TAGE` 14; Links absolut (`FRISTEN_URL` = Tagesübersicht
+`?tab=heute`, einen Bereich „fristen“ gibt es nicht). Termine des Briefingtags in Ortszeit (Zone aus
+Open-Meteo bzw. abends aus dem Morgenbriefing), Flüge/Umstiege aus den Reisesegmenten, Flugtermine des
+Reise-Imports entdoppelt. Banking nur bei Handlungsbedarf (`leseBankingHandlung`: IMPORT_FAILED,
+Erinnerung „Bank verbinden“, unklare Buchungen ≥ 25 € am Tag nach dem Wochencheck — der Wochencheck
+schreibt dafür `unklar` in seine Merkdatei). Sekretariat-Fristen tragen das Freigabewort.
+Neuheiten-Stundenlauf ohne Telegram; einzige Meldung „⚠️ Dringend“ (Frist ≤ 2 Tage ab Erfassung oder
+Betrag ≥ 1.000 €, `dringendZeilen`); iCloud-Hinweis nur noch als Quellenzeile im Morgenbriefing;
+die Vorlauf-Suche sammelt alle seit dem letzten Vorlauf berührten Vorgänge für die Zuordnungsfragen.
+Wochencheck Banking war bereits Digest (Kopfblock, 3 Punkte, Report als Anhang) — unverändert, Test
+ergänzt. Probe ohne Versand: `GET http://127.0.0.1:18789/api/internal/briefing-probe?art=morgen|abend`.
+
 ## Stand 2026-11-03 — Sekretariat: sprechende Kurzbezeichnungen statt v-Kennungen
 
 Owner-Anweisung 03.11.2026 21:53. Jeder Vorgang trägt `kurz` (`<Objekt>-<Thema>-<Gegenüber>`, ohne

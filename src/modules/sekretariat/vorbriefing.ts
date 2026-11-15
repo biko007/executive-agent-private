@@ -28,3 +28,24 @@ export function zuordnungsFragen(vorgaenge: Vorgang[], textSicher: (t: string) =
       return { kurz: textSicher(kurz), frage: textSicher(frage), freigabe: `Freigabe Vorgang ${kurz}` };
     });
 }
+
+/** Ohne früheren Stand: so weit zurück sammeln. */
+export const SAMMEL_STUNDEN = 24;
+
+/**
+ * Vorgänge für die Zuordnungsfragen (Auftrag 15.11.2026): die dieses Laufs und
+ * alle, die seit der letzten Vorlauf-Suche (`seitIso`, sonst 24 h) neu
+ * entstanden oder ein Element bekamen — die Stundenläufe melden nicht mehr
+ * selbst, also sammelt das Briefing. Ohne Doppel, Reihenfolge: dieser Lauf zuerst.
+ */
+export function vorgaengeSeitVorlauf(lauf: Vorgang[], alle: Vorgang[], seitIso: string | null, jetzt = new Date()): Vorgang[] {
+  const seit = seitIso && Number.isFinite(Date.parse(seitIso)) ? seitIso : new Date(jetzt.getTime() - SAMMEL_STUNDEN * 3600_000).toISOString();
+  const gesehen = new Set<string>();
+  const out: Vorgang[] = [];
+  for (const v of [...lauf, ...alle.filter((x) => String(x.aktualisiert || '') >= seit)]) {
+    if (gesehen.has(v.kennung)) continue;
+    gesehen.add(v.kennung);
+    out.push(v);
+  }
+  return out;
+}

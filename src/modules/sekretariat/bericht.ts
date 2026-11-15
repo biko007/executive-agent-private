@@ -96,3 +96,37 @@ export function telegramZeilen(p: { ergebnis: LaufErgebnis; elemente: Record<str
   if (kenntnis) out.push(`+ ${kenntnis} zur Kenntnis`);
   return { titel: `Neu: ${zeilen.length} Vorgang/Vorgänge${p.ergebnis.einzeln.length ? `, ${p.ergebnis.einzeln.length} Netz-Treffer` : ''}`, zeilen: out };
 }
+
+/* ── Stundenlauf stumm, außer dringend (Auftrag 15.11.2026) ──────────────── */
+
+/** Frist höchstens so viele Tage nach Erfassung → dringend. */
+export const DRINGEND_TAGE = 2;
+/** Betrag ab dieser Höhe (€) → dringend. */
+export const DRINGEND_BETRAG = 1000;
+
+/**
+ * Die einzige Telegram-Meldung des Stundenlaufs: je Vorgang dieses Laufs mit
+ * Frist ≤ 2 Tage ab Erfassung oder einem Betrag ≥ 1.000 € aus einem Element
+ * dieses Laufs eine Zeile. Netz-Treffer ohne Vorgang nie. Alles andere kommt
+ * gesammelt ins nächste Briefing (Zuordnungsfragen) und in den Stundenreport.
+ */
+export function dringendZeilen(p: { ergebnis: LaufErgebnis; elemente: Record<string, ElementStand>; jetzt?: Date }): string[] {
+  const jetzt = p.jetzt ?? new Date();
+  const heute = jetzt.toISOString().slice(0, 10);
+  const grenze = new Date(Date.parse(`${heute}T00:00:00Z`) + DRINGEND_TAGE * 86_400_000).toISOString().slice(0, 10);
+  const { zeilen } = vorgangsZeilen(p.ergebnis.vorgaenge, p.elemente, jetzt);
+  const out: string[] = [];
+  for (const { v } of zeilen) {
+    const neu = p.ergebnis.elemente.filter((e) => e.vorgang === v.kennung);
+    const betrag = Math.max(0, ...neu.flatMap((e) => (e.bewertung?.fakten.betraege ?? []).map((b) => Math.abs(Number(b.betrag) || 0))));
+    const fristDringend = !!v.frist && v.frist >= heute && v.frist <= grenze;
+    if (!fristDringend && betrag < DRINGEND_BETRAG) continue;
+    const was = [
+      fristDringend ? `Frist ${tag(v.frist).slice(0, 6)}` : '',
+      betrag >= DRINGEND_BETRAG ? `${betrag.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €` : '',
+    ].filter(Boolean).join(', ');
+    // „wartet" wartet auf die Gegenseite — dort gibt es nichts freizugeben.
+    out.push(`⚠️ Dringend: ${anzeigeName(v)} – ${was}${v.status === 'wartet' ? '' : ` – Freigabe Vorgang ${anzeigeName(v)}`}`);
+  }
+  return out;
+}

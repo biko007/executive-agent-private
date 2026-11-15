@@ -445,7 +445,9 @@ describe('Sekretariat-Fristen im Abendbriefing', () => {
   test('erst ab Vorlauf sichtbar, bis zur Erledigung auch überfällig', () => {
     const p = datei();
     expect(leseSekretariatFristen('2026-12-16', p)).toEqual([]);
-    expect(leseSekretariatFristen('2026-12-17', p)).toEqual([{ objekt: 'privat', bezeichnung: 'ELSTER: Bekanntgabe annehmen oder widersprechen', termin: '2026-12-31', tage: 14 }]);
+    expect(leseSekretariatFristen('2026-12-17', p)).toEqual([{ objekt: 'privat', bezeichnung: 'ELSTER: Bekanntgabe annehmen oder widersprechen', termin: '2026-12-31', tage: 14,
+      // offener Vorgang → Freigabewort für die Kurzfassung (15.11.2026)
+      freigabe: 'Freigabe Vorgang v-1' }]);
     expect(leseSekretariatFristen('2027-01-02', p).map(f => f.tage)).toEqual([-2]);
     expect(leseSekretariatFristen('2027-02-14', p).map(f => f.termin)).toEqual(['2026-12-31', '2027-02-28']);
   });

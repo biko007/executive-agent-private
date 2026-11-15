@@ -28,7 +28,7 @@ import { graphGet, graphToken } from '../src/shared/m365/index.js';
 import { ladeRegeln, regelnAnlegenFallsFehlend } from '../src/modules/mail-register/relevanz.js';
 import { mailLauf, mailZeile, type MailLaufErgebnis } from '../src/modules/neuheiten/mail-lauf.js';
 import {
-  stundenReport, melde, sperre, tabelle, freigabeZeilen, zurFreigabe, KATALOG_ZEILE, zelle, type NeuheitZeile,
+  stundenReport, sperre, tabelle, freigabeZeilen, zurFreigabe, KATALOG_ZEILE, zelle, type NeuheitZeile,
 } from '../src/modules/neuheiten/bericht.js';
 import {
   graphQuelle, dropboxQuelle, verzeichnisQuelle, spiegelZustand, type DokQuelle, type SpiegelZustand,
@@ -40,15 +40,15 @@ import { erstelleMailboxZugang } from '../src/modules/mail-register/index.js';
 import { nurLesendGraph, dataText } from '../src/modules/mail-register/lesend.js';
 import { kurzId } from '../src/modules/mail-register/relevanz.js';
 import {
-  anthropicClient, ladeKontext, mieterErsetzer, ohneZugangsdaten, ladeKorrekturen, korrekturZeilen, verarbeite, ladeSpeicher, stundenReportSekretariat, telegramZeilen,
-  vorgangsZeilen, vorgangsTabelle, einzelTabelle, type Element, type LaufErgebnis,
+  anthropicClient, ladeKontext, mieterErsetzer, ohneZugangsdaten, ladeKorrekturen, korrekturZeilen, verarbeite, ladeSpeicher, stundenReportSekretariat, dringendZeilen,
+  vorgangsZeilen, vorgangsTabelle, einzelTabelle, type Element, type LaufErgebnis, type Vorgang,
   /* Eigener Name: `freigabeZeilen` aus neuheiten/bericht (Regel-Lauf) und aus
      sekretariat/bericht (Vorgänge) waren beide unter demselben Namen
      importiert — welcher galt, hing vom Lader ab (Befund 07.11.2026). */
   freigabeZeilen as freigabeZeilenVorgaenge,
 } from '../src/modules/sekretariat/index.js';
 import { fristAbgleich, type GesendeteMail } from '../src/modules/sekretariat/fristabgleich.js';
-import { zuordnungsFragen, VORBRIEFING_DECKEL_USD } from '../src/modules/sekretariat/index.js';
+import { zuordnungsFragen, vorgaengeSeitVorlauf, VORBRIEFING_DECKEL_USD } from '../src/modules/sekretariat/index.js';
 import type { VorbriefingStand } from '../src/modules/briefing/index.js';
 import { ImapFlow } from 'imapflow';
 
@@ -325,8 +325,7 @@ async function lauf(): Promise<number> {
     }).then(() => { hochgeladen = true; })
       .catch((e: any) => fehler.push(`Report-Upload fehlgeschlagen: ${e?.message ?? e}`));
   } else fehler.push('kein Dropbox-Zugang — Report nur lokal');
-  await melde({ mails, dokumente, reportName: name, hochgeladen, hinweise: spiegel.zeilen })
-    .catch((e: any) => fehler.push(`Telegram-Hinweis fehlgeschlagen: ${e?.message ?? e}`));
+  /* Keine Telegram-Meldung je Stundenlauf mehr (15.11.2026) — Report in Dropbox, Sammlung im Briefing. */
   for (const f of fehler) warn(`neuheiten: ${f}`);
   log(`Report ${name}`);
   return code();
@@ -618,7 +617,6 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
 
   const { zeilen } = vorgangsZeilen(ergebnis.vorgaenge, stand.elemente);
   if (!zeilen.length && !ergebnis.einzeln.length && !ergebnis.alarm.length) {
-    if (spiegel.erzwingen) await meldeSpiegel(spiegel.zeilen, hinweise);
     log('neuheiten: kein Vorgang zur Freigabe — kein Report');
     for (const h of hinweise) warn(`neuheiten: ${h}`);
     return 0;
@@ -633,27 +631,24 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
     await app.adapter.uploadFile({ path: `${DROPBOX_REPORTS}/${name}`, body: Buffer.from(inhalt, 'utf-8'), contentType: 'text/markdown; charset=utf-8' })
       .then(() => { hochgeladen = true; }).catch((e: any) => hinweise.push(`Report-Upload fehlgeschlagen: ${e?.message ?? e}`));
   }
-  const t0 = telegramZeilen({ ergebnis, elemente: stand.elemente });
-  const t = { titel: ohneMieter(t0.titel), zeilen: t0.zeilen.map(ohneMieter) };
-  if (zeilen.length || ergebnis.einzeln.length) {
+  /* STUMM SEIT 15.11.2026 (Owner-Rüge „Kanal überfrachtet"): keine Telegram-
+     Nachricht je Stundenlauf. Neue Vorgänge erscheinen gesammelt im nächsten
+     Briefing (Zuordnungsfragen), der Report geht weiter nach Dropbox. Einzige
+     Ausnahme: Frist ≤ 2 Tage ab Erfassung oder Betrag ≥ 1.000 €. Netz-Treffer
+     ohne Vorgang nie; der iCloud-Hinweis nur noch im Morgenbriefing. */
+  /* Die Vorlauf-Suche meldet nicht: 15 Minuten später zeigt das Briefing dieselben Vorgänge. */
+  const dringend = vb ? [] : dringendZeilen({ ergebnis, elemente: stand.elemente, jetzt }).map(ohneMieter);
+  if (dringend.length) {
     await fetch('http://127.0.0.1:18789/api/internal/notify', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(15_000),
-      body: JSON.stringify({ message: t.titel, severity: 'info', lage: 'hinweis', titel: t.titel, zeilen: t.zeilen,
-        fuss: [hochgeladen ? `Report ${name} (Dropbox)` : `Report ${name} nur lokal`, 'Freigabe: Freigabe Vorgang <Kurzbezeichnung>',
-          ...(spiegel.erzwingen ? spiegel.zeilen.map((z) => `⚠️ ${z}`) : [])] }),
+      body: JSON.stringify({ message: dringend[0], severity: 'warn', lage: 'hinweis', titel: 'Dringend', zeilen: dringend,
+        fuss: [hochgeladen ? `Report ${name} (Dropbox)` : `Report ${name} nur lokal`] }),
     }).then((r) => { if (!r.ok) hinweise.push(`Telegram ${r.status}`); }).catch((e: any) => hinweise.push(`Telegram-Hinweis fehlgeschlagen: ${e?.message ?? e}`));
-  } else if (spiegel.erzwingen) await meldeSpiegel(spiegel.zeilen, hinweise);
+  }
+  log(`neuheiten: ${zeilen.length} Vorgang/Vorgänge, ${ergebnis.einzeln.length} Netz-Treffer, ${dringend.length} dringend gemeldet`);
   for (const h of hinweise) warn(`neuheiten: ${h}`);
   log(`Report ${name}`);
   return hinweise.some((h) => /fehlgeschlagen|Abbruch|nicht lesbar \(/.test(h)) ? 1 : 0;
-}
-
-/** iCloud-Frühwarnung als eigene kurze Owner-Meldung (höchstens einmal je 24 h, siehe spiegelHinweise). */
-async function meldeSpiegel(zeilen: string[], hinweise: string[]): Promise<void> {
-  await fetch('http://127.0.0.1:18789/api/internal/notify', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(15_000),
-    body: JSON.stringify({ message: 'iCloud-Spiegel', severity: 'warn', lage: 'hinweis', titel: 'iCloud-Spiegel', zeilen }),
-  }).then((r) => { if (!r.ok) hinweise.push(`Telegram ${r.status}`); }).catch((e: any) => hinweise.push(`Telegram-Hinweis fehlgeschlagen: ${e?.message ?? e}`));
 }
 
 /** Nachlauf-Report: Vorgangsliste, Vergleich Regeln vs. KI, Kosten. */
@@ -751,13 +746,18 @@ function nachlaufKiReport(e: LaufErgebnis | null, s: ReturnType<typeof ladeSpeic
 
 /** Stand der Vorlauf-Suche für das Briefing schreiben (atomar). */
 function schreibeVorbriefing(vb: VorbriefingSammler, beginn: number, abbruch?: string): VorbriefingStand {
+  /* Seit 15.11.2026 alle Vorgänge seit der letzten Vorlauf-Suche, nicht nur die dieses Laufs:
+     die Stundenläufe melden nicht mehr selbst. */
+  const vorher = ladeJsonSicher<VorbriefingStand>(VORBRIEFING_DATEI).zeit ?? null;
+  let alle: Vorgang[] = [];
+  try { alle = ladeSpeicher(SEK_ZUSTAND).vorgaenge; } catch { /* nur dieser Lauf */ }
   const stand: VorbriefingStand = {
     zeit: new Date().toISOString(),
     dauerSek: Math.round((Date.now() - beginn) / 1000),
     kostenUsd: vb.ergebnis?.kostenUsd ?? 0,
     ...(abbruch ? { abbruch } : {}),
     quellen: vb.quellen,
-    fragen: zuordnungsFragen(vb.ergebnis?.vorgaenge ?? [], vb.textSicher ?? ((t) => ohneZugangsdaten(t))),
+    fragen: zuordnungsFragen(vorgaengeSeitVorlauf(vb.ergebnis?.vorgaenge ?? [], alle, vorher), vb.textSicher ?? ((t) => ohneZugangsdaten(t))),
   };
   fs.mkdirSync(path.dirname(VORBRIEFING_DATEI), { recursive: true });
   const zwischen = `${VORBRIEFING_DATEI}.tmp-${process.pid}`;

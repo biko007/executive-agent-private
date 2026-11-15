@@ -237,7 +237,9 @@ export function leseSekretariatFristen(heute: string, datei = SEKRETARIAT_VORGAE
       if (tage > vorlauf) continue;
       const unberuehrt = String(v.aktualisiert || '').slice(0, 10) <= f.termin;
       liste.push({ objekt: String(v.objekt || 'Sekretariat'), bezeichnung: String(f.was || v.titel), termin: f.termin, tage,
-        ...(tage < -VERALTET_TAGE && unberuehrt ? { veraltet: true } : {}) });
+        ...(tage < -VERALTET_TAGE && unberuehrt ? { veraltet: true } : {}),
+        /* Freigabe gibt es nur für Vorgänge mit offenem Vorschlag; „wartet“ wartet auf die Gegenseite. */
+        ...(v.status === 'offen' && v.vorschlag !== 'f' ? { freigabe: `Freigabe Vorgang ${v.kurz || v.kennung}` } : {}) });
     }
   }
   return liste;
@@ -316,6 +318,60 @@ export async function leseTradingStatus(): Promise<TradingStatus> {
 export function leseTradingTagesbuch(): TradingTag[] {
   const d = JSON.parse(fs.readFileSync(TRADING_TAGESBUCH, 'utf-8'));
   return Array.isArray(d) ? d : [];
+}
+
+/** Alle Reisesegmente (Flüge, Umstiege …) für die Etappen der Kurzfassung. */
+export function leseReiseSegmente(): Array<{ type: string; datetime_local: string; title: string }> {
+  return listTrips().flatMap(t => (t.segments || []).map(s => ({ type: s.type, datetime_local: s.datetime_local, title: s.title })));
+}
+
+/** Merkdatei des Banking-Wochenchecks (schreibt scripts/banking-wochencheck.ts). */
+export const WOCHENCHECK_STAND = path.join(HOME, '.openclaw/workspace/artifacts/personal/banking-wochencheck/stand.json');
+/** So lange nach dem Wochencheck steht der Zähler unklarer Buchungen im Morgenbriefing (einmal, am Folgetag). */
+export const UNKLAR_ANZEIGE_STUNDEN = 24;
+/** Link wie in banking/meldung.ts (BANK_VERBINDEN_LINK); hier wiederholt, weil das Banking-Modul ihn nicht exportiert. */
+const BANK_VERBINDEN = 'https://app.bikobickel.de/dashboard/?tab=banking-connect';
+
+/**
+ * Banking nur bei Handlungsbedarf (Auftrag 15.11.2026): letzter Lauf je
+ * Institut der letzten 36 h ist IMPORT_FAILED (mit Grund) oder eine
+ * Erinnerung „Bank verbinden“ ohne späteren Abruf; dazu einmal nach dem
+ * Wochencheck die Zahl unklarer Buchungen ab 25 €. Kontensumme und
+ * Saldenalter stehen nur noch im Dashboard.
+ */
+export async function leseBankingHandlung(jetzt: Date, standDatei = WOCHENCHECK_STAND): Promise<string[]> {
+  const { rows } = await dbQuery<any>(
+    `SELECT DISTINCT ON (r.institution_id) i.name, r.status, coalesce(r.error_message, '') AS grund
+       FROM banking_sync_runs r JOIN banking_institutions i ON i.id = r.institution_id
+      WHERE r.started_at > now() - interval '36 hours' AND r.status <> 'RUNNING'
+      ORDER BY r.institution_id, r.started_at DESC`);
+  let stand: { letzterCheck?: string; unklar?: number } | null = null;
+  try { stand = JSON.parse(fs.readFileSync(standDatei, 'utf-8')); } catch { /* keine Merkdatei — kein Zähler */ }
+  return bankingHandlungZeilen(rows, stand, jetzt);
+}
+
+/** Reine Auswertung zu leseBankingHandlung (testbar ohne Datenbank). */
+export function bankingHandlungZeilen(
+  laeufe: Array<{ name: string; status: string; grund: string }>,
+  stand: { letzterCheck?: string; unklar?: number } | null,
+  jetzt: Date,
+): string[] {
+  const zeilen: string[] = [];
+  for (const r of laeufe) {
+    const name = String(r.name || 'Bank').split(' ')[0];
+    if (r.status === 'IMPORT_FAILED') {
+      const grund = String(r.grund || '').split('\n')[0].replace(/\s+/g, ' ').slice(0, 90);
+      zeilen.push(`🏦 ${name}: Abruf fehlgeschlagen${grund ? ` – ${grund}` : ''} → ${BANK_VERBINDEN}`);
+    } else if (r.status === 'REMINDER_SENT') {
+      zeilen.push(`🏦 ${name}: Umsätze über „Bank verbinden“ abrufen → ${BANK_VERBINDEN}`);
+    }
+  }
+  const alter = jetzt.getTime() - Date.parse(String(stand?.letzterCheck || ''));
+  const n = Number(stand?.unklar);
+  if (Number.isFinite(n) && n > 0 && alter >= 0 && alter < UNKLAR_ANZEIGE_STUNDEN * 3600_000) {
+    zeilen.push(`🏦 ${n} unklare Buchung${n === 1 ? '' : 'en'} ab 25 € (Wochencheck) → Report Banking-Wochencheck`);
+  }
+  return zeilen;
 }
 
 export function leseReisen(): ReiseKurz[] {
