@@ -189,7 +189,8 @@ export async function dokLauf(o: DokLaufOptionen): Promise<DokLaufErgebnis> {
       for (const d of aend.dateien) o.kopieMerkmale.add(`${d.groesse}.${endung(d.name)}`);
     }
 
-    const frisch = aend.dateien.filter((d) => d.geaendertIso >= DOK_START);
+    const start = q.startIso ?? DOK_START;
+    const frisch = aend.dateien.filter((d) => d.geaendertIso >= start);
     const frischeIds = new Set(frisch.map((d) => d.id));
     /* Aus der Nachholliste nur, was nicht inzwischen in neuerer Version kommt. */
     const kandidaten = [

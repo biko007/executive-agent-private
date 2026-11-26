@@ -67,7 +67,8 @@ const OWNER = 'juergen.bickel@bikolino.com';
 const SPIEGEL = path.join(HOME, 'icloud-spiegel');
 const SPIEGEL_WARNUNG = path.join(PERSONAL, 'neuheiten', 'spiegel-warnung.json');
 const SPIEGEL_ALT_MS = 26 * 3_600_000;
-const SPIEGEL_GROSS_BYTES = 20 * 1024 ** 3;
+/* Owner-Entscheidung 27.11.2026 „Variante 1“: rund 83 GB sind gewollt — Warnung erst darueber. */
+const SPIEGEL_GROSS_BYTES = 120 * 1024 ** 3;
 
 const argv = process.argv.slice(2);
 const probe = argv.includes('--probe');
@@ -158,10 +159,10 @@ function spiegelHinweise(z: SpiegelZustand, jetzt: Date, probe: boolean): { zeil
     zeilen.push(z.dateien === 0 && z.quelleZeitpunkt !== 'marker'
       ? `iCloud-Spiegel ist seit ${z.letzterIso.slice(0, 16).replace('T', ' ')} UTC leer — der launchd-Job am iMac ist noch nicht eingerichtet`
       : `iCloud-Spiegel steht seit ${z.letzterIso.slice(0, 16).replace('T', ' ')} UTC `
-        + `(${z.quelleZeitpunkt === 'marker' ? 'Marker .letzter-lauf' : 'Verzeichniszeit'}) — launchd-Job am iMac prüfen`);
+        + `(${z.quelleZeitpunkt === 'marker' ? 'Lebenszeichen _nicht-gespiegelt.tsv' : 'Verzeichniszeit'}) — launchd-Job am iMac prüfen`);
   }
   if (z.groesseBytes > SPIEGEL_GROSS_BYTES) {
-    zeilen.push(`iCloud-Spiegel ist ${gb} GB groß (> 20 GB) — Ausschlüsse im rsync-Job vorschlagen (Fotos, Videos, Backups)`);
+    zeilen.push(`iCloud-Spiegel ist ${gb} GB groß (> 120 GB, erwartet rund 83 GB) — rsync-Filter am iMac prüfen`);
   }
   return { zeilen, erzwingen };
 }

@@ -320,9 +320,9 @@ describe('iCloud-Spiegel (lokal, privat)', () => {
     expect(spiegelZustand(path.join(w, 'gibtsnicht')).vorhanden).toBe(false);
   });
 
-  test('privat: ohne Stand ab 18.10. registriert, keine CSV nach Dropbox, Spiegel unverändert', async () => {
+  test('privat: ohne Stand ab Stichtag registriert, keine CSV nach Dropbox, Spiegel unverändert', async () => {
     const w = spiegel();
-    const neu = new Date('2026-10-26T10:00:00Z');
+    const neu = new Date('2026-11-27T10:00:00Z');
     fs.utimesSync(path.join(w, 'Dokumente', 'L19', 'Rechnung Maurer.pdf'), neu, neu);
     /* Stand des Spiegels: Liste je Ordner und mtime der Datei (ohne dem Symlink zu folgen). */
     const abbild = () => JSON.stringify([fs.readdirSync(w).sort(), fs.readdirSync(path.join(w, 'Dokumente')).sort(),
@@ -337,6 +337,59 @@ describe('iCloud-Spiegel (lokal, privat)', () => {
     expect(uploads).toEqual([]);
     expect(fs.existsSync(path.join(z, 'icloud.jsonl'))).toBe(true);
     expect(abbild()).toBe(vorher);
+  });
+
+  test('Erstbefüllung 27.11.2026: Altdateien vor dem 26.11. sind Bestand, Steuer- und rsync-Zwischendateien zählen nie', async () => {
+    const w = spiegel();
+    const setze = (rel: string, iso: string, inhalt = 'x') => {
+      fs.mkdirSync(path.dirname(path.join(w, rel)), { recursive: true });
+      fs.writeFileSync(path.join(w, rel), inhalt);
+      const t = new Date(iso); fs.utimesSync(path.join(w, rel), t, t);
+    };
+    /* Alt: Archiv 2019, zwischen 18.10. und 25.11.2026, und die letzte Minute vor dem Stichtag (Berlin). */
+    setze('Dokumente/L19/Rechnung Maurer.pdf', '2019-03-01T10:00:00Z', '%PDF');
+    setze('Ablage/_Ordnungsprotokoll-20261028.csv', '2026-10-28T08:11:41Z');
+    setze('Ablage/2026/Rechnung MG24 Heizung.pdf', '2026-11-25T22:59:00Z', '%PDF');
+    /* Neu: Berliner 26.11., 00:00. */
+    setze('Ablage/2026/Rechnung N24 Strom.pdf', '2026-11-25T23:00:00Z', '%PDF');
+    /* Nie: Steuerdateien in der Wurzel und eine rsync-Zwischendatei mit mtime = jetzt. */
+    setze('_nicht-gespiegelt.tsv', '2026-11-27T00:05:00Z');
+    setze('_anforderungen.txt', '2026-11-27T00:05:00Z');
+    setze('Ablage/2020/Sonstiges/.live181.zip.EMkeZX', '2026-11-27T00:05:00Z');
+    const q = verzeichnisQuelle('icloud', w);
+    const a = await q.aenderungen(null);
+    const pfade = a.dateien.map((d) => d.pfad).sort();
+    expect(pfade).not.toContain('/_nicht-gespiegelt.tsv');
+    expect(pfade).not.toContain('/_anforderungen.txt');
+    expect(pfade).not.toContain('/Ablage/2020/Sonstiges/.live181.zip.EMkeZX');
+    const z = tmp();
+    const e = await dokLauf({ zustand: z, regeln: R, dokRegeln: D, quellen: [q], ersteSeite: () => '' });
+    expect(e.neu.map((x) => x.pfad)).toEqual(['/Ablage/2026/Rechnung N24 Strom.pdf']);
+    /* Zweiter Lauf: nichts mehr neu, auch wenn das Lebenszeichen neu geschrieben wird. */
+    setze('_nicht-gespiegelt.tsv', '2026-11-27T01:05:00Z', 'y');
+    const e2 = await dokLauf({ zustand: z, regeln: R, dokRegeln: D, quellen: [verzeichnisQuelle('icloud', w)], ersteSeite: () => '' });
+    expect(e2.neu).toHaveLength(0);
+  });
+
+  test('Lebenszeichen: mtime von _nicht-gespiegelt.tsv, der jüngere von Lebenszeichen und Marker gilt', () => {
+    const w = spiegel();
+    const t = (iso: string) => new Date(iso);
+    fs.utimesSync(path.join(w, '.letzter-lauf'), t('2026-10-27T09:49:00Z'), t('2026-10-27T09:49:00Z'));
+    fs.writeFileSync(path.join(w, '_nicht-gespiegelt.tsv'), 'pfad\tgrund\n');
+    fs.utimesSync(path.join(w, '_nicht-gespiegelt.tsv'), t('2026-11-27T00:05:00Z'), t('2026-11-27T00:05:00Z'));
+    const z = spiegelZustand(w);
+    expect(z.quelleZeitpunkt).toBe('marker');
+    expect(z.letzterIso).toBe('2026-11-27T00:05:00.000Z');
+    expect(z.dateien).toBe(1);
+    fs.unlinkSync(path.join(w, '.letzter-lauf'));
+    expect(spiegelZustand(w).letzterIso).toBe('2026-11-27T00:05:00.000Z');
+  });
+
+  test('andere Quellen behalten den Stichtag 18.10.2026', async () => {
+    const z = tmp();
+    const e = await dokLauf({ zustand: z, regeln: R, dokRegeln: D, nachlauf: true, ersteSeite: () => '',
+      quellen: [fakeQuelle([[datei({ geaendertIso: '2026-10-27T07:45:00Z' })]])] });
+    expect(e.neu).toHaveLength(1);
   });
 
   test('statisch: keine schreibende Dateioperation im Spiegelteil', () => {

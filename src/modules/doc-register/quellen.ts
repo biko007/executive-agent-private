@@ -54,6 +54,8 @@ export interface DokQuelle {
    * wenn der Owner ihn einrichtet — dann sollen seine Neuheiten nicht fehlen).
    */
   privat?: boolean;
+  /** Eigener Stichtag fuer Neuheiten (sonst DOK_START 18.10.2026). */
+  startIso?: string;
 }
 
 // ── Graph (SharePoint, OneDrive) ───────────────────────────────────────────
@@ -170,7 +172,22 @@ export function dropboxQuelle(adapter: DropboxAdapter): DokQuelle {
 
 /** Marker, den der rsync-Lauf mitbringt. */
 export const SPIEGEL_MARKER = '.letzter-lauf';
-const SPIEGEL_UEBERGEHEN = /^(\.ds_store|\.localized|icon\r)$|\.icloud$/i;
+/**
+ * Steuerdateien im Spiegel-Wurzelordner, keine Dokumente (Auftrag 27.11.2026):
+ * _nicht-gespiegelt.tsv schreibt der iMac bei jedem erfolgreichen Lauf neu —
+ * sie ist das Lebenszeichen; _anforderungen.txt ist optional.
+ */
+export const SPIEGEL_LEBENSZEICHEN = '_nicht-gespiegelt.tsv';
+const SPIEGEL_STEUERDATEIEN = new Set([SPIEGEL_MARKER, SPIEGEL_LEBENSZEICHEN, '_anforderungen.txt']);
+/**
+ * Stichtag der Erstbefuellung (Owner 27.11.2026, „Variante 1“, rund 48.000
+ * Altdateien): Dateien mit mtime vor dem 26.11.2026 (Berliner Mitternacht)
+ * sind Bestand — kein Registereintrag, keine KI, keine Meldung.
+ */
+export const SPIEGEL_START = '2026-11-25T23:00:00.000Z';
+/* Platzhalter, Finder-Dateien und rsync-Zwischendateien („.name.Ab3xYz“,
+   waehrend der Uebertragung mit mtime = jetzt). */
+const SPIEGEL_UEBERGEHEN = /^(\.ds_store|\.localized|icon\r)$|\.icloud$|^\..+\.[A-Za-z0-9]{6}$/i;
 
 interface SpiegelDatei { rel: string; groesse: number; mtimeMs: number }
 
@@ -183,7 +200,7 @@ function durchlaufe(wurzel: string): SpiegelDatei[] {
       const r = rel ? `${rel}/${e.name}` : e.name;
       if (e.isSymbolicLink()) continue;
       if (e.isDirectory()) { geh(r); continue; }
-      if (!e.isFile() || SPIEGEL_UEBERGEHEN.test(e.name) || (!rel && e.name === SPIEGEL_MARKER)) continue;
+      if (!e.isFile() || SPIEGEL_UEBERGEHEN.test(e.name) || (!rel && SPIEGEL_STEUERDATEIEN.has(e.name))) continue;
       try {
         const st = fs.statSync(path.join(wurzel, r));
         raus.push({ rel: r, groesse: st.size, mtimeMs: st.mtimeMs });
@@ -198,12 +215,13 @@ function durchlaufe(wurzel: string): SpiegelDatei[] {
  * Lokales Verzeichnis als Quelle. Es gibt keinen Delta-Dienst; jeder Lauf
  * liest den ganzen Baum, und das Register erkennt Neues ueber id (relativer
  * Pfad) und Hash (Groesse + mtime). rsync -a erhaelt die mtime, alte Dateien
- * fallen deshalb unter die Startgrenze 18.10.2026.
+ * fallen deshalb unter den Stichtag (Vorgabe SPIEGEL_START, 26.11.2026).
  */
-export function verzeichnisQuelle(name: DokQuellenName, wurzel: string): DokQuelle {
+export function verzeichnisQuelle(name: DokQuellenName, wurzel: string, startIso: string = SPIEGEL_START): DokQuelle {
   return {
     name,
     privat: true,
+    startIso,
     async aenderungen() {
       const dateien: DokDatei[] = durchlaufe(wurzel).map((f) => ({
         quelle: name, id: f.rel, pfad: `/${f.rel}`, name: path.basename(f.rel), groesse: f.groesse,
@@ -222,7 +240,7 @@ export function verzeichnisQuelle(name: DokQuellenName, wurzel: string): DokQuel
 
 export interface SpiegelZustand {
   vorhanden: boolean;
-  /** Zeitpunkt des letzten rsync-Laufs (Marker, sonst mtime des Verzeichnisses). */
+  /** Zeitpunkt des letzten rsync-Laufs (Lebenszeichen/Marker, der juengere; sonst mtime des Verzeichnisses). */
   letzterIso: string | null;
   quelleZeitpunkt: 'marker' | 'verzeichnis' | null;
   groesseBytes: number;
@@ -235,14 +253,12 @@ export function spiegelZustand(wurzel: string): SpiegelZustand {
     return { vorhanden: false, letzterIso: null, quelleZeitpunkt: null, groesseBytes: 0, dateien: 0 };
   }
   if (!st.isDirectory()) return { vorhanden: false, letzterIso: null, quelleZeitpunkt: null, groesseBytes: 0, dateien: 0 };
-  let letzterIso: string; let quelleZeitpunkt: 'marker' | 'verzeichnis';
-  try {
-    letzterIso = fs.statSync(path.join(wurzel, SPIEGEL_MARKER)).mtime.toISOString();
-    quelleZeitpunkt = 'marker';
-  } catch {
-    letzterIso = st.mtime.toISOString();
-    quelleZeitpunkt = 'verzeichnis';
+  let letzterIso: string = st.mtime.toISOString(); let quelleZeitpunkt: 'marker' | 'verzeichnis' = 'verzeichnis';
+  let juengster = -1;
+  for (const n of [SPIEGEL_LEBENSZEICHEN, SPIEGEL_MARKER]) {
+    try { juengster = Math.max(juengster, fs.statSync(path.join(wurzel, n)).mtimeMs); } catch { /* fehlt */ }
   }
+  if (juengster >= 0) { letzterIso = new Date(juengster).toISOString(); quelleZeitpunkt = 'marker'; }
   const alle = durchlaufe(wurzel);
   return {
     vorhanden: true, letzterIso, quelleZeitpunkt,
