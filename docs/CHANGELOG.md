@@ -4,6 +4,17 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## Stand 2026-11-27 — iCloud-Spiegel: Stichtag für die Erstbefüllung
+
+Der iMac-Spiegel läuft seit 26.11.2026 23:05 UTC (Owner „Variante 1“: rund 48.000 Dateien / 83 GB, fast
+alles Altdateien, rsync erhält die mtime). Damit die Erstbefüllung keine Registereinträge, KI-Bewertungen
+oder Meldungen auslöst, gilt für die Quelle `icloud` ein eigener Stichtag `SPIEGEL_START`
+(26.11.2026 00:00 Berlin, `DokQuelle.startIso`); die übrigen Quellen behalten 18.10.2026. Nie gezählt:
+die Steuerdateien `_nicht-gespiegelt.tsv` und `_anforderungen.txt` in der Wurzel sowie rsync-Zwischendateien
+(`.name.Ab3xYz`). Lebenszeichen der 26-h-Frühwarnung: der jüngere Zeitpunkt von `_nicht-gespiegelt.tsv` und
+`.letzter-lauf`. Größenwarnung erst über 120 GB. Rückweg: `SPIEGEL_START` auf `DOK_START` setzen bzw. Commit
+zurücknehmen; wirkt beim nächsten Stundenlauf (Skript läuft aus dem Quellstand).
+
 ## Stand 2026-11-26 — Report-Ablage: alte Reports automatisch nach ALTE REPORTS/
 
 Owner-Freigabe 26.11.2026 22:45 („Freigabe Report-Ablage automatisch“). Vorher am selben Abend einmalig
