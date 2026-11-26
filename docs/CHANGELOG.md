@@ -4,6 +4,21 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## Stand 2026-11-26 — Report-Ablage: alte Reports automatisch nach ALTE REPORTS/
+
+Owner-Freigabe 26.11.2026 22:45 („Freigabe Report-Ablage automatisch“). Vorher am selben Abend einmalig
+1.188 Dateien von `/bikosoc-reports/` nach `/bikosoc-reports/ALTE REPORTS/` verschoben
+(report-alte-reports-verschieben-20261126.md; Prüfung: kein Prozess liest alte Reports aus Dropbox).
+Jetzt täglich 03:00 Europe/Berlin im Gateway (`index.ts`, Modul `src/modules/report-ablage`): Dateien der
+obersten Ebene, älter als 7 Tage (Datum JJJJMMTT im Namen, sonst Dropbox-Änderungsdatum als Berliner
+Tag), wandern per `move_batch_v2` (`autorename: false`) nach `ALTE REPORTS/`. Unterordner nie; nie
+löschen, nie überschreiben — Namenskonflikt bleibt liegen und steht im Protokoll; höchstens 1.000 je Lauf.
+Protokoll im Journal (`[report-ablage] …`), Telegram dev nur bei Fehlern. Neuer Adapteraufruf
+`DropboxAdapter.moveBatch` (optional, mit Basis-Präfix), `listFolder` liefert `serverModified`.
+Trockenlauf: `bun run scripts/report-ablage.ts --trocken [--stichtag JJJJ-MM-TT]`.
+
+---
+
 ## Stand 2026-11-15 — Telegram-Kanal entlastet: Briefing-Kurzfassung, Stundenlauf stumm
 
 Owner-Rüge 15.11.2026 13:19 (Vancouver), Auftrag 22:25 Berlin. Telegram bekommt vom Morgen- und

@@ -45,6 +45,18 @@ export interface DropboxEntry {
   readonly pathDisplay: string;
   readonly name: string;
   readonly size: number;
+  /** ISO, Server-Zeit der letzten Aenderung (nur Dateien; Ordner: leer). */
+  readonly serverModified?: string;
+}
+
+/** Ein Auftrag fuer moveBatch und sein Ergebnis. */
+export interface DropboxMoveAuftrag { readonly from: string; readonly to: string }
+export interface DropboxMoveErgebnis {
+  readonly from: string;
+  readonly to: string;
+  readonly ok: boolean;
+  /** Dropbox-Fehlerbeschreibung, z. B. "to/conflict/file". */
+  readonly fehler?: string;
 }
 
 /** Eintrag aus listChanges — mit Aenderungsdatum und Inhalts-Hash. */
@@ -91,6 +103,15 @@ export interface DropboxAdapter {
   moveFile(fromPath: string, toPath: string): Promise<void>;
 
   /**
+   * Viele Dateien in einem Auftrag verschieben (`move_batch_v2`), OHNE
+   * Umbenennen: Liegt am Ziel schon eine Datei, schlaegt nur dieser Eintrag
+   * fehl, die Quelle bleibt liegen, nichts wird ueberschrieben. Hoechstens
+   * 1.000 Eintraege je Aufruf (Grenze von Dropbox). Ergebnis je Eintrag in
+   * derselben Reihenfolge (Report-Ablage 26.11.2026).
+   */
+  moveBatch?(auftraege: DropboxMoveAuftrag[]): Promise<DropboxMoveErgebnis[]>;
+
+  /**
    * Aenderungen seit einem Cursor, rekursiv und nur lesend (Dokumenten-Register
    * 27.10.2026). Ohne Cursor beginnt die Liste bei `path` von vorn; `latest`
    * liefert nur einen Cursor fuer „ab jetzt", ohne Eintraege. Eine Seite je
@@ -104,6 +125,18 @@ export interface DropboxAdapter {
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
+
+/** Dropbox-Fehlerobjekt als kurzer Pfad, z. B. {".tag":"to","to":{".tag":"conflict",...}} -> "to/conflict/file". */
+export function fehlerPfad(f: unknown): string {
+  const teile: string[] = [];
+  let x: any = f;
+  for (let n = 0; x && typeof x === "object" && typeof x[".tag"] === "string" && n < 5; n++) {
+    teile.push(x[".tag"]);
+    x = x[x[".tag"]];
+  }
+  if (typeof x === "string") teile.push(x);
+  return teile.join("/") || "unbekannt";
+}
 
 /**
  * Wo der bisherige App-Ordner im gesamten Dropbox-Konto liegt.
@@ -509,6 +542,7 @@ export function createDropboxAdapter(params: {
         pathDisplay: (e["path_display"] as string) ?? "",
         name: (e["name"] as string) ?? "",
         size: (e["size"] as number) ?? 0,
+        serverModified: (e["server_modified"] as string) ?? "",
       }));
     },
 
@@ -579,6 +613,52 @@ export function createDropboxAdapter(params: {
       throw mapError(response.status, errorBody);
     },
 
+    async moveBatch(auftraege): Promise<DropboxMoveErgebnis[]> {
+      if (auftraege.length === 0) return [];
+      if (auftraege.length > 1000) throw new Error(`moveBatch: ${auftraege.length} Eintraege, hoechstens 1000`);
+      const post = async (pfad: string, body: unknown): Promise<Record<string, any>> => {
+        const r = await apiCallWithRefresh(`${API_BASE}/2/${pfad}`, {
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        if (!r.ok) throw mapError(r.status, await r.text());
+        return (await r.json()) as Record<string, any>;
+      };
+      let antwort = await post("files/move_batch_v2", {
+        entries: auftraege.map((a) => ({ from_path: a.from, to_path: a.to })),
+        autorename: false,
+        allow_ownership_transfer: false,
+      });
+      const jobId = antwort["async_job_id"] as string | undefined;
+      let fehlversuche = 0;
+      /* Grosse Auftraege laufen bei Dropbox asynchron. Abfragen, bis fertig;
+         Reissleine nach 15 Minuten, damit ein haengender Job den Lauf nicht
+         ewig festhaelt. Er laeuft bei Dropbox trotzdem zu Ende. */
+      for (let n = 0; jobId && (antwort[".tag"] === "async_job_id" || antwort[".tag"] === "in_progress"); n++) {
+        if (n >= 450) throw new Error(`moveBatch: Job ${jobId} nach 15 Minuten nicht fertig`);
+        await new Promise((res) => setTimeout(res, n === 0 ? 500 : 2000));
+        /* Ein voruebergehender Fehler (429/5xx) bei der Statusabfrage darf den
+           Lauf nicht abbrechen: Dropbox verschiebt trotzdem weiter, und die
+           Meldung „0 verschoben" waere falsch (Review 26.11.2026). Erst nach
+           fuenf Fehlversuchen hintereinander wird abgebrochen. */
+        try {
+          antwort = await post("files/move_batch/check_v2", { async_job_id: jobId });
+          fehlversuche = 0;
+        } catch (e) {
+          if (++fehlversuche >= 5) {
+            throw new Error(`moveBatch: Status von Job ${jobId} nicht abrufbar (${e instanceof Error ? e.message : String(e)}) — Dropbox verschiebt moeglicherweise weiter`);
+          }
+        }
+      }
+      if (antwort[".tag"] === "failed") throw new Error(`moveBatch: Job fehlgeschlagen ${JSON.stringify(antwort).slice(0, 300)}`);
+      const eintraege = (antwort["entries"] as Record<string, any>[]) ?? [];
+      return auftraege.map((a, i) => {
+        const e = eintraege[i];
+        if (e && e[".tag"] === "success") return { ...a, ok: true };
+        return { ...a, ok: false, fehler: e ? fehlerPfad(e["failure"]) : "keine Antwort" };
+      });
+    },
+
     async healthCheck(): Promise<boolean> {
       const testPath = "/healthcheck.txt";
       const testBody = Buffer.from(`bikosoc Dropbox connection verified: ${new Date().toISOString()}\n`);
@@ -626,6 +706,10 @@ export function createDropboxAdapter(params: {
     },
     downloadFile: (p) => roh.downloadFile(hinein(p)),
     moveFile: (von, nach) => roh.moveFile(hinein(von), hinein(nach)),
+    async moveBatch(auftraege) {
+      const erg = await roh.moveBatch!(auftraege.map((a) => ({ from: hinein(a.from), to: hinein(a.to) })));
+      return erg.map((e, i) => ({ ...e, from: auftraege[i].from, to: auftraege[i].to }));
+    },
     async listChanges(p) {
       const seite = await roh.listChanges!({ ...p, path: hinein(p.path) });
       return {

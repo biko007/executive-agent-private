@@ -740,6 +740,28 @@ liest.
 - **Grenzen:** loescht keine Reise, verschickt nichts, legt keine
   Kalendereintraege an.
 
+## 9g. Report-Ablage (report-ablage)
+
+Seit 26.11.2026 (Owner-Freigabe 22:45). Täglich 03:00 Europe/Berlin, Taktgeber in `index.ts`
+(Minutentakt, Tagesmarke vor dem Lauf). Quelle `/bikosoc-reports/` (nur oberste Ebene, App-Ordner-
+Koordinaten; der Adapter setzt `/Apps/bikosoc-reports` davor), Ziel `/bikosoc-reports/ALTE REPORTS/`.
+
+- **Auswahl** (`waehleAblage`, rein): Datei älter als 7 Tage. Alter = Berliner Kalendertag aus dem
+  ersten gültigen `JJJJMMTT` im Namen (keine längeren Ziffernfolgen, keine unmöglichen Tage), sonst aus
+  `server_modified`. Genau 7 Tage bleibt, Zukunft bleibt, ohne bestimmbares Datum bleibt. Ordner nie.
+- **Schranken:** `move_batch_v2` mit `autorename: false` — nie löschen, nie überschreiben. Namen, die im
+  Ziel schon liegen, werden gar nicht erst beauftragt (Konfliktliste); meldet Dropbox trotzdem einen
+  Konflikt, bleibt die Quelle liegen und der Eintrag steht in der Fehlerliste. Höchstens 1.000 je Lauf,
+  älteste zuerst, Rest am nächsten Tag.
+- **Meldung:** Protokollzeile `[report-ablage] …` im Journal des Gateways; Telegram dev nur bei Fehler
+  oder Abbruch (Regel „Stundenlauf stumm“).
+- **Warum gefahrlos:** Kein Prozess liest alte Reports aus Dropbox — Report-Watcher schreibt nur,
+  Prompt-Inbox prüft lokal `~/bikosoc-spec/`, Dokumentregister schließt `^/apps/bikosoc-reports/`,
+  `.md` und `/report-…` aus.
+- **Trockenlauf:** `bun run scripts/report-ablage.ts --trocken [--stichtag JJJJ-MM-TT]` (verschiebt nie).
+- **Abschalten:** Block „Report-Ablage“ in `index.ts` entfernen und deployen; Verschobenes mit
+  `move_batch_v2` in Gegenrichtung zurückholen.
+
 ## 10. Mail-Scanner Meeting-Detection + Calendar-Path
 
 **Status:** ✅ live seit 2026-07-10 (Evidence Bundle `docs/workpackages/2026-07-10-meeting-detection.md`)

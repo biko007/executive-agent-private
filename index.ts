@@ -132,6 +132,7 @@ import {
 } from './src/modules/cue-delegation/index.js';
 import { dropboxZugang } from './src/adapters/dropbox-zugang.js';
 import type { DropboxAdapter } from './src/adapters/dropbox.js';
+import { ablageLauf, ablageProtokoll, ABLAGE_UHRZEIT } from './src/modules/report-ablage/index.js';
 import {
   kopfblockLesen, kopfblockFallback, uebernahmeNachricht, ergebnisNachricht, betreffFehlt,
   ergebnisKnoepfe, erzeugeNachlauf,
@@ -4051,6 +4052,45 @@ export default function (api: any) {
       }
     }, 60_000);
     api.logger.info('[banking-weekly] Montagsabgleich angemeldet (Mo 13:00 Europe/Berlin)');
+  }
+
+  // ── Report-Ablage (täglich 03:00 Europe/Berlin) ───────────────────────────
+  //
+  // Owner-Freigabe 26.11.2026, 22:45 („Freigabe Report-Ablage automatisch“):
+  // Was auf der obersten Ebene von /bikosoc-reports/ älter als 7 Tage ist,
+  // wandert nach ALTE REPORTS/. Regel und Schranken stehen im Modul
+  // src/modules/report-ablage. Stumm im Erfolgsfall (Regel „Stundenlauf
+  // stumm“ vom 15.11.2026): Protokoll nur im Journal, Telegram nur bei Fehler.
+  if (!g.__ea_reportAblageRegistered) {
+    g.__ea_reportAblageRegistered = true;
+    let letzterAblageTag = '';
+
+    setInterval(async () => {
+      const inBerlin = new Date(new Date().toLocaleString('en-US', { timeZone: 'Europe/Berlin' }));
+      const nowHHMM = `${String(inBerlin.getHours()).padStart(2, '0')}:${String(inBerlin.getMinutes()).padStart(2, '0')}`;
+      const heute = berlinDate(0);
+      if (nowHHMM !== ABLAGE_UHRZEIT || letzterAblageTag === heute) return;
+      // Tagesmarke VOR dem Lauf: ein hängender Lauf darf nicht doppelt starten.
+      letzterAblageTag = heute;
+
+      const adapter = g.__ea_dropboxAdapter as DropboxAdapter | null;
+      if (!adapter) { api.logger.warn('[report-ablage] kein Dropbox-Adapter — Lauf übersprungen'); return; }
+      try {
+        const erg = await ablageLauf({ adapter });
+        api.logger.info(ablageProtokoll(erg));
+        if (erg.fehler.length) {
+          await sendTelegramToRole('dev',
+            `🔴 Report-Ablage: ${erg.fehler.length} Datei(en) nicht verschoben, ${erg.verschoben} verschoben. `
+            + `Erste: ${erg.fehler.slice(0, 3).map((f) => `${f.name} (${f.fehler})`).join(', ')}. Nichts gelöscht.`,
+            { fallbackToOperativ: true }).catch(() => {});
+        }
+      } catch (e: any) {
+        api.logger.error(`[report-ablage] abgebrochen: ${e.message}`);
+        await sendTelegramToRole('dev', `🔴 Report-Ablage abgebrochen — ${e.message}. Nichts gelöscht.`,
+          { fallbackToOperativ: true }).catch(() => {});
+      }
+    }, 60_000);
+    api.logger.info(`[report-ablage] angemeldet (täglich ${ABLAGE_UHRZEIT} Europe/Berlin)`);
   }
 
   // ── Wöchentlicher Health-Report → src/modules/health/commands.ts (Timer) ──
