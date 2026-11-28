@@ -774,7 +774,7 @@ Jürgen Bickel"** (Routine; Standard).
   persönliche Kontakte (Mieter aus dem Sekretariat-Kontext, `persoenlicheNamen`) A → Muster auf
   Titel + Gegenüber (Behörde, Vertrag/Kündigung, Anwalt/Notar, Bank, Vermögen, Familie, Mieter) →
   KI-Feld `absender` im Bewertungsschema → B. Der Mailtext zählt bewusst nicht (IBAN/„Bank" steht fast überall).
-- **Ziel** `entwurfZiel`: A → Owner-Postfach; B → `HANS_DAMPF_POSTFACH` mit Signatur `SIGNATUR_B`
+- **Ziel** `entwurfZiel`: A → Owner-Postfach; B → `HANS_DAMPF_POSTFACH` mit Signatur `SIGNATUR_B` (Text vom Owner freigegeben 28.11.2026)
   (drei Zeilen, KI offengelegt, EU-AI-Act Art. 50) und Owner in BCC; B ohne Postfach → Owner-Postfach,
   „B (Postfach fehlt)".
 - **Anlegen** `src/modules/absender/entwurf.ts` + `scripts/mail-entwurf.ts`: nur `POST /users/{pf}/messages`

@@ -347,7 +347,7 @@ Gilt für Sekretariat, Nachfass-Logik und alle Mailentwürfe von cc.
 | | Wer | Wann | Postfach |
 |---|---|---|---|
 | **A** | „Jürgen Bickel" | Behörden, Verträge/Kündigungen, Anwalt, Bank, Vermögen, Familie, persönliche Beziehungen (auch Mieter) oder auf Owner-Wunsch | Owner-Postfach (M365 oder Yahoo wie bisher), Versand nur Owner |
-| **B** | „Hans Dampf – Assistenz von Jürgen Bickel" | Routine: Belege nachfordern, Termine abstimmen, Rückfragen bei Dienstleistern/Shops, Erinnerungen an Doris, Statusabfragen. **Standard** | eigenes Postfach `HANS_DAMPF_POSTFACH` (Env), Signatur `SIGNATUR_B` (KI offengelegt, EU-AI-Act Art. 50), Owner immer in BCC. Fehlt das Postfach: Owner-Postfach, Kennzeichnung **„B (Postfach fehlt)"** |
+| **B** | „Hans Dampf – Assistenz von Jürgen Bickel" | Routine: Belege nachfordern, Termine abstimmen, Rückfragen bei Dienstleistern/Shops, Erinnerungen an Doris, Statusabfragen. **Standard** | eigenes Postfach `HANS_DAMPF_POSTFACH` (Env), Signatur `SIGNATUR_B` (KI offengelegt, EU-AI-Act Art. 50; **Text freigegeben 28.11.2026**, Änderung nur nach neuer Freigabe), Owner immer in BCC. Fehlt das Postfach: Owner-Postfach, Kennzeichnung **„B (Postfach fehlt)"** |
 
 - Probephase: **nur Entwurf**, auch für B kein Versand. Später Versand nur für eine vom Owner freigegebene Empfänger-/Themenliste (neue Freigabe nötig).
 - Regeln: `src/modules/absender` (`bestimmeAbsender`: Owner-Umstufung → interne Mitarbeiter B → Art bescheid/vertrag/kuendigung A → persönliche Kontakte/Mieter A → Muster auf Titel und Gegenüber → KI-Feld `absender` → B). Nur Titel und Gegenüber zählen, nicht der Mailtext.
