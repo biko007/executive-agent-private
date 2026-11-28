@@ -13,6 +13,7 @@
  */
 import { VORSCHLAG_TEXT } from './schema.js';
 import { anzeigeName } from './kurz.js';
+import { absenderVermerk } from './bericht.js';
 import type { Vorgang } from './lauf.js';
 
 export const VORBRIEFING_DECKEL_USD = 1.5;
@@ -24,7 +25,8 @@ export function zuordnungsFragen(vorgaenge: Vorgang[], textSicher: (t: string) =
     .map((v) => {
       const kurz = anzeigeName(v);
       const schritt = String(v.naechsterSchritt || '').replace(/\s+/g, ' ').trim();
-      const frage = `${VORSCHLAG_TEXT[v.vorschlag] ?? v.vorschlag}${schritt ? ` – ${schritt.slice(0, 110)}${schritt.length > 110 ? '…' : ''}` : ''}`;
+      const ab = absenderVermerk(v);
+      const frage = `${VORSCHLAG_TEXT[v.vorschlag] ?? v.vorschlag}${ab ? ` · ${ab}` : ''}${schritt ? ` – ${schritt.slice(0, 110)}${schritt.length > 110 ? '…' : ''}` : ''}`;
       return { kurz: textSicher(kurz), frage: textSicher(frage), freigabe: `Freigabe Vorgang ${kurz}` };
     });
 }

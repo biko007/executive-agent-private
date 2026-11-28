@@ -33,6 +33,8 @@ export interface Korrektur {
     vorschlag?: Vorschlag;
     naechsterSchritt?: string;
     begruendung?: string;
+    /** Absender umstufen (Owner 28.11.2026): A Jürgen Bickel, B Hans Dampf — gilt dauerhaft für den Vorgang. */
+    absender?: 'A' | 'B';
     /** Fristen ohne Objekt (z. B. Steuer, ELSTER), die das Abendbriefing ab ihrem Vorlauf zeigt. */
     /** `angelegt` (ISO) setzt wendeAn, falls es fehlt — der Fristen-Abgleich prüft nur ab dort. */
     fristen?: Array<{ termin: string; was: string; vorlaufTage?: number; an?: string[]; angelegt?: string }>;
@@ -74,6 +76,11 @@ export function wendeAn(vorgaenge: Array<Record<string, any>>, k: Korrektur, zei
     const g = kurzGeglaettet(felder.kurz);
     if (g) felder.kurz = eindeutigeKurz(g, vorgaenge.filter((x) => x !== v).map((x) => x.kurz).filter(Boolean));
     else delete felder.kurz;
+  }
+  if (felder.absender !== undefined) {
+    if (felder.absender === 'A' || felder.absender === 'B') {
+      v.absenderOwner = felder.absender; v.absenderGrund = 'Owner-Umstufung';
+    } else delete felder.absender;
   }
   for (const [feld, wert] of Object.entries(felder)) if (wert !== undefined) v[feld] = wert;
   if (Array.isArray(v.fristen)) for (const f of v.fristen) if (f && !f.angelegt) f.angelegt = zeit;

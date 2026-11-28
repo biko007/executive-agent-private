@@ -55,6 +55,8 @@ export interface Bewertung {
   vorschlag: Vorschlag;
   /** Konkreter nächster Schritt, ein bis drei Sätze. */
   naechsterSchritt: string;
+  /** Absender eines Entwurfs (Owner 28.11.2026): A Jürgen Bickel, B Hans Dampf; optional, fehlt → Regeln. */
+  absender?: 'A' | 'B' | null;
 }
 
 const istDatum = (s: unknown) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
@@ -108,6 +110,7 @@ export function pruefeBewertung(roh: unknown): { ok: true; wert: Bewertung } | {
       bis: o.bis ?? null,
       vorschlag: o.vorschlag,
       naechsterSchritt: text(o.naechsterSchritt, 1500),
+      absender: o.absender === 'A' || o.absender === 'B' ? o.absender : null,
     },
   };
 }
@@ -128,5 +131,6 @@ export const SCHEMA_TEXT = `{
   "erwartet": "was vom Owner erwartet wird | null",
   "bis": "YYYY-MM-DD | null",
   "vorschlag": "a | b | c | d | e | f",
-  "naechsterSchritt": "konkret: bei c der Antworttext in Stichpunkten, bei a Objekt/Kostenart/Betrag, bei d Datum und Quelle"
+  "naechsterSchritt": "konkret: bei c der Antworttext in Stichpunkten, bei a Objekt/Kostenart/Betrag, bei d Datum und Quelle",
+  "absender": "nur bei c/e: A (Jürgen Bickel: Behörde, Vertrag/Kündigung, Anwalt, Bank, Vermögen, Familie, persönliche Beziehung, Mieter) | B (Hans Dampf, Assistenz: Routine – Belege nachfordern, Termine, Rückfragen bei Dienstleistern/Shops, Erinnerungen an Mitarbeiter, Statusabfragen) | null"
 }`;

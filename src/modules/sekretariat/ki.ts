@@ -65,6 +65,7 @@ export function systemPrompt(k: Kontext): string {
     'Relevant ist, was eine Handlung, Entscheidung, Zahlung, Frist oder Ablage verlangt oder Fakten zu Objekten, Verträgen, Behörden, Banken, Versicherungen enthält. Nicht relevant: Werbung, Newsletter, reine Information ohne Bezug, Privates ohne Handlungsbedarf.',
     'Ordne einem BESTEHENDEN Vorgang zu, wenn Objekt und Thema passen (auch bei anderem Absender, z. B. Behörde und Handwerker zum selben Nachweis). Sonst neuer Vorgang mit kurzem Titel „<Objekt> <Thema>".',
     'Vorschlag: a Beleg ablegen + Buchungsvorschlag (Objekt, Kostenart, Betrag) · b Fakten in bikosoc einarbeiten (Zählerstände, Vertragsdaten) · c Antwortentwurf (Kernpunkte des Textes) · d Frist/Termin anlegen (Datum, Quelle) · e Reklamation/Widerspruch · f nur zur Kenntnis.',
+    'Absender eines Entwurfs (nur bei c/e): A = Jürgen Bickel selbst (Behörden, Verträge/Kündigungen, Anwalt, Bank, Vermögen, Familie, persönliche Beziehungen, Mieter); B = Hans Dampf, KI-Assistenz von Jürgen Bickel (Routine: Belege nachfordern, Termine abstimmen, Rückfragen bei Dienstleistern/Shops, Erinnerungen an Mitarbeiter, Statusabfragen). Im Zweifel B, bei Persönlichem oder rechtlich Bindendem A.',
     'Gib nie Passwörter, PINs oder andere Zugangsdaten wieder — schreibe stattdessen „Zugangsdaten liegen in der Mail".',
     'Erfinde nichts: Fakten nur, wenn sie im Text stehen. Datum immer YYYY-MM-DD. Antworte NUR mit JSON nach diesem Schema, ohne Erklärtext:',
     SCHEMA_TEXT,

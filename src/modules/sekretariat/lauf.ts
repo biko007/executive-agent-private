@@ -23,6 +23,7 @@ import { vorfilter, zweitesNetz, type Element, type NetzTreffer } from './elemen
 import { bewerteMitKi, kostenUsd, type Kontext, type KiClient } from './ki.js';
 import { VORSCHLAG_TEXT, type Bewertung, type Vorschlag } from './schema.js';
 import { vergibKurz } from './kurz.js';
+import { bestimmeAbsender, persoenlicheNamen, type Absender } from '../absender/index.js';
 import type { Regelwerk } from '../mail-register/relevanz.js';
 import type { DokRegeln } from '../doc-register/relevanz.js';
 
@@ -76,6 +77,11 @@ export interface Vorgang {
   naechsterSchritt: string;
   begruendung: string;
   elemente: string[];
+  /** Absender eines Entwurfs (Owner 28.11.2026): A Jürgen Bickel, B Hans Dampf (`modules/absender`). */
+  absender?: Absender;
+  absenderGrund?: string;
+  /** Umstufung durch den Owner (Korrektur `aenderung.absender`) — bleibt über alle Läufe. */
+  absenderOwner?: Absender;
 }
 
 interface Speicher {
@@ -231,6 +237,8 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
   const beruehrt = new Set<string>();
   let aufrufe = 0;
   const schonAufrufe = d.deckelProStunde == null ? 0 : aufrufeLetzteStunde(d.zustand, jetzt);
+  /* Mieter und andere persönliche Kontakte → Absender A (Owner 28.11.2026). */
+  const persoenlich = persoenlicheNamen(d.kontext.kontakte ?? []);
 
   /* Offenes aus früheren Läufen (erfasst, wartet, fehler) kommt zuerst wieder
      dran; dann das Neue. Fertig Bewertetes wird nie zweimal angefasst. */
@@ -369,6 +377,9 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
     const juengstes = v.elemente.map((k) => s.elemente[k]?.datum ?? '').sort().slice(-1)[0] ?? '';
     if (b.relevant && e.datum >= juengstes) {
       v.vorschlag = b.vorschlag; v.naechsterSchritt = b.naechsterSchritt; v.begruendung = b.begruendung;
+      const ab = bestimmeAbsender({ titel: `${v.titel} ${e.titel}`, gegenueber: e.typ === 'mail' ? `${e.vonName ?? ''} ${e.von}` : '',
+        art: b.art, ki: b.absender ?? null, owner: v.absenderOwner ?? null, persoenlich });
+      v.absender = ab.kategorie; v.absenderGrund = ab.grund;
     }
     Object.assign(v, vorgangsFrist(v.elemente.map((k) => (k === e.kennung ? { ...st, bewertung: b } : s.elemente[k])), zeit, v.fristen));
     if (!v.objekt && b.objekt) v.objekt = b.objekt;

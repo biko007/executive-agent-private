@@ -4,6 +4,14 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## Stand 2026-11-28 — Absender A/B, Hans-Dampf-Postfach (Probephase, nur Entwurf)
+
+Owner-Freigabe 28.11.2026 22:45. Neues Modul `src/modules/absender` (Regeln A/B, Ziel-Postfach, Signatur B,
+Entwurf per Graph ohne Versand), Skript `scripts/mail-entwurf.ts`. Sekretariat: KI-Feld `absender`, Vorgangsfelder
+`absender`/`absenderGrund`/`absenderOwner`, Korrektur `aenderung.absender`, Vermerk in Stundenreport und
+Zuordnungsfragen. Reportkopf `absender:` mit Anzeige und Warnung im Telegram-Ergebnis. Bis `HANS_DAMPF_POSTFACH`
+gesetzt ist, entstehen B-Entwürfe im Owner-Postfach als „B (Postfach fehlt)". Details `docs/ARCHITECTURE.md` 9h.
+
 ## Stand 2026-11-27 — iCloud-Spiegel: Stichtag für die Erstbefüllung
 
 Der iMac-Spiegel läuft seit 26.11.2026 23:05 UTC (Owner „Variante 1“: rund 48.000 Dateien / 83 GB, fast

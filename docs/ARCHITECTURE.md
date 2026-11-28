@@ -762,6 +762,34 @@ Koordinaten; der Adapter setzt `/Apps/bikosoc-reports` davor), Ziel `/bikosoc-re
 - **Abschalten:** Block „Report-Ablage“ in `index.ts` entfernen und deployen; Verschobenes mit
   `move_batch_v2` in Gegenrichtung zurückholen.
 
+## 9h. Absender A/B und Hans-Dampf-Postfach (absender)
+
+Seit 28.11.2026 (Owner-Freigabe 22:45). Jeder Mailentwurf trägt eine Kategorie:
+**A „Jürgen Bickel"** (Behörden, Verträge/Kündigungen, Anwalt, Bank, Vermögen, Familie,
+persönliche Beziehungen inkl. Mieter, Owner-Wunsch) oder **B „Hans Dampf – Assistenz von
+Jürgen Bickel"** (Routine; Standard).
+
+- **Regeln** `src/modules/absender/index.ts`, rein: `bestimmeAbsender` in der Reihenfolge
+  Owner-Umstufung → interne Mitarbeiter (Domain bikolino.com) B → Art `bescheid|vertrag|kuendigung` A →
+  persönliche Kontakte (Mieter aus dem Sekretariat-Kontext, `persoenlicheNamen`) A → Muster auf
+  Titel + Gegenüber (Behörde, Vertrag/Kündigung, Anwalt/Notar, Bank, Vermögen, Familie, Mieter) →
+  KI-Feld `absender` im Bewertungsschema → B. Der Mailtext zählt bewusst nicht (IBAN/„Bank" steht fast überall).
+- **Ziel** `entwurfZiel`: A → Owner-Postfach; B → `HANS_DAMPF_POSTFACH` mit Signatur `SIGNATUR_B`
+  (drei Zeilen, KI offengelegt, EU-AI-Act Art. 50) und Owner in BCC; B ohne Postfach → Owner-Postfach,
+  „B (Postfach fehlt)".
+- **Anlegen** `src/modules/absender/entwurf.ts` + `scripts/mail-entwurf.ts`: nur `POST /users/{pf}/messages`
+  bzw. `…/{id}/createReply`, Outlook-Kategorie „Absender …", Probe ohne Aufruf. Kein `/send` (statischer Test).
+  Antwort im Strang nur aus dem Owner-Postfach (die Mail-ID gehört dorthin).
+- **Sekretariat**: `Vorgang.absender`, `absenderGrund`, `absenderOwner` (Korrektur `aenderung.absender`);
+  Vermerk „Absender: …" in Stundenreport und Zuordnungsfragen bei Vorschlag c/e; Altbestand ohne Feld per Regel auf den Titel.
+- **Reportkopf**: `absender:` neben `betreff:`; `report-telegram` zeigt „✉️ Entwurf · Absender: …" und warnt, wenn er bei „Entwurf …" fehlt.
+- **Eingang**: `src/modules/absender/eingang.ts` liest den Posteingang von `HANS_DAMPF_POSTFACH` (GET, letzte 3 Tage) als Sekretariat-Quelle `hans-dampf` im Stundenlauf und in der Vorlauf-Suche (Quellenzeile „hans.dampf@“).
+- **Graph**: Die App-Registrierung hat tenantweit `Mail.Read`, `Mail.ReadWrite`, `Mail.Send` (Anwendungsberechtigungen,
+  geprüft 28.11.2026) — damit ist ein weiteres Postfach im Tenant ohne Änderung erreichbar. Postfächer **anlegen** kann sie
+  nicht (kein `User.ReadWrite.All`, keine Exchange-Verwaltungsrolle). `hans.dampf@bikolino.com` besteht als SharedMailbox;
+  Lesen per Graph funktioniert (keine einschränkende ApplicationAccessPolicy für dieses Postfach). Postfachregeln und
+  Weiterleitung sind per Graph nicht lesbar (dafür fehlt `MailboxSettings.Read`; die Exchange-Weiterleitung ist kein Graph-Feld).
+
 ## 10. Mail-Scanner Meeting-Detection + Calendar-Path
 
 **Status:** ✅ live seit 2026-07-10 (Evidence Bundle `docs/workpackages/2026-07-10-meeting-detection.md`)

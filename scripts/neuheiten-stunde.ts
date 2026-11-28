@@ -39,6 +39,8 @@ import { dokKennung } from '../src/modules/doc-register/relevanz.js';
 import { erstelleMailboxZugang } from '../src/modules/mail-register/index.js';
 import { nurLesendGraph, dataText } from '../src/modules/mail-register/lesend.js';
 import { kurzId } from '../src/modules/mail-register/relevanz.js';
+import { hansDampfPostfach } from '../src/modules/absender/index.js';
+import { hansDampfEingang } from '../src/modules/absender/eingang.js';
 import {
   anthropicClient, ladeKontext, mieterErsetzer, ohneZugangsdaten, ladeKorrekturen, korrekturZeilen, verarbeite, ladeSpeicher, stundenReportSekretariat, dringendZeilen,
   vorgangsZeilen, vorgangsTabelle, einzelTabelle, type Element, type LaufErgebnis, type Vorgang,
@@ -545,6 +547,19 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
   const data = await dataElemente(bekannt, nachlaufModus ? '2026-10-18T00:00:00.000Z' : new Date(jetzt.getTime() - 3 * 86_400_000).toISOString());
   hinweise.push(...data.fehler);
   vb?.quellen.push({ name: 'data@', ok: true });
+  /* Kategorie-B-Postfach (Owner 28.11.2026): Antworten an Hans Dampf, nur lesend, letzte 3 Tage. */
+  const hdPostfach = hansDampfPostfach();
+  let hdNeu: Element[] = [];
+  if (hdPostfach) {
+    try {
+      hdNeu = await hansDampfEingang((u) => graphGet(env('M365_TENANT_ID'), env('M365_CLIENT_ID'), env('M365_CLIENT_SECRET'), u),
+        hdPostfach, nachlaufModus ? '2026-11-28T00:00:00.000Z' : new Date(jetzt.getTime() - 3 * 86_400_000).toISOString(), bekannt);
+      vb?.quellen.push({ name: 'hans.dampf@', ok: true });
+    } catch (e: any) {
+      hinweise.push(`hans.dampf@: nicht lesbar (${String(e?.message ?? e).slice(0, 120)})`);
+      vb?.quellen.push({ name: 'hans.dampf@', ok: false, grund: String(e?.message ?? e).slice(0, 120) });
+    }
+  }
   /* Vorlauf-Suche: Gesendet seit dem letzten Vorlauf (15 min Überlappung), sonst 24 h. */
   let gesendetNeu: Element[] = [];
   if (vb) {
@@ -575,8 +590,8 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
   const nachzuegler = nachlaufModus || !Object.keys(speicher.elemente).length ? []
     : dokNachzuegler((k) => bekannt(k) || !!speicher.elemente[k] || dokNeu.some((x) => x.kennung === k), jetzt);
   if (nachzuegler.length) hinweise.push(`Abgleich: ${nachzuegler.length} Dokument(e) im Register, aber nicht im Sekretariat — erneut zur Bewertung (nur Name)`);
-  const elemente = [...(mail.elemente ?? []), ...data.elemente, ...gesendetNeu, ...dokNeu, ...nachzuegler];
-  log(`sekretariat: ${elemente.length} Neuheiten erfasst (Mail ${mail.elemente?.length ?? 0}, data@ ${data.elemente.length}${vb ? `, Gesendet ${gesendetNeu.length}` : ''}, Dokumente ${elemente.length - (mail.elemente?.length ?? 0) - data.elemente.length - gesendetNeu.length})`);
+  const elemente = [...(mail.elemente ?? []), ...data.elemente, ...hdNeu, ...gesendetNeu, ...dokNeu, ...nachzuegler];
+  log(`sekretariat: ${elemente.length} Neuheiten erfasst (Mail ${mail.elemente?.length ?? 0}, data@ ${data.elemente.length}, hans.dampf@ ${hdNeu.length}${vb ? `, Gesendet ${gesendetNeu.length}` : ''}, Dokumente ${elemente.length - (mail.elemente?.length ?? 0) - data.elemente.length - hdNeu.length - gesendetNeu.length})`);
 
   // 2+3 Verstehen und Verknüpfen
   let ergebnis: LaufErgebnis;

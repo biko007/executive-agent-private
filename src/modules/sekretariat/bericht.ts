@@ -12,6 +12,7 @@
 import { zelle, datumKurz } from '../neuheiten/bericht.js';
 import { VORSCHLAG_TEXT } from './schema.js';
 import { anzeigeName } from './kurz.js';
+import { absenderZeile, bestimmeAbsender, brauchtEntwurf, entwurfZiel, hansDampfPostfach } from '../absender/index.js';
 import { vorgangsFrist, type ElementStand, type LaufErgebnis, type Vorgang } from './lauf.js';
 
 const tag = (iso: string | null) => (iso ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}` : '–');
@@ -40,11 +41,21 @@ export function freigabeZeilen(z: Array<{ v: Vorgang }>): string[] {
   return z.filter(({ v }) => v.status !== 'wartet').map(({ v }) => `- \`Freigabe Vorgang ${anzeigeName(v)}\``);
 }
 
+/**
+ * „Absender: A|B|B (Postfach fehlt)" für Entwurfs-Vorschläge (c, e), sonst leer.
+ * Vorgänge von vor dem 28.11.2026 ohne Einstufung: Regel auf den Titel.
+ */
+export function absenderVermerk(v: Pick<Vorgang, 'vorschlag' | 'absender' | 'absenderOwner' | 'titel'> & { kurz?: string }, hansDampf: string | null = hansDampfPostfach()): string {
+  if (!brauchtEntwurf(v.vorschlag)) return '';
+  const k = v.absenderOwner ?? v.absender ?? bestimmeAbsender({ titel: `${v.titel} ${(v.kurz ?? '').replace(/-/g, ' ')}` }).kategorie;
+  return absenderZeile(entwurfZiel(k, hansDampf).kennzeichnung);
+}
+
 export function vorgangsTabelle(z: Array<{ v: Vorgang; el: ElementStand[] }>): string[] {
   const t = ['| Vorgang | Objekt | Elemente | Begründung | Nächster Schritt | Frist |', '|---|---|---|---|---|---|'];
   for (const { v, el } of z) {
     t.push(`| ${vorgangZelle(v)} | ${v.objekt ?? '–'} | ${el.map(elementKurz).join('<br>')} | ${zelle(v.begruendung)} `
-      + `| ${v.status === 'wartet' ? `⏸ wartet auf Owner${v.wartetAuf ? ` (${zelle(v.wartetAuf)})` : ''} — ` : ''}**${v.vorschlag})** ${zelle(v.naechsterSchritt).slice(0, 400)} `
+      + `| ${v.status === 'wartet' ? `⏸ wartet auf Owner${v.wartetAuf ? ` (${zelle(v.wartetAuf)})` : ''} — ` : ''}**${v.vorschlag})** ${absenderVermerk(v) ? `**${absenderVermerk(v)}** · ` : ''}${zelle(v.naechsterSchritt).slice(0, 400)} `
       + `| ${v.frist ? tag(v.frist) : v.fristAbgelaufen ? `abgelaufen ${tag(v.fristAbgelaufen)} – prüfen` : '–'} |`);
   }
   return t;

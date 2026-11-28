@@ -35,6 +35,8 @@ export interface Kopfblock {
   fehlt?: boolean;
   /** Betreff des Entwurfs; Pflicht, wenn `aktion` „Entwurf … senden“ verlangt (07.11.2026, Vorschlag 4b). */
   betreff?: string;
+  /** Absender des Entwurfs: „A", „B" oder „B (Postfach fehlt)" (Owner 28.11.2026). */
+  absender?: string;
 }
 
 const SYMBOLE: Record<Status, string> = {
@@ -165,6 +167,7 @@ export function kopfblockLesen(markdown: string): Kopfblock | null {
     zeit: felder.get('zeit'),
     warteschlange: felder.get('warteschlange'),
     betreff: felder.get('betreff') || undefined,
+    absender: absenderNormal(felder.get('absender')),
   };
 }
 
@@ -173,6 +176,21 @@ export function kopfblockLesen(markdown: string): Kopfblock | null {
  * Dann kann das Briefing den Versand nur über die Empfänger erkennen
  * (Vorschlag 4b, 07.11.2026). Nur Warnung, die Zustellung läuft weiter.
  */
+/** „A", „B", „B (Postfach fehlt)" — alles andere zählt als fehlend. */
+export function absenderNormal(roh: string | undefined): string | undefined {
+  const v = String(roh ?? '').trim().replace(/^["']|["']$/g, '');
+  if (/^a$/i.test(v)) return 'A';
+  if (/^b$/i.test(v)) return 'B';
+  if (/^b\s*\(postfach fehlt\)$/i.test(v)) return 'B (Postfach fehlt)';
+  return undefined;
+}
+
+/** Verlangt die Aktion einen Entwurf, fehlt aber `absender:`? (Owner 28.11.2026) */
+export function absenderFehlt(k: Kopfblock): boolean {
+  const a = String(k.aktion || '');
+  return /entw(u|ü)rf/i.test(a) && /send|mail|outlook|postfach/i.test(a) && !k.absender;
+}
+
 export function betreffFehlt(k: Kopfblock): boolean {
   if (k.fehlt || k.typ !== 'ergebnis') return false;
   const a = String(k.aktion || '');
@@ -325,6 +343,8 @@ export function ergebnisNachricht(k: Kopfblock, dateiname: string): string {
   if (k.dauerMin !== null) fuss.push(`${k.dauerMin} Min.`);
   zeilen.push(`⚙️ ${fuss.join(' · ')}`);
   if (betreffFehlt(k)) zeilen.push('⚠️ Kopfzeile „betreff:“ fehlt – Versandprüfung im Briefing nur über die Empfänger');
+  if (k.absender) zeilen.push(`✉️ Entwurf · Absender: ${htmlEscape(k.absender)}`);
+  else if (absenderFehlt(k)) zeilen.push('⚠️ Kopfzeile „absender:“ fehlt (A oder B)');
 
   /* Der Link als blanke URL in eigener Zeile — nicht als Knopf und nicht als
      Anker: Beides laesst Telegram vorher nachfragen. Er steht nach der

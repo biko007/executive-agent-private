@@ -447,7 +447,7 @@ describe('4a: Kostendeckel je Lauf und Zuordnungsfragen', () => {
     const v = (teil: any) => ({ kennung: 'v-1', kurz: 'MG24-EWaermeG-Stadt', titel: 't', objekt: 'MG24', status: 'offen', erstellt: '', aktualisiert: '',
       frist: null, vorschlag: 'c', naechsterSchritt: 'Antwort mit Nachweis an die Stadt', begruendung: '', elemente: [], ...teil });
     const f = zuordnungsFragen([v({}), v({ kennung: 'v-2', kurz: 'X', status: 'wartet' }), v({ kennung: 'v-3', kurz: 'Y', vorschlag: 'f' })] as any);
-    expect(f).toEqual([{ kurz: 'MG24-EWaermeG-Stadt', frage: 'Antwortentwurf – Antwort mit Nachweis an die Stadt', freigabe: 'Freigabe Vorgang MG24-EWaermeG-Stadt' }]);
+    expect(f).toEqual([{ kurz: 'MG24-EWaermeG-Stadt', frage: 'Antwortentwurf · Absender: A – Antwort mit Nachweis an die Stadt', freigabe: 'Freigabe Vorgang MG24-EWaermeG-Stadt' }]);
     expect(zuordnungsFragen([v({ kurz: 'Mieter Huber' })] as any, (t) => t.replace('Huber', '[Mieter]'))[0].kurz).toBe('Mieter [Mieter]');
   });
 });
