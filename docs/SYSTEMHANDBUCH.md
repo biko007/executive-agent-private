@@ -1,0 +1,328 @@
+# Systemhandbuch bikosoc / OpenClaw – v1 (Stand 28.11.2026)
+
+**Für wen:** Owner (Herr Bickel) und jeden Dritten, der das System verstehen, betreiben oder weiterentwickeln soll – ohne Vorkenntnis des Codes.
+**Grundlage:** Faktenreport `report-systemhandbuch-fakten-20261128.md` (cc, nur lesend aus dem laufenden System erhoben), Projektdokumente, Owner-Entscheidungen bis 28.11.2026.
+**Aufbau:** nach C4-Modell (Kontext → Bausteine) und arc42 in acht Kapiteln. Was nur in Dokumenten steht, aber im Betrieb nicht geprüft wurde, ist mit *(nicht verifiziert)* markiert.
+**Pflegeregel:** Jede Architekturänderung durch cc aktualisiert dieses Handbuch und die Schaubilder im selben Commit (Doku-Gate neben dem Test-Gate C7). Schaubilder sind Mermaid-Text, damit sie versioniert werden.
+
+---
+
+## 1. Zweck und Grenzen
+
+bikosoc ist das persönliche Management- und Vorbereitungssystem des Owners: Es liest Postfächer, Ablagen, Banken und Kalender, erkennt daraus Vorgänge und Fristen, bereitet Entscheidungen vor und meldet sie knapp per Telegram und im Dashboard. Ausführende Arbeit (Code, Auswertungen, Ablage, Entwürfe) erledigt **cc** (Claude Code auf dem VPS) auf Auftrag; Konzept, Bewertung und Owner-Texte liefert der **Claude-Chat**; der **Owner** entscheidet mit Freigabewörtern.
+
+Was bikosoc **nicht** ist: keine Buchführung (die bleibt in DATEV bei Doris/Steuerberater), kein Mailversender (Mails sendet nur der Owner), kein Löschwerkzeug.
+
+Zwei Stränge laufen auf demselben Server, aber getrennt: **bikosoc/OpenClaw** (dieses Handbuch) und **HDCC** (Instagram-Content, eigene Datenbank, eigene Bots; hier nur am Rand).
+
+---
+
+## 2. Kontext – wer spricht mit wem (C4 Ebene 1)
+
+```mermaid
+flowchart TB
+  owner(["Owner – Herr Bickel"])
+  steuer(["Doris / Steuerberater<br/>DATEV (nur indirekt)"])
+  subgraph vps["Hetzner-VPS app.bikobickel.de"]
+    bikosoc["bikosoc / OpenClaw<br/>Gateway, Stundenläufe, Dashboard"]
+    hdcc["HDCC (getrennt)"]
+  end
+  cc["cc – Claude Code<br/>tmux-Sitzungen auf dem VPS"]
+  chat["Claude-Chat (bikosoc, NK, Design, ADMIN)"]
+  tg["Telegram-Bot Hans_Dampf<br/>Rollen operativ + dev"]
+  dash["Dashboard"]
+  dbx["Dropbox<br/>/Apps/bikosoc-reports, /Austausch"]
+  m365["Microsoft 365<br/>Postfächer, Kalender, SharePoint, OneDrive"]
+  yahoo["Yahoo (IMAP, lesen)"]
+  proton["Proton → Weiterleitung an data@"]
+  banken["Banken: KSK, Volksbank (FinTS)"]
+  ki["KI: OpenAI/Codex, Anthropic"]
+  imac["iMac: iCloud-rsync stündlich"]
+  storage["Hetzner Storage Box (Borg)"]
+  gh["GitHub (private Repos)"]
+  owner <-->|Befehle, Freigaben, Briefing| tg
+  owner -->|Vollfassung| dash
+  owner -->|Aufträge, Freigabewörter| chat
+  chat -->|Auftrag *.txt| dbx
+  dbx -->|Inbox, Reisen, Dokumente| bikosoc
+  bikosoc -->|Reports, Register| dbx
+  bikosoc <--> tg
+  bikosoc --> dash
+  bikosoc -->|lesen; Kalender schreiben; Mail verschieben| m365
+  bikosoc -->|lesen| yahoo
+  proton -.-> m365
+  bikosoc -->|Umsätze lesen| banken
+  bikosoc --> ki
+  bikosoc -->|tmux send-keys| cc
+  cc -->|Reports| bikosoc
+  imac --> bikosoc
+  bikosoc -->|Sicherung| storage
+  cc -->|Commits; Push nur Owner| gh
+  steuer -.->|Mail / Austausch| m365
+```
+
+**Rollen.** Owner = Entscheider (Freigabewörter, `/arm`, Push). Claude-Chat = Konzept, Bewertung der Reports, Owner-Texte; vier Chats mit festen Zuständigkeiten (bikosoc, NK, Design, ADMIN). cc = Bau, Betrieb, Reports; läuft dauerhaft in tmux und pusht nie selbst. Hans_Dampf = Telegram-Gesicht des Systems (Briefing, Dringend, Knöpfe). Ab 28.11. zusätzlich Absender „Hans Dampf – Assistenz von Jürgen Bickel“ für Routine-Mails (Kapitel 7).
+
+---
+
+## 3. Bausteine auf dem VPS (C4 Ebene 2)
+
+```mermaid
+flowchart LR
+  subgraph vps["Hetzner-VPS (Ubuntu, Systemzeit UTC)"]
+    nginx["nginx :443"]
+    subgraph gw["openclaw-gateway (Node) :18789"]
+      ea["executive-agent – Telegram-Befehle, interne API"]
+      takt["Taktgeber: Briefing (Ortszeit), Montagsabgleich Mo 13:00,<br/>Report-Ablage 03:00, Tagesprüfung 08:00, Health-Sync, Mail-Scanner"]
+      rw["Report-Watcher – beobachtet ~/bikosoc-spec"]
+    end
+    dashc["openclaw-dashboard (Node) :18800"]
+    fints["openclaw-banking-fints (Python) :18794"]
+    pdf["openclaw-pdf-worker"]
+    trade["openclaw-trading :18793 + ibgateway :7497"]
+    subgraph timer["systemd-Timer (Bun, direkt aus der Arbeitskopie)"]
+      pin["prompt-inbox / dropbox-inbox alle 10 s"]
+      neu["neuheiten-stunde :07 – Sekretariat, Register"]
+      vor["neuheiten-vorbriefing (15 min vor Briefing)"]
+      sonst["mail-eingang, mail-register 5 min · reise-import 10 min<br/>sharepoint-sync 02:40 UTC · docs-mirror 04:30 · banking-wochencheck Mo 13:45 · nk-obligations"]
+      bak["openclaw-backup daily/weekly/monthly"]
+    end
+    subgraph docker["Docker (n8n-docker)"]
+      pg[("Postgres 16 :5432<br/>openclaw_core = bikosoc-DB, n8n, hdcc_core")]
+      n8n["n8n (0 aktive Workflows)"]
+    end
+    files[("Dateien: artifacts/personal (JSON),<br/>~/bikosoc-spec, ~/inbox, ~/icloud-spiegel")]
+    tmux["tmux: bikosoc, admin, design, HDCC – cc dauerhaft"]
+  end
+  nginx --> dashc
+  nginx --> ea
+  dashc --> pg
+  ea --> pg
+  takt --> fints
+  pdf --> pg
+  pin --> tmux
+  tmux --> files
+  rw --> files
+  neu --> files
+  neu --> pg
+  neu -->|/api/internal/notify| ea
+  bak --> pg
+  bak --> files
+```
+
+### 3.1 Dauerdienste (systemd-User-Units von `biko`)
+
+| Dienst | Zweck | Technik | Port |
+|---|---|---|---|
+| `openclaw-gateway` | Kern: Telegram-Bot, alle internen Taktgeber, interne API, Report-Watcher | OpenClaw v2026.9.1 + Erweiterung `executive-agent` (Node) | 18789, 18790 |
+| `openclaw-dashboard` | Web-Dashboard (Vollfassung Briefing, Status, Freigaben, Uploads) | `executive-dashboard` (Node) | 18800 |
+| `openclaw-banking-fints` | FinTS-Sidecar für KSK/Volksbank (Salden, Umsätze, TAN) | Python/uvicorn | 18794 |
+| `openclaw-pdf-worker` | NK-Abrechnungen HTML→PDF | Node/Playwright | – |
+| `openclaw-trading` + `ibgateway` | Trading-Agent (Paper) mit Interactive Brokers | Node, Java/IBC | 18793, 7497 |
+| Postgres (Docker `n8n-docker-postgres-1`) | bikosoc-DB `openclaw_core` (72 Tabellen) – **im Container des n8n-Stacks** | postgres:16 | 5432 |
+| nginx | TLS, `app.bikobickel.de` → Dashboard, API, n8n | – | 443 |
+
+Befehle: `systemctl --user status|restart <dienst>`, Logs `journalctl --user -u <dienst> -n 100`.
+
+### 3.2 Zeitgesteuerte Läufe (Auswahl, vollständig im Faktenreport §3)
+
+| Lauf | Wann | Was |
+|---|---|---|
+| prompt-inbox, dropbox-inbox | alle 10 s | Aufträge aus Dropbox-Inbox holen und an cc in tmux zustellen, Quittung schreiben |
+| neuheiten-stunde | stündlich :07 | Postfächer + Ablagen lesen, KI-Bewertung (Sekretariat), Vorgänge, Fristenabgleich; stumm außer „Dringend“ |
+| neuheiten-vorbriefing | 15 min vor jedem Briefing (Ortszeit) | Vorlauf-Suche inkl. Gesendet und aller Yahoo-Ordner → Zuordnungsfragen |
+| Morgen-/Abendbriefing (Gateway) | 07:00 / 21:00 **Ortszeit des Aufenthaltsorts** (aus Reiseflügen) | Kurzfassung Telegram, Vollfassung Dashboard |
+| Montagsabgleich (Gateway) | Mo 13:00 Berlin | FinTS KSK; Volksbank nur Erinnerung „Bank verbinden“ |
+| banking-wochencheck | Mo 13:45 Berlin | lesender Wochenreport |
+| Report-Ablage (Gateway) | täglich 03:00 Berlin | Dropbox-Reports > 7 Tage → `ALTE REPORTS/` |
+| sharepoint-sync | 02:40 UTC | SharePoint/OneDrive-Index aktualisieren |
+| openclaw-backup | 03:00 UTC tägl. / So 03:30 / 1. 04:00 | Borg → Storage Box |
+| docs-mirror | 04:30 Berlin | Repo-Doku nach Dropbox `/bikosoc-reports/docs/` |
+
+**Zeitzonen-Hinweis:** Systemzeit ist UTC. systemd-Timer ohne Zonenangabe laufen in UTC (Winter = Berlin −1 h), Gateway-Taktgeber in Berliner Zeit, Briefings in Ortszeit.
+
+---
+
+## 4. Abläufe
+
+### 4.1 Auftrag → cc → Report → Freigabe
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor O as Owner
+  participant C as Claude-Chat
+  participant D as Dropbox inbox/
+  participant PI as dropbox-/prompt-inbox (10 s)
+  participant CC as cc (tmux bikosoc)
+  participant RW as Report-Watcher (Gateway)
+  participant T as Telegram dev
+  O->>C: Auftrag
+  C->>D: Auftragsdatei JJJJMMTT-HHMM-<thema>.txt
+  PI->>CC: holen, nach inbox/done/ verschieben, tmux send-keys
+  PI->>RW: Quittung report-prompt-inbox-*.md
+  RW->>T: Übernahme-Meldung
+  CC->>RW: report-<thema>-<datum>.md mit YAML-Kopf in ~/bikosoc-spec
+  RW->>T: Ergebnis (Status, Aktion) + „go bikosoc <datei>“
+  RW->>D: Upload nach /bikosoc-reports/
+  O->>C: Freigabewort
+  C->>D: neuer Auftrag mit Freigabewort (gleicher Weg)
+  alt Rote Zone (Push, Migration)
+    PI->>T: Wächter meldet Warten → Knopf „Freigeben und übertragen“
+    O->>T: /arm (900 s gültig, einmalig)
+  end
+```
+
+Wichtig: **Freigabewörter sind Textkonventionen.** Es gibt keinen Automaten, der auf „Freigabe Vorgang …“ etwas ausführt; der Chat gibt sie als Auftrag an cc weiter. Nur `/arm` (Rote Zone) ist technisch erzwungen. cc pusht nie; der Owner pusht per `ssh -t vps '…git push…'`.
+
+### 4.2 Stundenlauf Neuheiten (Sekretariat)
+Postfächer (M365, Yahoo, data@) und Ablagen (SharePoint, OneDrive, Dropbox, iCloud-Spiegel) werden nur lesend erfasst → Vorfilter (Newsletter, Paketstatus; Gesundheitspost nie an die KI) → „zweites Netz“ (Bank, Versicherung, Behörde, Betrag immer melden) → KI-Bewertung mit `claude-sonnet-4-6`, Deckel 60 Aufrufe/Stunde → Verknüpfung zu Vorgängen mit Vorschlag a–f (Beleg ablegen + Buchung, Antwortentwurf, Frist, Fakten, Reklamation, Kenntnis) → Zustand in JSON unter `artifacts/personal/sekretariat/` → Report nach Dropbox; Telegram nur „⚠️ Dringend“ (Frist ≤ 2 Tage oder Betrag ≥ 1.000 €). Die Vorschläge erscheinen gesammelt als „Zuordnungsfragen“ im Briefing.
+
+### 4.3 Briefing
+Zeitplan aus den Reiseflügen (Flughafen → Zeitzone) → Vorlauf-Suche 15 min vorher → Erzeugung Voll- und Kurzfassung (Richtwert 25 bzw. 12 Zeilen) → Telegram `operativ` erhält die Kurzfassung, Dashboard die Vollfassung. „Jetzt handeln“: Fristen ≤ 2 Tage oder überfällig, max. 5 Zeilen, nur Owner-Aktionen; NK nur als Zählerzeile. Kein Nachholen über +60 min hinaus (dann Fehlermeldung).
+
+### 4.4 Banking
+Montag 13:00 FinTS-Abgleich KSK (SCA-Budget 6/30 Tage, Circuit-Breaker); Volksbank nur über „Bank verbinden“ im Dashboard (App-Freigabe je Dialog). Danach Buchungsvorschläge, 13:45 Wochencheck-Report. Kein Nachholen, wenn das Gateway genau um 13:00 neu startet.
+
+### 4.5 Deploy
+`scripts/deploy.sh openclaw-gateway`: saubere Arbeitskopie prüfen → `tsc`, `verify:commands`, `npm test` → Neustart → Port-Prüfung → Smoke-Test (15 Prüfungen + Hook-Drift, Codex, cc-Login) → Marker `LAST_GOOD` → „DEPLOY OK“. Bei rotem Smoke automatischer Rückfall auf LAST_GOOD. **Lücke:** Timer-Skripte (`bun scripts/*.ts`) laufen direkt aus der Arbeitskopie und umgehen dieses Gate.
+
+### 4.6 Backup
+Borg auf Hetzner Storage Box: `pg_dump openclaw_core`, n8n-Dump, `artifacts/personal` (täglich ohne Medien); Aufbewahrung 7/4/12. **Nicht gesichert:** Git-Repos (nur GitHub – nicht gepushte Commits sind ungesichert), `~/bikosoc-spec`, `~/inbox`, Env/Zugangsdateien (nur Schlüsselnamen), `~/.claude` (Hooks), systemd-Units, iCloud-Spiegel (41 GB), Dropbox/SharePoint. Kein `borg check`, kein Wiederherstellungstest.
+
+---
+
+## 5. Daten
+
+### 5.1 Wo heute was liegt
+
+| Ort | Inhalt | Umfang |
+|---|---|---|
+| **Postgres `openclaw_core`** (bikosoc-DB) | Immobilien (Objekte, Einheiten, Mieter, Verträge, Mietsoll), Zähler/NK, Banking (16 aktive von 40 Konten, 10.777 Umsätze), Fuhrpark (9 Fahrzeuge inkl. Boot, Policen, Kosten, Dokumentlinks), Gesundheit, Briefings, Audit, Wiki, SharePoint-Index | 72 Tabellen |
+| **JSON-Dateien** `artifacts/personal/` | Sekretariat (188 Vorgänge, 1.958 Elemente), Mail-/Dokumentregister, Briefing-Zeitplan, Reisen, Trading | 5,4 GB (davon Wiki 4,9 GB) |
+| **SharePoint „bikolino GmbH / Dokumente“** | **Hauptarchiv**: 11.366 Dateien, 67 GB, gegliedert nach Nummern-Ordnern je Rechtsträger/Objekt (1-Sängerheim Holding, 2-bikolino, 3-La Perla, 4-B&S BauKult, 5-L19, 6-MG24, 7-Schloss Bronnen, N24, 8-privat, 9-Heubergweg 22, 10-TobaGrown, 11-S28, 12-I83, Scans, PRIVAT) | nur lesend indexiert |
+| **OneDrive** | FoTA, ScannerPro-Scans, Anlagen, Austausch | 944 Dateien, 29 GB |
+| **Dropbox `/Austausch`** | Arbeits- und Austauschordner Owner ↔ cc (NK-Belege, Reisen, Steuer, Boot, Design) | einige hundert Dateien |
+| **Dropbox `/Apps/bikosoc-reports`** | Inbox (Aufträge), Reports, `ALTE REPORTS`, Doku-Spiegel, Transfer | Kanal, kein Archiv |
+| `~/bikosoc-spec/` | Reports und Specs der Agenten (Quelle des Report-Watchers) | 1.125 md |
+| `~/icloud-spiegel/` | Spiegel des iCloud Drive vom iMac (nur lesen) | 41 GB |
+
+### 5.2 Zielmodell (Owner-Entscheidung 28.11.2026)
+
+Eine Datenbank für alle Rechtsträger; Dokumente bleiben Dateien, die Datenbank ist Register und Akte. Sechs Erweiterungen der bikosoc-DB:
+
+| Tabelle | Inhalt | Zweck |
+|---|---|---|
+| `mandanten` | Rechtsträger: Jürgen Bickel privat, bikolino GmbH, La Perla GmbH, Sängerheim Holding GmbH (TobaGrown ist eine Inc. ohne Konto in bikosoc) | jede Zeile in dokumente/vorgaenge/vertraege/buchungen/objekte/fahrzeuge trägt `mandant_id` |
+| `dokumente` | Pfad, Hash, Mandant, Projektkürzel/Objekt/Fahrzeug, Sachgruppe, Dokumentart, Datum, Betrag, Nummer, Gegenpartei, Frist, Steuerjahr, **an Steuerberater übergeben ja/nein**, Volltext | Register der Belege; Grundlage für Monatsstapel und Suche |
+| `vorgaenge` + `vorgang_elemente` | Mails, Dokumente, Buchungen, Fristen zu einem Thema (heute JSON) | Sekretariat-Akte, in der Spec vorgesehen |
+| `vertraege` | Partner, Mandant, Objekt/Fahrzeug, Laufzeit, Kündigungsfrist, Preis, Verlängerungsautomatik, Beleg | Fristenregister (z. B. Pantaenius, Trockenlager, YACHT-POOL) |
+| `kontakte` | Rolle (Familie, Mieter, Dienstleister, Behörde, Bank, Steuerberater), Feld „betrifft Person“ an Dokumenten/Vorgängen/Buchungen | Familie zuordenbar ohne eigenen Mandanten |
+| `reisen` + `reise_etappen` | Reise, Etappen, Buchungen, Belege, Reisekosten je Mandant | ersetzt zeitplan/travel-JSON als Klammer |
+
+**Aktenplan (zwei Ebenen):** Ebene 1 = Rechtsträger/Projektkürzel (JB, MG24, L19, N24, ZZ5, S28, D4, D37, I83, YY; Fahrzeuge; Gesellschaften) · Ebene 2 = feste Sachgruppen (Verträge, Rechnungen, Versicherung, Behörden-Steuer, Bank, Korrespondenz, Technik-Wartung, Sonstiges) · Dateiname `jjjj-mm-tt_Kürzel Inhalt`, keine Sonderzeichen. Die KI wählt nur aus dem Plan, legt keine Ordner an, dedupliziert über Rechnungs-/Bestellnummer. Bestand wird nicht umbenannt.
+
+**Leitablage (Owner-Entscheidung 28.11.2026, 23:04): SharePoint „bikolino GmbH / Dokumente“.** Die bestehende Graph-App hat das Schreibrecht bereits (`Sites.ReadWrite.All`, geprüft 28.11.; später Einschränkung auf `Sites.Selected` vorgeschlagen); Dropbox bleibt Kanal zu cc sowie Eingang/Arbeitsfläche (iCloud→Dropbox-Abgleich bleibt); nach Ablage wandert die Dropbox-Kopie nach `abgelegt/`. Die Ordner B&S BauKult, Schloss Bronnen und Heubergweg 22 sind Historie. Vorbereitung (Rechte, Probe, Aktenplan v1, Sicherungsspiegel auf die Storage Box) läuft bei cc.
+
+---
+
+## 6. Betrieb
+
+| Thema | Wie |
+|---|---|
+| Start/Stop/Logs | `systemctl --user …`, `journalctl --user -u …` (Kapitel 3) |
+| Deploy / Rückfall | `scripts/deploy.sh <dienst>`; Rückfall automatisch auf LAST_GOOD; Revert per `git revert` + Deploy |
+| Push | nur Owner: `ssh -t vps 'set -e; cd ~/.openclaw/workspace/.openclaw/extensions/executive-agent && git push origin master; cd ~/.openclaw/workspace && git push origin main'` |
+| cc-Sitzungen | tmux `bikosoc`, `admin`, `design`, `HDCC`; Start `~/bin/start-all-sessions.sh`; Aufträge nur über Inbox-Dateien; eigene Zustellung nur für Präfix `design-` (Sitzung design) und `prompt-admin-` (Sitzung admin), alles andere – auch `nk-` – geht an die Sitzung bikosoc |
+| Zugänge | Hauptdatei `~/.config/openclaw/env` (Telegram, M365, Dropbox, Yahoo, Postgres, Borg, Banking, IBKR, Withings/Oura, Anthropic/OpenAI); 1Password-Service-Account für Timer-Token; Bank-PINs AES-256 in der DB. Inventar vollständig im Faktenreport §7. |
+| Ablaufdaten | Codex-Login (Agentenkern) **alle ~10 Tage** erneuern: `ssh -t vps 'bash -lc "codex login --device-auth"'` (zuletzt 28.11., erwartet bis ~08.12.); Claude-Code-Token bis 25.10.2027; TLS automatisch (certbot); Instagram-Token ≤ 60 Tage manuell; M365-Client-Secret-Ablauf unbekannt *(nicht verifiziert)* |
+| Überwachung | Tagesprüfung 08:00, Health-Monitor alle 5 min, Smoke-Test bei Deploy, Statusketten-Alarm des Sekretariats |
+| Doku im Repo | `executive-agent/CLAUDE.md`, `docs/ARCHITECTURE.md`, `CHANGELOG`; Spiegel in Dropbox `/bikosoc-reports/docs/repo/`; dieses Handbuch als `docs/SYSTEMHANDBUCH.md` und im Dashboard-Tab „System“ |
+
+---
+
+## 7. Regeln und Schutzmechanismen
+
+Kennzeichnung: **[T]** technisch erzwungen · **[A]** Arbeitsregel (nur durch Disziplin von cc/Chat gesichert).
+
+| Regel | Inhalt | Stand |
+|---|---|---|
+| Rote Zone / `/arm` | Push, Migrationen, Hooks, Secrets nur nach `/arm` durch den gebundenen Owner (900 s, einmalig); harte Sperren für `rm -rf`, `DROP`, `TRUNCATE`, `git push --force` u. a. | **[T]** Hook `deny-destructive.sh` + `red-zone.conf` |
+| C2 DB-Schreiben | nur mit Freigabewort, vorher Dump, Rückweg im Report | **[A]**; im Dashboard-API zweistufiges Freigabe-Gate mit Tokens **[T]** |
+| Freigabewörter | `Freigabe Vorgang <Kurz>`, `Freigabe Mail …`, `go bikosoc <report>` – Chat gibt sie als Auftrag an cc | **[A]** |
+| Mails nie senden (§0g) | cc und Chat erzeugen nur Entwürfe; der Owner sendet | **[A]**; Stundenlauf und Briefing lesen technisch nur **[T]**; `/draftsend` im Gateway kann technisch senden – **Abweichung** |
+| Absender A/B (28.11.) | A = Jürgen Bickel (Bescheide, Verträge, Kündigungen, Behörden, Anwalt, Bank, Vermögen, Familie, Mieter); B = „Hans Dampf – Assistenz von Jürgen Bickel“ aus `hans.dampf@bikolino.com` (Routine, Owner in BCC, Signatur B freigegeben 28.11.). Jeder Entwurf gekennzeichnet (`absender:` im Reportkopf); Standard B; Probephase nur Entwurf | **[T]** Modul `absender`, 47 Tests, deployt 28.11. |
+| C5 Sensibles | Mieter nur als „Mieter <Objekt> <Wohnung>“, IBAN nur Endziffern, keine Gesundheitsdaten an KI | Maskierung **[T]** nur in Sekretariatsausgaben; cc-Reports ungefiltert **[A]**; `sensitive`-Filter im Watcher fehlt |
+| C7 Code | nur mit Tests, Review, Smoke, Deploy | **[A]**; Deploy-Gate **[T]** für Dienste, nicht für Timer-Skripte |
+| Löschen | Dropbox-Adapter ohne Löschfunktion (nur Verschieben); Postfächer nur lesen/verschieben | **[T]** im Adapter; `rm <datei>` einzeln nicht gesperrt |
+| Deckel | 60 KI-Bewertungen/Stunde; 1,50 $ je Vorlauf; 1 Report/min | **[T]** |
+| Briefing | Kurzfassung ≤ 25/12 Zeilen, „Jetzt handeln“ ≤ 5, NK nur Zähler, Stundenlauf stumm, Dringend ≤ 2 Tage oder ≥ 1.000 € | **[T]** im Code; Dringend zählt Überfälliges nicht und feuert auf jeden Betrag ≥ 1.000 € in den Fakten der neuen Elemente, nicht nur auf Rechnungsbeträge (Befund 28.11.) |
+| Zusammenarbeit (§0–§0h) | Gesamtpaket bis Checkpoint, Selbsterinnerung +10 min, jeder Mailvorschlag sofort als Entwurf, Befehle als Codeblock, Übergabe nur auf Wort, Jobs nur über Inbox, sprechende Kurzbezeichnungen | **[A]**, `Zusammenarbeit-bikosoc.md` |
+
+---
+
+## 8. Risiken, Schulden, Entscheidungen
+
+### 8.1 Risiken (aus dem Faktenreport, Priorität nach Wirkung)
+
+| # | Befund | Wirkung | Empfehlung |
+|---|---|---|---|
+| 1 | Codex-Login läuft alle ~10 Tage ab (zuletzt erneuert 28.11.) | Telegram-Dialog und Agentenläufe stehen | Erinnerung 2 Tage vorher; prüfen, ob der Refresh-Token automatisch greift |
+| 2 | HDCC-Prompt-Inbox zielt auf tmux `HDCC:claude`, Fenster heißt `HDCC:bot` | HDCC-Aufträge bleiben liegen | Einzeiler-Fix (HDCC-/ADMIN-Chat) |
+| 3 | Telegram-Bot-Token im Klartext im eingesetzten Backup-Skript; Repo-Fassung ohne `trap ERR` | Secret außerhalb der Env | bereinigte Fassung mit Fehler-Trap einspielen, Token rotieren (ADMIN) |
+| 4 | `/draftsend` kann Mails senden; Regel „nie senden“ nur Arbeitsregel | Verstoß technisch möglich | Befehl entfernen oder auf `assertBoundOwner` + Owner-Bestätigung begrenzen |
+| 5 | Backup ohne Repos, bikosoc-spec, inbox, Env, Hooks; kein Restore-Test | Datenverlust bei VPS-Ausfall, ungepushte Commits weg | Backup-Umfang erweitern, monatlicher Restore-Test |
+| 6 | bikosoc-DB im Postgres-Container des n8n-Stacks | `docker compose down` n8n = bikosoc ohne DB | eigener Postgres-Dienst oder Compose trennen |
+| 7 | Timer-Skripte umgehen Deploy-Gate | ungetesteter Code läuft stündlich | Timer auf `dist/` oder Deploy-Marker umstellen |
+| 8 | Regel ≠ Code: C5-Filter, Dringend-Regel, fehlende `vorgaenge`-Tabellen, fehlende Spec-Datei im Repo | Handbuch darf diese Regeln nicht als erzwungen darstellen | mit Datenmodell-Erweiterung erledigen |
+| 9 | Offene Fixes: KSK-Sperrschutz, Mieter-Anrede („Herr“ als Nachname) | KSK-Sperre bei nächstem Fehler; falsche Maskierung | Freigabe `Fix KSK-Sperrschutz Mieter-Anrede` |
+| 10 | Altlasten: 7 Env-Kopien mit Secrets, Token-Restdateien, 2 Test-DBs, `scan-results.jsonl` 368 MB ohne Rotation, `/oura/callback` ins Leere, selbstsigniertes Zertifikat `bikobickel.de` | Pflege | Aufräum-Auftrag (ADMIN) |
+
+### 8.2 Entscheidungsprotokoll (ADR-Kurzform)
+
+| Datum | Entscheidung | Begründung |
+|---|---|---|
+| 17.10.2026 | Boot Cranchi T43 als Eintrag im Fuhrpark, keine eigene Asset-Tabelle | vorhandene Struktur nutzen |
+| 27.10.2026 | Neuheiten-Sekretariat in fünf Stufen, „Intelligenz statt Stichwörter“, Sicherstellen-Pflichten | Owner muss an nichts denken, was in Postfächern/Ablagen ankommt |
+| 07.11.2026 | Vorlauf-Suche 15 min vor jedem Briefing; Reise muss im Kalender stehen; Volksbank mit Erinnerung statt Auto-Sync (4e) | falsche „nicht gesendet“-Meldung, fehlende Reise, Volksbank-Fehlversuche |
+| 15.11.2026 | Telegram-Kurzfassung (≤ 25/12 Zeilen), NK nur Zähler, Stundenlauf stumm, Briefing nach Ortszeit | Kanal überfrachtet |
+| 26.11.2026 | Report-Ordner aufgeräumt, automatische Ablage täglich 03:00 (> 7 Tage) | Überblick |
+| 28.11.2026 | Eine Datenbank für alle Rechtsträger; sechs Erweiterungen (mandanten, dokumente, vorgaenge, vertraege, kontakte, reisen); zweistufiger Aktenplan; Bestand nicht umbenennen | professionelle Ablage ohne neues System |
+| 28.11.2026 | bikosoc = Vorerfasser, Doris = Kontrolleurin (DATEV Unternehmen online); Pilot Monatsstapel November für bikolino, La Perla, Sängerheim (Entwurf an Doris) und privat (nur Owner); TobaGrown Inc. und Kanzlei Heni außen vor | Owner will nicht mehr hinterherlaufen; GoBD-Festschreibung bleibt bei Person |
+| 28.11.2026 | Zwei Absender: A Jürgen Bickel, B „Hans Dampf – Assistenz von Jürgen Bickel“ (Postfach vorhanden, Signatur freigegeben) | Fehlrisiko bei Mails im Namen des Owners senken; Transparenz (EU-AI-Act Art. 50) |
+| 28.11.2026 | Leitablage SharePoint; Dropbox = Kanal und Eingang | Archiv (67 GB, Struktur) liegt bereits dort |
+| 28.11.2026 | Systemhandbuch v1 mit Doku-Gate; Veröffentlichung im Repo und als Dashboard-Tab „System“ | Organisation war für Owner und Dritte nirgends einsehbar |
+
+### 8.3 Glossar
+
+cc = Claude Code auf dem VPS (ausführender Agent) · Inbox-Job = Auftragsdatei in Dropbox `inbox/` · Report = `report-*.md` mit YAML-Kopf · Quittung = `report-prompt-inbox-*` (Annahme, kein Ergebnis) · Freigabewort = Owner-Text, der eine vorbereitete Aktion auslöst · Rote Zone = Pfade/Befehle, die `/arm` brauchen · Vorgang = Akte des Sekretariats (Mails + Dokumente + Buchungen + Fristen) · Zuordnungsfrage = vorbereiteter Vorschlag des Sekretariats zur Owner-Entscheidung · Mandant = Rechtsträger (privat oder Gesellschaft) · Leitablage = der eine Ort, an dem Dokumente dauerhaft liegen.
+
+---
+
+## Anhang A – Prüfliste für das Doku-Gate
+
+Der Test `src/modules/docs-mirror/__tests__/systemhandbuch.test.ts` prüft bei jedem `npm test` (also auch beim Deploy), dass jeder systemd-Timer aus `scripts/systemd/` und jeder Taktgeber im Gateway (`g.__ea_…Registered` in `index.ts` und den Modulen) hier genannt ist und dass dieses Handbuch nicht älter ist als die letzte Migration. Neuer Timer oder Taktgeber ohne Eintrag hier = roter Test.
+
+| Art | Name | im Handbuch |
+|---|---|---|
+| Timer | `prompt-inbox`, `dropbox-inbox` | 3.2 |
+| Timer | `mail-eingang`, `mail-register`, `reise-import` | 3.2 |
+| Timer | `neuheiten-stunde`, `neuheiten-vorbriefing` | 3.2, 4.2 |
+| Timer | `banking-wochencheck` | 3.2, 4.4 |
+| Timer | `docs-mirror` | 3.2 |
+| Timer | `openclaw-backup-daily`, `openclaw-backup-weekly`, `openclaw-backup-monthly` | 3.2, 4.6 |
+| Timer | `montagslauf-auswertung` | Altlast, einmalig 12.10.2026, deaktiviert |
+| Timer (nur auf dem VPS, nicht im Repo) | `openclaw-sharepoint-sync`, `openclaw-nk-obligations-daily`, `hdcc-prompt-inbox`, `hdcc-dropbox-inbox` | 3.2 bzw. HDCC |
+| Taktgeber | `__ea_briefingSchedulerRegistered` | Morgen-/Abendbriefing (3.2, 4.3) |
+| Taktgeber | `__ea_bankingWeeklySyncRegistered` | Montagsabgleich Mo 13:00 (3.2, 4.4) |
+| Taktgeber | `__ea_bankingReminderRegistered` | nur initialisiert, kein Taktgeber dahinter (Altlast; die Volksbank-Erinnerung läuft im Montagsabgleich, 4.4) |
+| Taktgeber | `__ea_reportAblageRegistered` | Report-Ablage 03:00 (3.2) |
+| Taktgeber | `__ea_reportWatcherRegistered` | Report-Watcher (3, 4.1) |
+| Taktgeber | `__ea_dailyHealthRegistered` | Tagesprüfung 08:00 (6) |
+| Taktgeber | `__ea_healthSyncTimerRegistered` | Health-Sync Withings/Oura 01:00, 13:00, 19:00 |
+| Taktgeber | `__ea_weeklyHealthReportRegistered` | wöchentlicher Gesundheitsbericht |
+| Taktgeber | `__ea_mailScannerRegistered` | Mail-Scanner/Zählerimport alle 30 min |
+| Taktgeber | `__ea_memorySweepRegistered` | Gedächtnis-Extraktion alle 60 s |
+| Taktgeber | `__ea_waitNotifierRegistered` | Wait-Notifier (cc wartet) alle 30 s |
+| Taktgeber | `__ea_auditReminderRegistered` | Monats-Audit-Erinnerung am 1. 09:00 |
+

@@ -4,6 +4,13 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## Stand 2026-11-29 — Systemhandbuch v1 veröffentlicht, Doku-Gate
+
+`docs/SYSTEMHANDBUCH.md` (C4/arc42, 3 Mermaid-Schaubilder) aus dem Chat übernommen, vier Faktenfehler gegen den
+Faktenreport korrigiert, Anhang A (Prüfliste) ergänzt. Doku-Gate in CLAUDE.md §6 mit Test
+`docs-mirror/__tests__/systemhandbuch.test.ts`. Dashboard-Tab „System“ (executive-dashboard: `handbuch.mjs`,
+`public/js/system.js`, Mermaid 11.17.2 lokal unter `public/vendor/`). Dropbox-Spiegel über `docs/*.md`.
+
 ## Stand 2026-11-28 — Absender A/B, Hans-Dampf-Postfach (Probephase, nur Entwurf)
 
 Owner-Freigabe 28.11.2026 22:45. Neues Modul `src/modules/absender` (Regeln A/B, Ziel-Postfach, Signatur B,

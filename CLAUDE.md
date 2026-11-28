@@ -251,6 +251,15 @@ und Handler-Signatur `(ctx: any)` verwenden. Args via `String(ctx?.args || '').t
 - `npm run verify-schema` (Drift-Detector, Exit 0 erforderlich)
 - Doc-Cochange-Hook (GOV-001): `*.ts` ohne `*.md` → Warnung
 
+**Doku-Gate Systemhandbuch (Owner 28.11.2026):** Jede Architekturänderung – neuer oder
+geänderter Dienst, Timer, Gateway-Taktgeber, Tabelle/Migration, Schnittstelle oder Regel –
+aktualisiert `docs/SYSTEMHANDBUCH.md` und bei Bedarf dessen Mermaid-Schaubilder **im selben
+Commit**. Neue Timer und Taktgeber gehören zusätzlich in den Anhang A (Prüfliste).
+Test `src/modules/docs-mirror/__tests__/systemhandbuch.test.ts` (läuft in `npm test` und damit
+im Deploy) wird rot, wenn ein Timer aus `scripts/systemd/` oder eine Marke `g.__ea_…Registered`
+im Handbuch fehlt oder eine Migration jünger ist als das Handbuch. Leserseite: Dashboard-Tab
+„System“ (`?tab=system`) und Dropbox `/bikosoc-reports/docs/repo/executive-agent/docs/`.
+
 **Multi-Repo-Preflight (C4):** Vor erstem Write + vor jedem Push: Repo/Remote/Branch/HEAD/Tree
 aller betroffenen Repos prüfen. DONE nur bei vollständigen Gates; sonst PARTIAL oder BLOCKED.
 
