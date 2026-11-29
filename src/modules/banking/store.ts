@@ -314,8 +314,13 @@ export async function upsertAccount(
   },
   actor?: string,
 ): Promise<Account> {
-  const { rows } = await dbQuery<AccountRow>(
-    `INSERT INTO banking_accounts
+  /* Kontoinhaber (Owner-Auftrag 29.11.2026): Der Sidecar liefert seit dem 29.11. den
+     Inhaber laut Bank (UPD). Er fuellt NUR ein leeres Feld — ein vom Owner gesetzter
+     Inhaber (z. B. „Jürgen Bickel (zahlt)" bei Claudias Karte) bleibt stehen. Der
+     Vorher-Wert kommt aus einer CTE (Schnappschuss vor dem Upsert) fuers Audit. */
+  const { rows } = await dbQuery<AccountRow & { owner_vorher: string | null }>(
+    `WITH vorher AS (SELECT owner_name FROM banking_accounts WHERE iban = $2)
+     INSERT INTO banking_accounts
        (institution_id, iban, account_number, account_type, display_name,
         owner_name, currency, current_balance, last_sync_at, status)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
@@ -323,11 +328,11 @@ export async function upsertAccount(
        display_name = COALESCE(banking_accounts.display_name, EXCLUDED.display_name),
        account_number = COALESCE(EXCLUDED.account_number, banking_accounts.account_number),
        account_type = COALESCE(EXCLUDED.account_type, banking_accounts.account_type),
-       owner_name = COALESCE(EXCLUDED.owner_name, banking_accounts.owner_name),
+       owner_name = COALESCE(banking_accounts.owner_name, EXCLUDED.owner_name),
        currency = COALESCE(EXCLUDED.currency, banking_accounts.currency),
        updated_at = NOW()
        -- intentionally NOT updated on re-connect: status, current_balance, last_sync_at (Sprint 2.10-B r4)
-     RETURNING *`,
+     RETURNING *, (SELECT owner_name FROM vorher) AS owner_vorher`,
     [
       institutionId, iban,
       opts?.accountNumber || null, opts?.accountType || null,
@@ -344,6 +349,13 @@ export async function upsertAccount(
     entityType: 'banking_account', entityId: String(rows[0].id),
     after: rows[0] as unknown as Record<string, unknown>,
   });
+  if (rows[0].owner_vorher == null && rows[0].owner_name && opts?.ownerName) {
+    await audit.log({
+      module: 'banking', action: 'account.owner_from_fints',
+      entityType: 'banking_account', entityId: String(rows[0].id),
+      before: { owner_name: null }, after: { owner_name: rows[0].owner_name, quelle: 'FinTS-UPD' },
+    });
+  }
 
   return mapAccount(rows[0]);
 }

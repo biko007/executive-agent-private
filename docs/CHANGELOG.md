@@ -4,6 +4,12 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## Stand 2026-11-29 — Banking: Konten nach Kontoinhaber
+
+- Dashboard-Reiter Banking: je Bank Gruppen nach Inhaber (Gesellschaften alphabetisch, „Jürgen Bickel privat“, „Jürgen Bickel – Immobilien“, „Zuordnung offen“), Zwischensumme ohne Darlehen, Darlehen am Gruppenende; unten „Je Inhaber über alle Banken“; Datenstand-Kasten oben nennt die Summen je Inhaber.
+- Sidecar `_inhaber_je_iban`: Kontoinhaber aus den UPD beim Verbinden; `upsertAccount` füllt `owner_name` nur, wenn leer (vom Owner gesetzte Inhaber bleiben), Audit `account.owner_from_fints`.
+- Telegram-Montagsmeldung enthält keine Summen (nur Auffälligkeiten) — dort nichts geändert.
+
 ## Stand 2026-11-29 — Bereich Familie (Volksbank-Fremdkonten)
 
 Owner-Auftrag 29.11.2026 18:13. Neues Modul `src/modules/familie` (kern: Ablage, Monatsübersicht, Auffälligkeiten,
