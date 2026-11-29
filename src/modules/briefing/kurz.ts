@@ -217,12 +217,22 @@ function tageText(t: number): string {
   return 'übermorgen';
 }
 
+/**
+ * Titel in Telegram höchstens so lang (Telegram-Diät 29.11.2026): Die Bildunterschrift
+ * fasst 1024 Zeichen; Sekretariat-Titel sind oft ganze Sätze. Der volle Text steht im Dashboard.
+ */
+export const HANDELN_TITEL_MAX = 70;
+
+function kuerze(t: string, max: number): string {
+  return t.length <= max ? t : `${t.slice(0, max - 1).trimEnd()}…`;
+}
+
 /** Eine Fristzeile: Überfällige nur mit Tagen, ohne Wiederholungstext. */
 export function handelnZeile(f: HandelnFrist): string {
   const symbol = f.tage < 0 ? '🔴' : f.tage === 0 ? '⚠️' : '•';
   const datum = f.tage > 0 ? ` (${tagMonat(f.termin)})` : '';
   const freigabe = f.freigabe ? ` → ${f.freigabe}` : '';
-  return `${symbol} ${f.bereich} — ${f.titel}: ${tageText(f.tage)}${datum}${freigabe}`;
+  return `${symbol} ${f.bereich} — ${kuerze(f.titel, HANDELN_TITEL_MAX)}: ${tageText(f.tage)}${datum}${freigabe}`;
 }
 
 /**

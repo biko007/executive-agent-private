@@ -12,7 +12,7 @@ import {
   abendKurzZeilen, handelnSchluessel, zombieAuswahl, zaehleGezeigt, handelnGezeigt, ruhendeListe, zuordnungNeu,
   morgenVon, leseDiaet, schreibeDiaet, ZOMBIE_MAX, grundstandDiaet, zuordnungGezeigtNeu, bildunterschrift, sichtbareLaenge, CAPTION_MAX,
   tageslichtKopf, tageslichtHtml, zustellenMitBild, sonneMondZeile, wetterMorgenZeile, FRISTEN_URL,
-  type HandelnFrist, type DiaetStand, type AbendKurzDaten,
+  handelnZeile, type HandelnFrist, type DiaetStand, type AbendKurzDaten,
 } from '../index.js';
 
 const leer = (): DiaetStand => ({ handeln: {}, zuordnungGezeigt: [], morgen: null });
@@ -186,6 +186,10 @@ describe('Bildunterschrift', () => {
     expect(sichtbareLaenge('<b>a&amp;b</b>')).toBe(3);
     // UTF-16 wie Telegram: ein Emoji zählt 2 (Review 29.11.2026)
     expect(sichtbareLaenge('🌅')).toBe(2);
+  });
+  test('lange Titel unter „Jetzt handeln" gekürzt (Bildunterschrift ≤ 1024)', () => {
+    const z = handelnZeile(frist('x'.repeat(150)));
+    expect(z).toContain('x'.repeat(69) + '…: 9 Tg. überfällig');
   });
   test('fremde Links bleiben Text', () => {
     expect(bildunterschrift('x → https://example.org/a')).toBe('x → https://example.org/a');
