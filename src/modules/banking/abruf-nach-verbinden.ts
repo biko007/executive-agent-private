@@ -305,34 +305,70 @@ export function maskiereFehlertext(t: string): string {
   return String(t).replace(/[A-Z]{2}\d{2}[\d ]{8,}/g, '[IBAN]').replace(/\d{6,}/g, m => '…' + m.slice(-4)).slice(0, 160);
 }
 
-/** Telegram-Text — nur Endziffern, keine Namen (C5). */
-export function abrufMeldung(institut: string, e: KontoErgebnis[] | null): string {
-  if (e === null) return `ℹ️ ${institut}: Umsatzabruf nach dem Verbinden übersprungen — es lief gerade ein Abgleich.`;
-  const ok = e.filter(x => x.status === 'ok');
-  const zeilen = [`🏦 ${institut} verbunden — Umsätze abgerufen:`];
-  for (const x of e) {
-    if (x.status === 'ok') {
-      const bezug = x.saldenprobeBezug ? ` (gegen Stand ${x.saldenprobeBezug.split('-').reverse().join('.')})` : '';
-      const probe = x.saldenprobe === null ? 'Saldenprobe –' : x.saldenprobe === 0 ? `Saldenprobe ✓${bezug}` : `Saldenprobe ${euro(x.saldenprobe)}${bezug}`;
-      const zeitraum = x.ab ? ` ab ${x.ab.split('-').reverse().join('.')}` : '';
-      const luecke = x.abrufprobe ? `, Lieferung lückenhaft (${euro(x.abrufprobe)})` : '';
-      zeilen.push(`${x.konto}: ${x.umsaetze} Umsätze${zeitraum}, ${x.neu} neu, ${probe}${luecke}`);
-    } else if (x.status === 'tan_noetig') {
-      zeilen.push(`${x.konto}: Bank verlangt weitere Freigabe — übersprungen`);
-    } else if (x.status === 'uebersprungen') {
-      zeilen.push(`${x.konto}: nicht angefragt (Bank verlangt Freigaben)`);
-    } else if (x.status === 'fehler') {
-      zeilen.push(`${x.konto}: Abruf fehlgeschlagen`);
-    } else if (x.status === 'unbekannt') {
-      zeilen.push(`${x.konto}: neu gemeldetes Konto — nicht übernommen, bitte zuordnen`);
-    } else if (x.status === 'neu') {
-      zeilen.push(`${x.konto}: neu – Zuordnung offen (ausgeblendet, nicht abgerufen, nicht in Summen)`);
-    } else if (x.status === 'familie') {
-      zeilen.push(`${x.konto}: ${x.umsaetze} Umsätze, ${x.neu} neu — nur Bereich Familie, nicht in Ihren Summen`);
-    } else if (x.status === 'familie_fehler') {
-      zeilen.push(`${x.konto}: kein Umsatzabruf (Bereich Familie)`);
-    }
+/** Eine Detailzeile je Konto (nur bei Abweichung gebraucht). */
+function kontoZeile(x: KontoErgebnis, inhaberAbweichung: boolean): string | null {
+  const inhaber = inhaberAbweichung ? ', Inhaber laut Bank weicht ab (Wochencheck)' : '';
+  if (x.status === 'ok') {
+    const bezug = x.saldenprobeBezug ? ` (gegen Stand ${x.saldenprobeBezug.split('-').reverse().join('.')})` : '';
+    const probe = x.saldenprobe === null ? 'Saldenprobe –' : x.saldenprobe === 0 ? `Saldenprobe ✓${bezug}` : `Saldenprobe ${euro(x.saldenprobe)}${bezug}`;
+    const zeitraum = x.ab ? ` ab ${x.ab.split('-').reverse().join('.')}` : '';
+    const luecke = x.abrufprobe ? `, Lieferung lückenhaft (${euro(x.abrufprobe)})` : '';
+    return `${x.konto}: ${x.umsaetze} Umsätze${zeitraum}, ${x.neu} neu, ${probe}${luecke}${inhaber}`;
   }
-  if (ok.length === 0 && !e.some(x => x.status === 'familie')) zeilen.push('Kein Konto abgerufen.');
+  if (x.status === 'tan_noetig') return `${x.konto}: Bank verlangt weitere Freigabe — übersprungen`;
+  if (x.status === 'uebersprungen') return `${x.konto}: nicht angefragt (Bank verlangt Freigaben)`;
+  if (x.status === 'fehler') return `${x.konto}: Abruf fehlgeschlagen`;
+  if (x.status === 'unbekannt') return `${x.konto}: neu gemeldetes Konto — nicht übernommen, bitte zuordnen`;
+  if (x.status === 'neu') return `${x.konto}: neu – Zuordnung offen (ausgeblendet, nicht abgerufen, nicht in Summen)`;
+  if (x.status === 'familie_fehler') return `${x.konto}: kein Umsatzabruf (Bereich Familie)`;
+  if (x.status === 'familie' && inhaberAbweichung) return `${x.konto}: Bereich Familie${inhaber}`;
+  return null;
+}
+
+/** Weicht das Konto so ab, dass der Owner die Kontozeile sehen muss? */
+/** „…1234 (Familie)" → „…1234": Inhaberabweichungen kommen als reine Endziffern (Review 29.11.2026). */
+const endziffern = (konto: string) => konto.slice(0, 5);
+
+function istAbweichung(x: KontoErgebnis, inhaber: Set<string>): boolean {
+  if (inhaber.has(endziffern(x.konto))) return true;
+  if (x.status === 'ok') return (x.saldenprobe !== null && x.saldenprobe !== 0) || !!x.abrufprobe;
+  return x.status !== 'familie';
+}
+
+/**
+ * Telegram-Text — nur Endziffern, keine Namen (C5).
+ *
+ * TELEGRAM-DIÄT (Owner-Freigabe 29.11.2026 22:05): Am 29.11. kamen je „Bank
+ * verbinden" rund 20 Kontozeilen, davon 12 der Familie. Jetzt eine Zeile je
+ * Bank, die Familie als eine Zeile; Kontozeilen nur für Konten mit Abweichung
+ * (Saldenprobe/Lieferung nicht stimmig, neues Konto, Inhaberabweichung,
+ * Fehler, weitere Freigabe nötig). Die Details stehen im Banking-Reiter und
+ * im Audit `transactions.abruf_nach_verbinden`.
+ *
+ * `inhaberAbweichung`: Endziffern („…1234") mit neu festgestellter
+ * Inhaberabweichung aus diesem Dialog (banking/inhaber.ts).
+ */
+export function abrufMeldung(institut: string, e: KontoErgebnis[] | null, inhaberAbweichung: string[] = []): string {
+  if (e === null) return `ℹ️ ${institut}: Umsatzabruf nach dem Verbinden übersprungen — es lief gerade ein Abgleich.`;
+  const inhaber = new Set(inhaberAbweichung);
+  const ok = e.filter(x => x.status === 'ok');
+  const familie = e.filter(x => x.status === 'familie' || x.status === 'familie_fehler');
+  const abweichend = e.filter(x => istAbweichung(x, inhaber));
+  const neu = ok.reduce((s, x) => s + x.neu, 0);
+  const geprueft = ok.filter(x => x.saldenprobe !== null);
+  const probeFalsch = ok.some(x => (x.saldenprobe !== null && x.saldenprobe !== 0) || !!x.abrufprobe);
+  const probe = probeFalsch ? 'Saldenprobe abweichend ⚠️' : geprueft.length ? 'Saldenprobe ok' : 'Saldenprobe –';
+  const kopf = ok.length
+    ? `🏦 ${institut} verbunden ✓ · ${ok.length === 1 ? '1 Konto' : `${ok.length} Konten`} · ${neu === 1 ? '1 neuer Umsatz' : `${neu} neue Umsätze`} · ${probe}`
+    : `🏦 ${institut} verbunden${familie.some(x => x.status === 'familie') ? ' ✓' : ' — kein Konto abgerufen ⚠️'}`;
+  const zeilen = [kopf];
+  const famOk = familie.filter(x => x.status === 'familie');
+  if (famOk.length) {
+    zeilen.push(`Familie: ${famOk.length === 1 ? '1 Konto' : `${famOk.length} Konten`}, ${famOk.reduce((s, x) => s + x.umsaetze, 0)} Umsätze, nur Bereich Familie`);
+  }
+  for (const x of abweichend) {
+    const z = kontoZeile(x, inhaber.has(endziffern(x.konto)));
+    if (z) zeilen.push(z);
+  }
   return zeilen.join('\n');
 }

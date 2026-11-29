@@ -124,6 +124,29 @@ describe('Wetter in Ortszeit', () => {
     expect(w.utcOffsetMin).toBe(-360);
     expect(w.todayRainHour).toBe(1);
     expect(w.days[0]).toMatchObject({ min: -6, max: 1 });
+    // ohne Stundenwerte für morgen: kein „morgen früh" (Telegram-Diät 29.11.2026)
+    expect(w.morgenFrueh).toBeNull();
+  });
+
+  test('morgen früh 07:00 und Regenstunde morgen fürs Abendbriefing (Telegram-Diät 29.11.2026)', async () => {
+    let url = '';
+    const zeiten = Array.from({ length: 51 }, (_, i) => new Date(Date.UTC(2026, 10, 8, 21 + i)).toISOString().slice(0, 13) + ':00');
+    const om = { ...OM_WINNIPEG, hourly: {
+      time: zeiten,
+      precipitation: zeiten.map((t) => (t === '2026-11-10T11:00' ? 0.4 : 0)),
+      pressure_msl: zeiten.map(() => 1018),
+      temperature_2m: zeiten.map((t) => (t === '2026-11-10T07:00' ? -4.6 : 0)),
+      weather_code: zeiten.map((t) => (t === '2026-11-10T07:00' ? 71 : 0)),
+    } };
+    globalThis.fetch = (async (u: any) => { url = String(u); return new Response(JSON.stringify(om), { status: 200 }); }) as any;
+    const w = await fetchWeatherBriefing(WPG.lat, WPG.lon);
+    expect(url).toContain('forecast_hours=48');
+    expect(url).toContain('temperature_2m,weather_code');
+    expect(w.morgenFrueh?.temp).toBe(-5);
+    expect(w.morgenFrueh?.desc).toBeTruthy();
+    expect(w.morgenRainHour).toBe(11);
+    // „heute" bleibt auf das bisherige 27-Stunden-Fenster begrenzt
+    expect(w.todayRainHour).toBeNull();
   });
 });
 

@@ -110,7 +110,11 @@ import {
   leseReiseSegmente, leseBankingHandlung, leseReiseFluege,
   aktionNachVerspaetung, tagesplan, faelligerEintrag, schreibeZeitplan, zustellText, planZeile, ortsZoneVon,
   NACHHOL_FENSTER_MINUTEN, type PlanEintrag,
-  type KurzTermin, type KurzEtappe, type HandelnFrist,
+  type KurzTermin, type KurzEtappe, type HandelnFrist, type KurzAstro, type AstroDaten,
+  /* Telegram-Diät (Owner-Freigabe 29.11.2026 22:05) */
+  leseDiaet, schreibeDiaet, zombieAuswahl, handelnGezeigt, diaetVorhanden, grundstandDiaet, zuordnungGezeigtNeu, leseOffeneZuordnungen, zaehleGezeigt, zuordnungNeu, morgenVon,
+  handelnSchluessel, handelnFaellig, leseVorgaengeErledigtSeit, type DiaetStand,
+  tageslichtKopf, rendereTageslicht, minutenVonUhrzeit, zustellenMitBild,
 } from "./src/modules/briefing/index.js";
 import { ImapFlow } from "imapflow";
 import type { PostfachStand } from "./src/modules/briefing/index.js";
@@ -152,6 +156,7 @@ import {
 import { vormerkungLesen, vormerkungLoeschen } from './src/modules/arm-freigabe/vormerkung.js';
 import { wartetMeldung } from './src/modules/system-telegram/index.js';
 import path from "node:path";
+import os from "node:os";
 import { fileURLToPath } from "node:url";
 import crypto from "node:crypto";
 import http from "node:http";
@@ -605,6 +610,28 @@ export default function (api: any) {
       return res.ok;
     } catch (e: any) {
       api.logger.error(`[executive-agent] sendTelegramPhoto failed: ${e.message}`);
+      return false;
+    }
+  }
+
+  /**
+   * Foto mit HTML-Bildunterschrift (Telegram-Diät 29.11.2026: Tageslicht-Karte
+   * + Briefingtext als EINE Nachricht). Die Unterschrift darf höchstens 1024
+   * sichtbare Zeichen haben — das prüft der Aufrufer.
+   */
+  async function sendTelegramPhotoHtml(chatId: string, photoPath: string, captionHtml: string): Promise<boolean> {
+    if (!telegramBotToken) return false;
+    try {
+      const form = new FormData();
+      form.append('chat_id', chatId);
+      form.append('photo', new Blob([fs.readFileSync(photoPath)], { type: 'image/png' }), path.basename(photoPath));
+      form.append('caption', captionHtml);
+      form.append('parse_mode', 'HTML');
+      const res = await fetchWithTimeout(`https://api.telegram.org/bot${telegramBotToken}/sendPhoto`, { method: 'POST', body: form }, 30000);
+      if (!res.ok) api.logger.warn(`[briefing] sendPhoto HTTP ${res.status}: ${(await res.text().catch(() => '')).slice(0, 200)}`);
+      return res.ok;
+    } catch (e: any) {
+      api.logger.warn(`[briefing] sendPhoto fehlgeschlagen: ${e?.message}`);
       return false;
     }
   }
@@ -1730,7 +1757,7 @@ export default function (api: any) {
       }
     } else ausfall.push('Fuhrpark');
     if (rSek.status === 'fulfilled') {
-      for (const f of rSek.value) fristen.push({ bereich: f.objekt, titel: f.bezeichnung, termin: f.termin, tage: f.tage, veraltet: f.veraltet, freigabe: f.freigabe });
+      for (const f of rSek.value) fristen.push({ bereich: f.objekt, titel: f.bezeichnung, termin: f.termin, tage: f.tage, veraltet: f.veraltet, freigabe: f.freigabe, stand: f.stand });
     } else ausfall.push('Sekretariat-Fristen');
     return { fristen, ausfall };
   }
@@ -1812,7 +1839,7 @@ export default function (api: any) {
    * Telegram-HTML und Mailtext entstehen daraus beim Versand.
    */
   /** `eintrag`: Planeintrag des Ortszeit-Zeitplans (15.11.2026); ohne ihn gilt der Berliner Tag. */
-  async function generateAbendZeilen(eintrag?: PlanEintrag): Promise<{ voll: string[]; kurz: string[] }> {
+  async function generateAbendZeilen(eintrag?: PlanEintrag): Promise<{ voll: string[]; kurz: string[] } & BriefingVersand> {
     const jetzt = new Date();
     /* Briefingtag: aus dem Ortszeit-Zeitplan (15.11.2026), sonst der Berliner Tag.
        Um 21:00 San Francisco ist es in Berlin schon der nächste Tag. */
@@ -1845,17 +1872,61 @@ export default function (api: any) {
     if (rOffen.status === 'rejected') api.logger.warn(`[abendbriefing] offene Aktionen nicht prüfbar: ${rOffen.reason?.message || rOffen.reason}`);
     const [kTermine, kFristen, kOrt] = await kurzVorab;
     const kf = kFristen.status === 'fulfilled' ? kFristen.value : { fristen: [], ausfall: ['Fristen'] };
+
+    /* ── TELEGRAM-DIÄT (Owner-Freigabe 29.11.2026 22:05): Abend = Delta ──
+       Nur Termine morgen und was seit dem Morgenbriefing neu oder erledigt ist.
+       Ausnahme auf Owner-Wunsch: Wetter morgen früh und Sonne/Mond morgen. */
+    const fristenAlle = [...await integrationOwnerFristen(), ...kf.fristen];
+    /* Grundstand auch hier, falls das erste zugestellte Briefing nach der Einführung ein Abendbriefing ist (Review). */
+    const diaet = (() => {
+      try { return diaetVorhanden() ? leseDiaet() : grundstandDiaet(fristenAlle, jetzt); }
+      catch { return { handeln: {}, zuordnungGezeigt: [], morgen: null } as DiaetStand; }
+    })();
+    const morgenStand = morgenVon(diaet, heute);
+    const { aktiv } = zombieAuswahl(fristenAlle, diaet);
+    const ohne = new Set(morgenStand?.handeln ?? []);
+    const gezeigt = handelnGezeigt(aktiv.filter(f => !ohne.has(handelnSchluessel(f))));
+    const vorbriefing = leseVorbriefing();
+    const fragenKurz = (vorbriefing?.fragen ?? []).map(f => f.kurz);
+    const loc = kOrt.status === 'fulfilled' ? kOrt.value.loc : null;
+    /* Wetter und Sonne/Mond für morgen; Ausfall = Zeile „nicht abrufbar", kein Abbruch. */
+    const wetter = loc ? await fetchWeatherBriefing(loc.lat, loc.lon).catch(() => null) : null;
+    const wetterZone: OrtsZeitzone | null = wetter?.zeitzone ? { zeitzone: wetter.zeitzone, utcOffsetMin: wetter.utcOffsetMin ?? 0 } : abendZone;
+    const astroMorgen = loc
+      ? astroOrtszeit(new Date(Date.parse(`${morgenTag}T12:00:00Z`) - ortsOffsetMin(wetterZone) * 60_000), loc.lat, loc.lon, wetterZone)
+      : null;
+    const seitMorgen = morgenStand?.zeit ?? null;
+    const [rCcMorgen, rErlMorgen] = await Promise.allSettled([
+      Promise.resolve().then(() => (seitMorgen ? leseCcReports(new Date(seitMorgen)) : wert(rCc))),
+      seitMorgen ? leseFristenErledigt(seitMorgen) : Promise.resolve(null),
+    ]);
+    /* Erledigt seit dem Morgen: vom Fristen-Abgleich erledigt (Audit) oder morgens gezeigt und jetzt nicht mehr fällig.
+       Das Größere zählt — beides kann dieselbe Frist sein. */
+    const nochFaellig = new Set(handelnFaellig(fristenAlle).faellig.map(handelnSchluessel));
+    /* Nur wenn alle Fristquellen geantwortet haben — sonst wäre jede fehlende Frist „erledigt" (Review 29.11.2026). */
+    const morgenWeg = kf.ausfall.length ? 0 : (morgenStand?.handeln ?? []).filter(k => !nochFaellig.has(k)).length;
+    const erledigtFristen = Math.max(morgenWeg, rErlMorgen.status === 'fulfilled' && rErlMorgen.value ? rErlMorgen.value.length : 0);
+    const erledigtVorgaenge = seitMorgen ? (() => { try { return leseVorgaengeErledigtSeit(seitMorgen); } catch { return 0; } })() : 0;
     const kurz = abendKurzZeilen({
       datumKurz: datumKurzTag(heute),
       zustellung: eintrag ? zustellText(eintrag) : undefined,
-      ort: `${kOrt.status === 'fulfilled' ? kOrt.value.loc.label : 'Ort unbekannt'}${ortszeitHinweis(abendZone, jetzt)}`,
+      ort: `${loc ? loc.label : 'Ort unbekannt'}${ortszeitHinweis(abendZone, jetzt)}`,
+      astroMorgen: astroMorgen ? kurzAstro(astroMorgen) : null,
+      wetterMorgen: wetter ? {
+        fruehTemp: wetter.morgenFrueh?.temp ?? null, fruehText: wetter.morgenFrueh?.desc ?? null,
+        min: wetter.days[1].min, max: wetter.days[1].max, regenAb: wetter.morgenRainHour ?? null,
+      } : null,
       termineMorgen: kTermine.status === 'fulfilled' ? kTermine.value : null,
       etappenMorgen: kurzEtappen(morgenTag),
-      fristen: [...await integrationOwnerFristen(), ...kf.fristen],
+      fristen: aktiv,
       fristAusfall: kf.ausfall,
-      ccReports: wert(rCc),
-      // Neue Vorgänge des Tages: die Stundenläufe melden nicht mehr selbst (15.11.2026)
-      zuordnung: leseVorbriefing(),
+      morgenGezeigt: morgenStand ? morgenStand.handeln : null,
+      nkMorgen: morgenStand ? morgenStand.nk : null,
+      erledigtSeitMorgen: seitMorgen ? { fristen: erledigtFristen, vorgaenge: erledigtVorgaenge } : null,
+      ccReports: rCcMorgen.status === 'fulfilled' ? rCcMorgen.value : null,
+      ccSeitMorgen: !!seitMorgen,
+      // Neue Vorgänge seit dem Morgen: nur als Zähler, nur wenn neu (Telegram-Diät)
+      zuordnung: { stand: vorbriefing, neu: vorbriefing ? zuordnungNeu(fragenKurz, diaet) : null, offen: (() => { try { return leseOffeneZuordnungen(); } catch { return null; } })() },
       ccLogin: kurzCcLogin(heute),
       // Monatszeile Familie nur am 1. (Vormonat); Fehler hier dürfen das Briefing nicht stoppen
       familie: heute.endsWith('-01')
@@ -1878,14 +1949,41 @@ export default function (api: any) {
       // Anmeldung von Claude Code (02.11.2026); nur Existenz, Rechte, Ablaufdatei
       ccLogin: (() => { try { return ccLoginZeile(leseCcLoginStand(), heute); } catch { return null; } })(),
     });
-    return { voll, kurz };
+    const diaetNeu: DiaetStand = {
+      handeln: zaehleGezeigt(diaet, fristenAlle, gezeigt, jetzt),
+      zuordnungGezeigt: vorbriefing ? zuordnungGezeigtNeu(diaet, fragenKurz) : diaet.zuordnungGezeigt,
+      morgen: diaet.morgen,
+    };
+    /* Karte des Folgetags; Zeit = Sollzeit des Morgenbriefings. */
+    const morgenZeit = loadSettings().briefingTime || '07:00';
+    const bild = astroMorgen && loc ? {
+      kopf: tageslichtKopf({ tag: morgenTag, zeit: morgenZeit, ort: `${loc.label}${ortszeitHinweis(wetterZone, jetzt)}`, astro: astroMorgen }),
+      jetztMin: minutenVonUhrzeit(morgenZeit), zone: null,
+    } : undefined;
+    return { voll, kurz, bild, diaet: diaetNeu };
   }
 
   /** Ortszeitzone des zuletzt erzeugten Morgenbriefings (für die Briefing-API). */
   let letzteBriefingZone: OrtsZeitzone | null = null;
 
+  /** Sonne/Mond für die Kurzfassung (Telegram-Diät 29.11.2026). */
+  function kurzAstro(a: AstroDaten): KurzAstro {
+    return { sonneAuf: a.sunrise, sonneUnter: a.sunset, mondIcon: a.moonIcon, mondPhase: a.moonPhase,
+      prozent: a.illumination, mondAuf: a.moonrise, mondUnter: a.moonset };
+  }
+
+  /**
+   * Zusatz zur Kurzfassung für den Versand (Telegram-Diät 29.11.2026):
+   * `bild` = Eingaben der Tageslicht-Karte (gerendert erst beim Versand),
+   * `diaet` = neuer Briefing-Stand, gespeichert erst nach Zustellung.
+   */
+  interface BriefingVersand {
+    bild?: { kopf: string[]; jetztMin: number; zone: OrtsZeitzone | null };
+    diaet?: DiaetStand;
+  }
+
   /** Voll: Ablage + Dashboard (unverändert). Kurz: nur für Telegram (Auftrag 15.11.2026). */
-  async function generateBriefingText(eintrag?: PlanEintrag): Promise<{ voll: string; kurz: string }> {
+  async function generateBriefingText(eintrag?: PlanEintrag): Promise<{ voll: string; kurz: string } & BriefingVersand> {
     const tz  = 'Europe/Berlin';
     const now = new Date();
     /* RUBRIK markiert eine Ueberschrift. Am Ende wird der ganze Text maskiert
@@ -2271,12 +2369,22 @@ export default function (api: any) {
     const [kHeute, kMorgen, kFristen, kBanking] = await kurzVorab;
     const kf = kFristen.status === 'fulfilled' ? kFristen.value : { fristen: [], ausfall: ['Fristen'] };
     const tradingStatus = wert(rTrading);
+    /* Telegram-Diät 29.11.2026: Zombies ruhen nach 3 Briefings, Zuordnungsfragen als Zähler. */
+    const fristenAlle = [...await integrationOwnerFristen(), ...kf.fristen];
+    /* Erstes Morgenbriefing nach der Einführung: Grundstand (Liste des 29.11. galt als 2× gezeigt, diaet.ts). */
+    const diaet = (() => {
+      try { return diaetVorhanden() ? leseDiaet() : grundstandDiaet(fristenAlle, now); }
+      catch { return { handeln: {}, zuordnungGezeigt: [], morgen: null } as DiaetStand; }
+    })();
+    const { aktiv, ruhend } = zombieAuswahl(fristenAlle, diaet);
+    const vorbriefing = leseVorbriefing();
+    const fragenKurz = (vorbriefing?.fragen ?? []).map(f => f.kurz);
     const kurzZeilen = morgenKurzZeilen({
       datumKurz: datumKurzTag(kurzTag),
       zustellung: eintrag ? zustellText(eintrag) : undefined,
       // Zone wie im Kopf (Reiseplan), nicht die GPS-Zone — sonst wechselt „MEZ −8/−9" (Nachtrag 3)
       ort: `${locLabel}${ortszeitHinweis(kurzZone, now)}`,
-      sonne: { auf: astro.sunrise, unter: astro.sunset },
+      astro: kurzAstro(astro),
       wetter: weatherResult ? {
         jetztTemp: weatherResult.currentTemp, jetztText: weatherResult.currentDesc,
         min: weatherResult.days[0].min, max: weatherResult.days[0].max, regenAb: weatherResult.todayRainHour ?? null,
@@ -2284,9 +2392,10 @@ export default function (api: any) {
       termineHeute: kHeute.status === 'fulfilled' ? kHeute.value : null,
       termineMorgen: kMorgen.status === 'fulfilled' && kMorgen.value ? kMorgen.value.length : null,
       etappenHeute: kurzEtappen(kurzTag),
-      fristen: [...await integrationOwnerFristen(), ...kf.fristen],
+      fristen: aktiv,
+      ruhend: ruhend.length,
       fristAusfall: kf.ausfall,
-      zuordnung: leseVorbriefing(),
+      zuordnung: { stand: vorbriefing, neu: vorbriefing ? zuordnungNeu(fragenKurz, diaet) : null, offen: (() => { try { return leseOffeneZuordnungen(); } catch { return null; } })() },
       banking: kBanking.status === 'fulfilled' ? kBanking.value : [ausfallZeile('Banking')],
       gesundheit: gesundheitKurz,
       // Trading nur bei Fehler oder fehlender Verbindung
@@ -2294,7 +2403,21 @@ export default function (api: any) {
       ccLogin: kurzCcLogin(heuteBerlin),
     });
     api.logger.info(`[briefing] Kurzfassung Morgen: ${zeilenZahl(kurzZeilen)} Zeilen`);
-    return { voll, kurz: alsTelegramHtml(kurzZeilen) };
+    const diaetNeu: DiaetStand = {
+      handeln: zaehleGezeigt(diaet, fristenAlle, handelnGezeigt(aktiv), now),
+      zuordnungGezeigt: vorbriefing ? zuordnungGezeigtNeu(diaet, fragenKurz) : diaet.zuordnungGezeigt,
+      /* Abend = Delta: alles, was morgens unter „Jetzt handeln" stand (auch „+ n weitere"), kommt abends nicht wieder. */
+      morgen: { datum: kurzTag, zeit: now.toISOString(), handeln: handelnFaellig(aktiv).faellig.map(handelnSchluessel), nk: handelnFaellig(aktiv).nk.length },
+    };
+    /* Tageslicht-Karte: dieselben Kopfzeilen wie im Dashboard; Zeit = Zustellzeit am Ort. */
+    const zustellZeit = eintrag?.sollzeit ?? fmtTime.format(now);
+    const bild = {
+      kopf: tageslichtKopf({ tag: kurzTag, zeit: zustellZeit, ort: `${loc.label}${ortszeitHinweis(kurzZone, now)}`, astro }),
+      /* zone null: Uhrzeiten sind schon Ortszeit; der Zusatz „(Ortszeit, MEZ −9 h)" im Ort genügt
+         (mit Zone hängte die Karte „Berlin" an die Zustellzeit). */
+      jetztMin: minutenVonUhrzeit(zustellZeit), zone: null,
+    };
+    return { voll, kurz: alsTelegramHtml(kurzZeilen), bild, diaet: diaetNeu };
   }
 
   api.registerCommand({
@@ -3786,7 +3909,7 @@ export default function (api: any) {
       new Promise<never>((_, reject) => setTimeout(() => reject(new Error('briefing_timeout')), BRIEFING_TIMEOUT_MS)),
     ]);
 
-    async function morgenErzeugen(eintrag?: PlanEintrag): Promise<{ voll: string; kurz: string }> {
+    async function morgenErzeugen(eintrag?: PlanEintrag): Promise<{ voll: string; kurz: string } & BriefingVersand> {
       // Withings und Oura vorher abgleichen (dürfen scheitern)
       await Promise.allSettled([
         syncWithingsForBriefing().catch((syncErr: any) => {
@@ -3805,11 +3928,14 @@ export default function (api: any) {
       /* `voll` geht in die Ablage (Dashboard), `text` = Kurzfassung an Telegram (15.11.2026). */
       let text = '';
       let voll = '';
+      let versand: BriefingVersand = {};
       let fehler: string | null = null;
       try {
         if (art === 'morgen') {
           letzteBriefingZone = null;
-          ({ voll, kurz: text } = await mitZeitlimit(morgenErzeugen(eintrag)));
+          const morgen = await mitZeitlimit(morgenErzeugen(eintrag));
+          ({ voll, kurz: text } = morgen);
+          versand = { bild: morgen.bild, diaet: morgen.diaet };
           const zone = letzteBriefingZone as OrtsZeitzone | null;
           if (zone) {
             try { speichereZeitzone(art, datum, zone); }
@@ -3819,6 +3945,7 @@ export default function (api: any) {
           const abend = await mitZeitlimit(generateAbendZeilen(eintrag));
           voll = alsTelegramHtml(abend.voll);
           text = alsTelegramHtml(abend.kurz);
+          versand = { bild: abend.bild, diaet: abend.diaet };
         }
       } catch (e: any) {
         fehler = e?.message === 'briefing_timeout' ? 'Zeitlimit 45 s überschritten' : String(e?.message || e);
@@ -3827,8 +3954,14 @@ export default function (api: any) {
 
       let telegramOk = false;
       if (text) {
-        telegramOk = (await sendTelegramHtmlWithMarkup(chatId, text, undefined)).sent;
+        telegramOk = await sendeBriefingNachricht(art, datum, chatId, text, versand.bild);
         if (!telegramOk) fehler = 'Telegram-Zustellung fehlgeschlagen';
+      }
+      /* Telegram-Diät: Gedächtnis (Zombie-Zähler, Morgenstand, gezeigte Zuordnungsfragen)
+         erst nach Zustellung; ein Fehler hier stoppt nichts. */
+      if (telegramOk && versand.diaet) {
+        try { schreibeDiaet(versand.diaet); }
+        catch (e: any) { api.logger.warn(`[briefing] Diät-Stand nicht gespeichert: ${e.message}`); }
       }
 
       const status = telegramOk ? 'gesendet' : (text ? 'erzeugt' : 'fehler');
@@ -3845,6 +3978,25 @@ export default function (api: any) {
       }
       if (telegramOk) api.logger.info(`[executive-agent] ${ARTNAME[art]} gesendet (${datum})`);
       return telegramOk;
+    }
+
+    /**
+     * Zustellung (Telegram-Diät 29.11.2026): Tageslicht-Karte als Foto mit dem
+     * Briefing als Bildunterschrift — eine Nachricht. Fällt das Rendern aus,
+     * ist die Unterschrift zu lang oder scheitert sendPhoto, geht der Text wie
+     * bisher als Nachricht; der Owner bekommt dazu keinen Fehleralarm.
+     */
+    async function sendeBriefingNachricht(art: BriefingArt, datum: string, chatId: string, text: string,
+      bild: BriefingVersand['bild']): Promise<boolean> {
+      const r = await zustellenMitBild({
+        text, bild,
+        ziel: path.join(os.homedir(), '.openclaw', 'workspace', 'artifacts', 'personal', 'briefing', `tageslicht-${art}-${datum}.png`),
+        render: (a) => rendereTageslicht({ ...a, log: (t) => api.logger.warn(t) }),
+        sendeFoto: (png, unterschrift) => sendTelegramPhotoHtml(chatId, png, unterschrift),
+        sendeText: async (html) => (await sendTelegramHtmlWithMarkup(chatId, html, undefined)).sent,
+        log: (t) => api.logger.info(`${t} (${ARTNAME[art]})`),
+      });
+      return r.ok;
     }
 
     /** Kurze Fehlermeldung, genau einmal je Art und Tag. */

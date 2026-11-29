@@ -27,12 +27,17 @@ export function wmoToText(code: number): string {
 
 // ── Weather Briefing (3-day, hourly rain, pressure) ────────────────────────
 
+/** Stunde für „morgen früh“ im Abendbriefing (Ortszeit). */
+export const MORGEN_FRUEH = 7;
+
 export async function fetchWeatherBriefing(lat: number, lon: number): Promise<WeatherBriefing> {
   const url =
     `https://api.open-meteo.com/v1/forecast` +
     `?latitude=${lat}&longitude=${lon}` +
     `&current=temperature_2m,weather_code,pressure_msl` +
-    `&hourly=precipitation,pressure_msl&forecast_hours=24&past_hours=3` +
+    /* 48 h statt 24 h und Temperatur/Wetter je Stunde: „morgen früh“ fürs Abendbriefing
+       (Telegram-Diät 29.11.2026). Die Regenstunde „heute“ liest weiter nur die ersten 24 h. */
+    `&hourly=precipitation,pressure_msl,temperature_2m,weather_code&forecast_hours=48&past_hours=3` +
     `&daily=temperature_2m_max,temperature_2m_min,weather_code,wind_speed_10m_max,precipitation_sum,uv_index_max` +
     /* Ortszeit statt Europe/Berlin (09.11.2026): Tagesgrenzen von Heute/Morgen/
        Überm. und die Regenstunde gelten am Ort; Open-Meteo liefert dazu
@@ -59,7 +64,8 @@ export async function fetchWeatherBriefing(lat: number, lon: number): Promise<We
 
   // Pressure + trend from hourly data (last 3h)
   const pressureHpa = Math.round(data.current?.pressure_msl ?? 0);
-  const hourlyPressure: number[] = data.hourly?.pressure_msl ?? [];
+  // Nur das bisherige Fenster (3 h zurück + 24 h): seit 29.11.2026 kommen 48 h
+  const hourlyPressure: number[] = (data.hourly?.pressure_msl ?? []).slice(0, 27);
   let pressureTrend: WeatherBriefing['pressureTrend'] = '→ stabil';
   if (hourlyPressure.length >= 4) {
     const oldest = hourlyPressure[0];
@@ -73,7 +79,8 @@ export async function fetchWeatherBriefing(lat: number, lon: number): Promise<We
   let todayRainHour: number | null = null;
   const hourlyPrecip: number[] = data.hourly?.precipitation ?? [];
   const hourlyTimes: string[] = data.hourly?.time ?? [];
-  for (let i = 0; i < hourlyPrecip.length; i++) {
+  const HEUTE_STUNDEN = 27; // 3 vergangene + 24 kommende, wie vor dem 29.11.2026
+  for (let i = 0; i < Math.min(hourlyPrecip.length, HEUTE_STUNDEN); i++) {
     if (hourlyPrecip[i] > 0) {
       /* Ortszeit ohne Zonensuffix („2026-11-09T14:00“) — Stunde direkt lesen,
          nicht über new Date() in der Serverzone. */
@@ -83,9 +90,21 @@ export async function fetchWeatherBriefing(lat: number, lon: number): Promise<We
     }
   }
 
+  /* Morgen früh (Stunde MORGEN_FRUEH Ortszeit) und erste Regenstunde morgen. */
+  const morgenTag = String(d?.time?.[1] ?? '');
+  const hourlyTemp: number[] = data.hourly?.temperature_2m ?? [];
+  const hourlyCode: number[] = data.hourly?.weather_code ?? [];
+  const iFrueh = morgenTag ? hourlyTimes.indexOf(`${morgenTag}T${String(MORGEN_FRUEH).padStart(2, '0')}:00`) : -1;
+  const morgenFrueh = iFrueh >= 0 && Number.isFinite(hourlyTemp[iFrueh])
+    ? { temp: Math.round(hourlyTemp[iFrueh]), desc: wmoToText(hourlyCode[iFrueh] ?? 0) } : null;
+  let morgenRainHour: number | null = null;
+  for (let i = 0; i < hourlyPrecip.length; i++) {
+    if (String(hourlyTimes[i]).slice(0, 10) === morgenTag && hourlyPrecip[i] > 0) { morgenRainHour = Number(String(hourlyTimes[i]).slice(11, 13)); break; }
+  }
+
   const zone = zoneAusOpenMeteo(data);
   return {
-    currentTemp, currentDesc, todayRainHour, days, pressureHpa, pressureTrend,
+    currentTemp, currentDesc, todayRainHour, days, pressureHpa, pressureTrend, morgenFrueh, morgenRainHour,
     ...(zone ? { zeitzone: zone.zeitzone, utcOffsetMin: zone.utcOffsetMin } : {}),
     // legacy compat
     todayMin: days[0].min, todayMax: days[0].max,

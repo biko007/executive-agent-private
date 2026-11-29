@@ -45,7 +45,7 @@ export {
   REPORT_ABLAGEN,
   ERLEDIGT_DATEI, ladeErledigt, vermerkeErledigt, leseOffeneCcReports, pruefeOffeneAktionen,
   yahooPostfachStand, postfaecherVereint, leseVorbriefing, VORBRIEFING_DATEI,
-  leseSekretariatFristen, SEKRETARIAT_VORGAENGE, SEKRETARIAT_VORLAUF_TAGE, leseFristenErledigt,
+  leseSekretariatFristen, leseVorgaengeErledigtSeit, leseOffeneZuordnungen, SEKRETARIAT_VORGAENGE, SEKRETARIAT_VORLAUF_TAGE, leseFristenErledigt,
   leseCcLoginStand, leseReiseSegmente, leseReiseFluege, leseBankingHandlung, bankingHandlungZeilen, WOCHENCHECK_STAND, UNKLAR_ANZEIGE_STUNDEN,
 } from './quellen.js';
 export type { ErledigtEintrag, PostfachStand, ImapLesend } from './quellen.js';
@@ -60,8 +60,22 @@ export {
   MORGEN_ZEILEN_ZIEL, ABEND_ZEILEN_ZIEL, DASHBOARD_URL, FRISTEN_URL, BANKING_URL,
   handelnZeile, handelnAbschnitt, zuordnungKurz, morgenKurzZeilen, abendKurzZeilen, ccHeuteZeilen,
   zeilenZahl, etappenAm, ccLoginKurz, istNkFrist, istInfoFrist, istCcFrist, NK_OBJEKTE,
+  handelnSchluessel, handelnFaellig, sonneMondZeile, wetterMorgenZeile, bildunterschrift, sichtbareLaenge, CAPTION_MAX,
 } from './kurz.js';
-export type { KurzTermin, KurzEtappe, HandelnFrist, KurzWetter, MorgenKurzDaten, AbendKurzDaten } from './kurz.js';
+export type {
+  KurzTermin, KurzEtappe, HandelnFrist, KurzWetter, MorgenKurzDaten, AbendKurzDaten,
+  KurzAstro, KurzWetterMorgen, ZuordnungZaehler, HandelnOptionen,
+} from './kurz.js';
+
+/* Telegram-Diät (Owner-Freigabe 29.11.2026 22:05) */
+export {
+  DIAET_DATEI, ZOMBIE_MAX, leseDiaet, schreibeDiaet, zombieAuswahl, handelnGezeigt, zaehleGezeigt,
+  ruhendeListe, zuordnungNeu, zuordnungGezeigtNeu, morgenVon, diaetVorhanden, grundstandDiaet,
+} from './diaet.js';
+export type { DiaetStand, HandelnZaehler, MorgenStand } from './diaet.js';
+export {
+  DASHBOARD_PUBLIC, BILD_BREITE, BILD_HOEHE, tageslichtKopf, tageslichtHtml, rendereTageslicht, minutenVonUhrzeit, zustellenMitBild,
+} from './tageslicht-bild.js';
 
 export {
   HEIMAT, VORLAUF_MINUTEN, VORLAUF_SPAETESTENS_MINUTEN, ZEITPLAN_DATEI, ZEITPLAN_ALT_STUNDEN,

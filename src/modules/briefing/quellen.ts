@@ -238,12 +238,36 @@ export function leseSekretariatFristen(heute: string, datei = SEKRETARIAT_VORGAE
       if (tage > vorlauf) continue;
       const unberuehrt = String(v.aktualisiert || '').slice(0, 10) <= f.termin;
       liste.push({ objekt: String(v.objekt || 'Sekretariat'), bezeichnung: String(f.was || v.titel), termin: f.termin, tage,
+        stand: `${v.status}|${v.aktualisiert || ''}`,
         ...(tage < -VERALTET_TAGE && unberuehrt ? { veraltet: true } : {}),
         /* Freigabe gibt es nur für Vorgänge mit offenem Vorschlag; „wartet“ wartet auf die Gegenseite. */
         ...(v.status === 'offen' && v.vorschlag !== 'f' ? { freigabe: `Freigabe Vorgang ${v.kurz || v.kennung}` } : {}) });
     }
   }
   return liste;
+}
+
+/**
+ * Bestand der Zuordnungsfragen (Telegram-Diät 29.11.2026, Review): alle offenen
+ * Sekretariat-Vorgänge mit Vorschlag außer „f" (Kenntnis) — dieselbe Auswahl wie
+ * `zuordnungsFragen`, aber über alle Vorgänge statt nur das Vorlauf-Fenster.
+ */
+export function leseOffeneZuordnungen(datei = SEKRETARIAT_VORGAENGE): number {
+  if (!fs.existsSync(datei)) return 0;
+  const d = JSON.parse(fs.readFileSync(datei, 'utf-8'));
+  return (Array.isArray(d?.vorgaenge) ? d.vorgaenge : []).filter((v: any) => v?.status === 'offen' && v?.vorschlag !== 'f').length;
+}
+
+/**
+ * Sekretariat-Vorgänge, die seit `seitIso` erledigt oder freigegeben wurden
+ * (Abendbriefing „seit dem Morgen erledigt", Telegram-Diät 29.11.2026).
+ * Maßgeblich ist `aktualisiert` des Vorgangs.
+ */
+export function leseVorgaengeErledigtSeit(seitIso: string, datei = SEKRETARIAT_VORGAENGE): number {
+  if (!fs.existsSync(datei)) return 0;
+  const d = JSON.parse(fs.readFileSync(datei, 'utf-8'));
+  return (Array.isArray(d?.vorgaenge) ? d.vorgaenge : [])
+    .filter((v: any) => (v?.status === 'erledigt' || v?.status === 'freigegeben') && String(v?.aktualisiert || '') >= seitIso).length;
 }
 
 /**

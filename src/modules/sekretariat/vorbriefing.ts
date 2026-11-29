@@ -19,14 +19,20 @@ import type { Vorgang } from './lauf.js';
 export const VORBRIEFING_DECKEL_USD = 1.5;
 
 /** Zeilen für den Briefing-Abschnitt; nur Vorgänge, die eine Freigabe brauchen. */
-export function zuordnungsFragen(vorgaenge: Vorgang[], textSicher: (t: string) => string = (t) => t) {
+/**
+ * `unplausibel(v)`: größter unplausibler Betrag (> 100.000 €) aus den Elementen
+ * des Vorgangs, sonst 0 — dann steht „Betrag prüfen" vorn (Telegram-Diät 29.11.2026).
+ */
+export function zuordnungsFragen(vorgaenge: Vorgang[], textSicher: (t: string) => string = (t) => t, unplausibel: (v: Vorgang) => number = () => 0) {
   return vorgaenge
     .filter((v) => v.status === 'offen' && v.vorschlag !== 'f')
     .map((v) => {
       const kurz = anzeigeName(v);
       const schritt = String(v.naechsterSchritt || '').replace(/\s+/g, ' ').trim();
       const ab = absenderVermerk(v);
-      const frage = `${VORSCHLAG_TEXT[v.vorschlag] ?? v.vorschlag}${ab ? ` · ${ab}` : ''}${schritt ? ` – ${schritt.slice(0, 110)}${schritt.length > 110 ? '…' : ''}` : ''}`;
+      const zuHoch = unplausibel(v);
+      const pruefen = zuHoch > 0 ? `Betrag prüfen (${zuHoch.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} € unplausibel) · ` : '';
+      const frage = `${pruefen}${VORSCHLAG_TEXT[v.vorschlag] ?? v.vorschlag}${ab ? ` · ${ab}` : ''}${schritt ? ` – ${schritt.slice(0, 110)}${schritt.length > 110 ? '…' : ''}` : ''}`;
       return { kurz: textSicher(kurz), frage: textSicher(frage), freigabe: `Freigabe Vorgang ${kurz}` };
     });
 }

@@ -114,8 +114,8 @@ describe('Abruf nach dem Verbinden', () => {
   test('Telegram-Text nennt nur Endziffern', async () => {
     const { abrufMeldung } = await import('../abruf-nach-verbinden.js');
     const t = abrufMeldung('Volksbank', [{ konto: '…0028', status: 'ok', umsaetze: 10, neu: 3, umgeschluesselt: 0, pdfVerknuepft: 3, saldenprobe: 0 }]);
-    expect(t).toContain('…0028');
-    expect(t).toContain('Saldenprobe ✓');
+    // Telegram-Diät 29.11.2026: stimmiges Konto ohne Kontozeile, eine Zeile je Bank
+    expect(t).toBe('🏦 Volksbank verbunden ✓ · 1 Konto · 3 neue Umsätze · Saldenprobe ok');
     expect(t).not.toMatch(/DE\d{20}/);
   });
 
@@ -185,7 +185,8 @@ describe('Bezugsprobe ohne Auszugssalden (CAMT, 23.10.2026)', () => {
     const [e] = (await rufeUmsaetzeNachVerbindenAb(sitzung.id, inst.id))!;
     expect(e.saldenprobe).toBe(0);
     expect(e.saldenprobeBezug).toBe(gestern.toISOString().slice(0, 10));
-    expect(abrufMeldung('Bank', [e])).toContain('Saldenprobe ✓ (gegen Stand ');
+    // Telegram-Diät 29.11.2026: stimmig → nur die Bankzeile, ohne Kontozeile
+    expect(abrufMeldung('Bank', [e])).toBe('🏦 Bank verbunden ✓ · 1 Konto · 2 neue Umsätze · Saldenprobe ok');
   });
 
   test('fehlt eine Buchung, zeigt die Bezugsprobe die Differenz', async () => {
@@ -313,5 +314,27 @@ describe('Korrektur 23.10.2026 abends: CAMT-Datum, Historie je Konto, Kennung', 
     expect(bereinigeKennung('KENNUNG ')).toBe('KENNUNG');   // geschütztes Leerzeichen
     expect(bereinigeKennung('KEN NUNG')).toBe('KEN NUNG');      // innen bleibt
     expect(bereinigeKennung(undefined)).toBe('');
+  });
+
+  /* Telegram-Diät (Owner-Freigabe 29.11.2026 22:05): eine Zeile je Bank, Familie eine Zeile,
+     Kontozeilen nur bei Abweichung. */
+  test('Zusammenfassung: Bank- und Familienzeile, Kontozeilen nur bei Abweichung', async () => {
+    const { abrufMeldung } = await import('../abruf-nach-verbinden.js');
+    const ok = (konto: string, neu: number) => ({ konto, status: 'ok' as const, umsaetze: 10, neu, umgeschluesselt: 0, pdfVerknuepft: 0, saldenprobe: 0 });
+    const fam = (konto: string, umsaetze: number) => ({ konto, status: 'familie' as const, umsaetze, neu: 0, umgeschluesselt: 0, pdfVerknuepft: 0, saldenprobe: null });
+    const glatt = [ok('…0001', 1), ok('…0002', 3), fam('…1001', 50), fam('…1002', 44)];
+    expect(abrufMeldung('KSK', glatt)).toBe('🏦 KSK verbunden ✓ · 2 Konten · 4 neue Umsätze · Saldenprobe ok\nFamilie: 2 Konten, 94 Umsätze, nur Bereich Familie');
+    const mitAbweichung = [ok('…0001', 1), { ...ok('…0002', 0), saldenprobe: 12.5 }, { konto: '…0003', status: 'neu' as const, umsaetze: 0, neu: 0, umgeschluesselt: 0, pdfVerknuepft: 0, saldenprobe: null }];
+    const t = abrufMeldung('KSK', mitAbweichung, ['…0001']).split('\n');
+    expect(t[0]).toBe('🏦 KSK verbunden ✓ · 2 Konten · 1 neuer Umsatz · Saldenprobe abweichend ⚠️');
+    expect(t.slice(1)).toEqual([
+      '…0001: 10 Umsätze, 1 neu, Saldenprobe ✓, Inhaber laut Bank weicht ab (Wochencheck)',
+      '…0002: 10 Umsätze, 0 neu, Saldenprobe 12,50 €',
+      '…0003: neu – Zuordnung offen (ausgeblendet, nicht abgerufen, nicht in Summen)',
+    ]);
+    // Familienkonto mit Inhaberabweichung: Kennung „…1001 (Familie)" trifft die Endziffern „…1001" (Review)
+    expect(abrufMeldung('VB', [fam('…1001 (Familie)', 5)], ['…1001']).split('\n')[2]).toBe('…1001 (Familie): Bereich Familie, Inhaber laut Bank weicht ab (Wochencheck)');
+    expect(abrufMeldung('KSK', [{ konto: '…0009', status: 'fehler', umsaetze: 0, neu: 0, umgeschluesselt: 0, pdfVerknuepft: 0, saldenprobe: null }]))
+      .toBe('🏦 KSK verbunden — kein Konto abgerufen ⚠️\n…0009: Abruf fehlgeschlagen');
   });
 });

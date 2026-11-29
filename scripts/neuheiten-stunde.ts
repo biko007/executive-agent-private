@@ -42,8 +42,8 @@ import { kurzId } from '../src/modules/mail-register/relevanz.js';
 import { hansDampfPostfach } from '../src/modules/absender/index.js';
 import { hansDampfEingang } from '../src/modules/absender/eingang.js';
 import {
-  anthropicClient, ladeKontext, mieterErsetzer, ohneZugangsdaten, ladeKorrekturen, korrekturZeilen, verarbeite, ladeSpeicher, stundenReportSekretariat, dringendZeilen,
-  vorgangsZeilen, vorgangsTabelle, einzelTabelle, type Element, type LaufErgebnis, type Vorgang,
+  anthropicClient, ladeKontext, mieterErsetzer, ohneZugangsdaten, ladeKorrekturen, korrekturZeilen, verarbeite, ladeSpeicher, stundenReportSekretariat, dringendAuswahl, dringendGrundstand, betraegeVon,
+  vorgangsZeilen, vorgangsTabelle, einzelTabelle, type Element, type LaufErgebnis, type Vorgang, type DringendMerker, type ElementStand,
   /* Eigener Name: `freigabeZeilen` aus neuheiten/bericht (Regel-Lauf) und aus
      sekretariat/bericht (Vorgänge) waren beide unter demselben Namen
      importiert — welcher galt, hing vom Lader ab (Befund 07.11.2026). */
@@ -171,6 +171,14 @@ function spiegelHinweise(z: SpiegelZustand, jetzt: Date, probe: boolean): { zeil
 
 function ladeJsonSicher<T>(p: string): Partial<T> {
   try { return JSON.parse(fs.readFileSync(p, 'utf-8')); } catch { return {}; }
+}
+
+/** Atomar schreiben (Zwischendatei + rename). */
+function schreibeJsonAtomar(p: string, inhalt: unknown): void {
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  const zwischen = `${p}.tmp-${process.pid}`;
+  fs.writeFileSync(zwischen, JSON.stringify(inhalt, null, 1));
+  fs.renameSync(zwischen, p);
 }
 
 function nachlaufReport(
@@ -345,6 +353,10 @@ async function lauf(): Promise<number> {
 // ── Sekretariat (Spec Neuheiten-Sekretariat v1, Stufe 1 des Baus) ─────────
 
 const SEK_ZUSTAND = path.join(PERSONAL, 'sekretariat');
+/** Dringend-Merker je Vorgang (Telegram-Diät 29.11.2026). */
+const DRINGEND_MERKER = path.join(SEK_ZUSTAND, 'dringend-gemeldet.json');
+/** Dringend-Zeilen, deren Zustellung scheiterte — gehen im nächsten Lauf mit. */
+const DRINGEND_AUSSTEHEND = path.join(SEK_ZUSTAND, 'dringend-ausstehend.json');
 const SEK_EINSTELLUNGEN = path.join(SEK_ZUSTAND, 'einstellungen.json');
 const sekNachlauf = argv.includes('--sekretariat-nachlauf');
 /** Nur den Nachlauf-Report aus dem Speicher neu schreiben — ohne Erfassen, ohne KI. */
@@ -678,13 +690,33 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
      Ausnahme: Frist ≤ 2 Tage ab Erfassung oder Betrag ≥ 1.000 €. Netz-Treffer
      ohne Vorgang nie; der iCloud-Hinweis nur noch im Morgenbriefing. */
   /* Die Vorlauf-Suche meldet nicht: 15 Minuten später zeigt das Briefing dieselben Vorgänge. */
-  const dringend = vb ? [] : dringendZeilen({ ergebnis, elemente: stand.elemente, jetzt }).map(ohneMieter);
+  /* Telegram-Diät 29.11.2026: je Vorgang genau einmal (Merker DRINGEND_MERKER), erneut nur
+     bei näherer Frist. Ohne Merkdatei gilt alles vor diesem Lauf Entstandene als gemeldet. */
+  const merkerAlt = fs.existsSync(DRINGEND_MERKER)
+    ? ladeJsonSicher<DringendMerker>(DRINGEND_MERKER) as DringendMerker
+    : dringendGrundstand(stand.vorgaenge, new Date(beginn));
+  const auswahl = vb ? { zeilen: [] as string[], merker: merkerAlt, gemeldet: [] as string[] }
+    : dringendAuswahl({ ergebnis, elemente: stand.elemente, jetzt, merker: merkerAlt });
+  /* Nicht zugestellte Meldungen des Vorlaufs kommen im nächsten Lauf wieder mit (Review 29.11.2026):
+     dringendAuswahl sieht nur die Vorgänge DIESES Laufs. */
+  const ausstehend = vb ? [] : (ladeJsonSicher<{ zeilen?: string[] }>(DRINGEND_AUSSTEHEND).zeilen ?? []);
+  const dringend = [...new Set([...ausstehend, ...auswahl.zeilen.map(ohneMieter)])];
+  let zugestellt = !dringend.length;
   if (dringend.length) {
     await fetch('http://127.0.0.1:18789/api/internal/notify', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(15_000),
       body: JSON.stringify({ message: dringend[0], severity: 'warn', lage: 'hinweis', titel: 'Dringend', zeilen: dringend,
         fuss: [hochgeladen ? `Report ${name} (Dropbox)` : `Report ${name} nur lokal`] }),
-    }).then((r) => { if (!r.ok) hinweise.push(`Telegram ${r.status}`); }).catch((e: any) => hinweise.push(`Telegram-Hinweis fehlgeschlagen: ${e?.message ?? e}`));
+    }).then((r) => { if (!r.ok) hinweise.push(`Telegram ${r.status}`); else zugestellt = true; })
+      .catch((e: any) => hinweise.push(`Telegram-Hinweis fehlgeschlagen: ${e?.message ?? e}`));
+  }
+  /* Merker nur nach Zustellung (sonst versucht es der nächste Lauf erneut); Grundstand immer. */
+  /* Merker immer fortschreiben (die Auswahl gilt als gemeldet); scheitert die Zustellung, bleiben die
+     Zeilen in DRINGEND_AUSSTEHEND und gehen im nächsten Lauf mit. */
+  if (!probe && !vb) {
+    schreibeJsonAtomar(DRINGEND_MERKER, auswahl.merker);
+    if (zugestellt) { if (ausstehend.length) schreibeJsonAtomar(DRINGEND_AUSSTEHEND, { zeilen: [] }); }
+    else schreibeJsonAtomar(DRINGEND_AUSSTEHEND, { zeilen: dringend, seit: new Date().toISOString() });
   }
   log(`neuheiten: ${zeilen.length} Vorgang/Vorgänge, ${ergebnis.einzeln.length} Netz-Treffer, ${dringend.length} dringend gemeldet`);
   for (const h of hinweise) warn(`neuheiten: ${h}`);
@@ -791,14 +823,17 @@ function schreibeVorbriefing(vb: VorbriefingSammler, beginn: number, abbruch?: s
      die Stundenläufe melden nicht mehr selbst. */
   const vorher = ladeJsonSicher<VorbriefingStand>(VORBRIEFING_DATEI).zeit ?? null;
   let alle: Vorgang[] = [];
-  try { alle = ladeSpeicher(SEK_ZUSTAND).vorgaenge; } catch { /* nur dieser Lauf */ }
+  let elementeAlle: Record<string, ElementStand> = {};
+  try { ({ vorgaenge: alle, elemente: elementeAlle } = ladeSpeicher(SEK_ZUSTAND)); } catch { /* nur dieser Lauf */ }
   const stand: VorbriefingStand = {
     zeit: new Date().toISOString(),
     dauerSek: Math.round((Date.now() - beginn) / 1000),
     kostenUsd: vb.ergebnis?.kostenUsd ?? 0,
     ...(abbruch ? { abbruch } : {}),
     quellen: vb.quellen,
-    fragen: zuordnungsFragen(vorgaengeSeitVorlauf(vb.ergebnis?.vorgaenge ?? [], alle, vorher), vb.textSicher ?? ((t) => ohneZugangsdaten(t))),
+    fragen: zuordnungsFragen(vorgaengeSeitVorlauf(vb.ergebnis?.vorgaenge ?? [], alle, vorher), vb.textSicher ?? ((t) => ohneZugangsdaten(t)),
+      // Beträge > 100.000 € aus der Extraktion: „Betrag prüfen" statt Dringend (29.11.2026)
+      (v) => betraegeVon(v.elemente.map((k) => elementeAlle[k])).unplausibel),
   };
   fs.mkdirSync(path.dirname(VORBRIEFING_DATEI), { recursive: true });
   const zwischen = `${VORBRIEFING_DATEI}.tmp-${process.pid}`;

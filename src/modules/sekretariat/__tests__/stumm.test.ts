@@ -5,7 +5,7 @@
 import { describe, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { dringendZeilen, vorgaengeSeitVorlauf, DRINGEND_BETRAG } from '../index.js';
+import { dringendZeilen, dringendAuswahl, dringendGrundstand, betraegeVon, BETRAG_UNPLAUSIBEL, zuordnungsFragen, vorgaengeSeitVorlauf, DRINGEND_BETRAG } from '../index.js';
 import { kopfblockLesen, ergebnisNachricht } from '../../report-telegram/index.js';
 
 const vorgang = (teil: any = {}) => ({
@@ -33,20 +33,69 @@ describe('dringendZeilen', () => {
     expect(dringendZeilen({ ergebnis: lauf(vorgang(), e) as any, elemente: { 'm-1': e } as any, jetzt }))
       .toEqual(['⚠️ Dringend: MG24-Dach-Angebot – Frist 17.11. – Freigabe Vorgang MG24-Dach-Angebot']);
   });
-  test('Frist in 3 Tagen: keine Meldung', () => {
+  test('Frist in 3 Tagen: Meldung (Telegram-Diät 29.11.2026: ≤ 3 Tage), in 4 Tagen nicht', () => {
     const e = element({ bewertung: { bis: '2026-11-18', fakten: { betraege: [], nummern: [], fristen: [], zaehlerstaende: [] } } });
-    expect(dringendZeilen({ ergebnis: lauf(vorgang(), e) as any, elemente: { 'm-1': e } as any, jetzt })).toEqual([]);
+    expect(dringendZeilen({ ergebnis: lauf(vorgang(), e) as any, elemente: { 'm-1': e } as any, jetzt })).toHaveLength(1);
+    const e4 = element({ bewertung: { bis: '2026-11-19', fakten: { betraege: [], nummern: [], fristen: [], zaehlerstaende: [] } } });
+    expect(dringendZeilen({ ergebnis: lauf(vorgang(), e4) as any, elemente: { 'm-1': e4 } as any, jetzt })).toEqual([]);
   });
-  test(`Betrag ab ${DRINGEND_BETRAG} €: Meldung; „wartet" ohne Freigabewort`, () => {
-    const e = element({ bewertung: { bis: null, fakten: { betraege: [{ betrag: 1665.99, bezeichnung: 'Rechnung' }], nummern: [], fristen: [], zaehlerstaende: [] } } });
+  test(`Betrag ab ${DRINGEND_BETRAG} € nur mit Frist; „wartet" ohne Freigabewort`, () => {
+    const ohneFrist = element({ bewertung: { bis: null, fakten: { betraege: [{ betrag: 20542.65, bezeichnung: 'Rechnung' }], nummern: [], fristen: [], zaehlerstaende: [] } } });
+    expect(dringendZeilen({ ergebnis: lauf(vorgang(), ohneFrist) as any, elemente: { 'm-1': ohneFrist } as any, jetzt })).toEqual([]);
+    const e = element({ bewertung: { bis: '2026-11-30', fakten: { betraege: [{ betrag: 20542.65, bezeichnung: 'Rechnung' }], nummern: [], fristen: [], zaehlerstaende: [] } } });
     expect(dringendZeilen({ ergebnis: lauf(vorgang({ status: 'wartet' }), e) as any, elemente: { 'm-1': e } as any, jetzt }))
-      .toEqual(['⚠️ Dringend: MG24-Dach-Angebot – 1.665,99 €']);
+      .toEqual(['⚠️ Dringend: MG24-Dach-Angebot – Frist 30.11., 20.542,65 €']);
   });
-  test('Betrag unter 1.000 € und Kenntnis-Vorgang: keine Meldung', () => {
-    const e = element({ bewertung: { bis: null, fakten: { betraege: [{ betrag: 999, bezeichnung: 'R' }], nummern: [], fristen: [], zaehlerstaende: [] } } });
+  test('Betrag unter 5.000 € (mit ferner Frist) und Kenntnis-Vorgang: keine Meldung', () => {
+    const e = element({ bewertung: { bis: '2026-11-30', fakten: { betraege: [{ betrag: 1999.99, bezeichnung: 'R' }], nummern: [], fristen: [], zaehlerstaende: [] } } });
     expect(dringendZeilen({ ergebnis: lauf(vorgang(), e) as any, elemente: { 'm-1': e } as any, jetzt })).toEqual([]);
-    const e2 = element({ bewertung: { bis: null, fakten: { betraege: [{ betrag: 5000, bezeichnung: 'R' }], nummern: [], fristen: [], zaehlerstaende: [] } } });
+    const e2 = element({ bewertung: { bis: '2026-11-16', fakten: { betraege: [{ betrag: 5000, bezeichnung: 'R' }], nummern: [], fristen: [], zaehlerstaende: [] } } });
     expect(dringendZeilen({ ergebnis: lauf(vorgang({ vorschlag: 'f' }), e2) as any, elemente: { 'm-1': e2 } as any, jetzt })).toEqual([]);
+  });
+});
+
+/* Telegram-Diät 29.11.2026: Dringend nur einmal, nur echt. */
+describe('dringendAuswahl — Merker', () => {
+  const mitFrist = (bis: string, betrag = 0) => element({ bewertung: { bis, fakten: { betraege: betrag ? [{ betrag, bezeichnung: 'R' }] : [], nummern: [], fristen: [], zaehlerstaende: [] } } });
+  test('einmal gemeldet → im nächsten Lauf nicht wieder, auch mit anderem Betrag', () => {
+    const e = mitFrist('2026-11-17', 20542.65);
+    const r1 = dringendAuswahl({ ergebnis: lauf(vorgang(), e) as any, elemente: { 'm-1': e } as any, jetzt, merker: {} });
+    expect(r1.zeilen).toHaveLength(1);
+    expect(r1.merker['v-00000001'].frist).toBe('2026-11-17');
+    const e2 = mitFrist('2026-11-17', 7700.45);
+    const r2 = dringendAuswahl({ ergebnis: lauf(vorgang(), e2) as any, elemente: { 'm-1': e2 } as any, jetzt, merker: r1.merker });
+    expect(r2.zeilen).toEqual([]);
+    expect(r2.gemeldet).toEqual([]);
+  });
+  test('neue, nähere Frist meldet erneut; spätere nicht', () => {
+    const merker = { 'v-00000001': { frist: '2026-11-18', gemeldet: '2026-11-14T08:00:00Z' } };
+    const naeher = mitFrist('2026-11-16');
+    expect(dringendAuswahl({ ergebnis: lauf(vorgang(), naeher) as any, elemente: { 'm-1': naeher } as any, jetzt, merker }).zeilen).toHaveLength(1);
+    const spaeter = mitFrist('2026-11-17');
+    const m2 = { 'v-00000001': { frist: '2026-11-16', gemeldet: '2026-11-14T08:00:00Z' } };
+    expect(dringendAuswahl({ ergebnis: lauf(vorgang(), spaeter) as any, elemente: { 'm-1': spaeter } as any, jetzt, merker: m2 }).zeilen).toEqual([]);
+  });
+  test('Betrag > 100.000 € (Extraktionsfehler) löst nie Dringend aus', () => {
+    // auch mit naher Frist kein Dringend (Owner-Vorgabe wörtlich)
+    const nah = mitFrist('2026-11-16', 1_500_000);
+    expect(dringendAuswahl({ ergebnis: lauf(vorgang(), nah) as any, elemente: { 'm-1': nah } as any, jetzt, merker: {} }).zeilen).toEqual([]);
+    const e = mitFrist('2026-11-30', 1_500_000);
+    expect(dringendAuswahl({ ergebnis: lauf(vorgang(), e) as any, elemente: { 'm-1': e } as any, jetzt, merker: {} }).zeilen).toEqual([]);
+    expect(betraegeVon([e as any])).toEqual({ plausibel: 0, unplausibel: 1_500_000 });
+    expect(BETRAG_UNPLAUSIBEL).toBe(100_000);
+  });
+  test('Grundstand: Vorgänge vor dem Lauf gelten als gemeldet, neue nicht', () => {
+    const alt = vorgang({ kennung: 'v-alt', erstellt: '2026-11-14T08:00:00Z', frist: '2026-11-16' });
+    const neu = vorgang({ kennung: 'v-neu', erstellt: '2026-11-15T08:06:00Z' });
+    const erl = vorgang({ kennung: 'v-erl', erstellt: '2026-11-01T08:00:00Z', status: 'erledigt' });
+    const m = dringendGrundstand([alt, neu, erl] as any, new Date('2026-11-15T08:05:00Z'));
+    expect(Object.keys(m)).toEqual(['v-alt']);
+    expect(m['v-alt'].frist).toBe('2026-11-16');
+  });
+  test('Zuordnungsfrage „Betrag prüfen" bei unplausiblem Betrag', () => {
+    const f = zuordnungsFragen([vorgang()] as any, (t) => t, () => 1_500_000);
+    expect(f[0].frage.startsWith('Betrag prüfen (1.500.000,00 € unplausibel) · ')).toBe(true);
+    expect(zuordnungsFragen([vorgang()] as any)[0].frage.startsWith('Betrag prüfen')).toBe(false);
   });
 });
 

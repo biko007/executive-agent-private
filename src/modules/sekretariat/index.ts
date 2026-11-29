@@ -18,10 +18,11 @@ export {
   verarbeite, ladeSpeicher, vorgangsListe, vorgangPerThread, aufrufeLetzteStunde, vorgangKennung, vorschlagKurz,
 } from './lauf.js';
 export type { ElementStand, Vorgang, LaufErgebnis, Zaehler, SekretariatDeps } from './lauf.js';
+export type { DringendMerker } from './bericht.js';
 export { vorgangsFrist } from './lauf.js';
 export { ladeKorrekturen, speichereKorrektur, korrekturZeilen, wendeAn } from './korrektur.js';
 export type { Korrektur } from './korrektur.js';
-export { stundenReportSekretariat, telegramZeilen, dringendZeilen, DRINGEND_TAGE, DRINGEND_BETRAG, vorgangsZeilen, vorgangsTabelle, vorgangZelle, freigabeZeilen, einzelTabelle, elementKurz } from './bericht.js';
+export { stundenReportSekretariat, telegramZeilen, dringendZeilen, dringendAuswahl, dringendGrundstand, betraegeVon, BETRAG_UNPLAUSIBEL, DRINGEND_TAGE, DRINGEND_BETRAG, vorgangsZeilen, vorgangsTabelle, vorgangZelle, freigabeZeilen, einzelTabelle, elementKurz } from './bericht.js';
 export {
   KURZ_MAX, ohneUmlaute, vergleichsSchluessel, kurzAusTitel, kurzGeglaettet, eindeutigeKurz, vergibKurz, anzeigeName,
   loeseFreigabe, freigabeRueckmeldung,

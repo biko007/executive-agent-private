@@ -224,7 +224,9 @@ describe('Abendbriefing nur per Telegram (Owner-Vorgabe 27.10.2026)', () => {
     const ende = quelle.indexOf('async function meldeAusfall(', start);
     expect(start).toBeGreaterThan(-1);
     const block = code(quelle.slice(start, ende));
-    expect(block).toContain('sendTelegramHtmlWithMarkup(chatId, text');
+    /* Seit der Telegram-Diät (29.11.2026) Foto mit Bildunterschrift oder Text — beides Telegram. */
+    expect(block).toContain('sendTelegramHtmlWithMarkup(chatId, html');
+    expect(block).toContain('sendTelegramPhotoHtml(chatId, png');
     expect(block).not.toMatch(/sendMail|graphPost|sendeAbendbriefingMail|Mail/);
     expect(block).toContain('mailOk: null');
   });
@@ -447,7 +449,9 @@ describe('Sekretariat-Fristen im Abendbriefing', () => {
     expect(leseSekretariatFristen('2026-12-16', p)).toEqual([]);
     expect(leseSekretariatFristen('2026-12-17', p)).toEqual([{ objekt: 'privat', bezeichnung: 'ELSTER: Bekanntgabe annehmen oder widersprechen', termin: '2026-12-31', tage: 14,
       // offener Vorgang → Freigabewort für die Kurzfassung (15.11.2026)
-      freigabe: 'Freigabe Vorgang v-1' }]);
+      freigabe: 'Freigabe Vorgang v-1',
+      // Fingerabdruck für ruhende Punkte (Telegram-Diät 29.11.2026); Vorgang ohne aktualisiert
+      stand: 'offen|' }]);
     expect(leseSekretariatFristen('2027-01-02', p).map(f => f.tage)).toEqual([-2]);
     expect(leseSekretariatFristen('2027-02-14', p).map(f => f.termin)).toEqual(['2026-12-31', '2027-02-28']);
   });
@@ -576,12 +580,14 @@ describe('4a: Zuordnungsfragen im Briefing', () => {
   const basis = { zeit: '2026-11-08T05:52:00Z', dauerSek: 300, kostenUsd: 0.4, quellen: [{ name: 'juergen.bickel@', ok: true }], fragen: [] as any[] };
   const frage = (i: number) => ({ kurz: `K${i}`, frage: `Frage ${i}`, freigabe: `Freigabe Vorgang K${i}` });
 
-  test('Aufbau: höchstens 5 Zeilen mit Freigabewort, Rest gezählt', () => {
+  test('Aufbau (Vollfassung/Dashboard): alle Fragen mit Freigabewort bis ZUORDNUNG_MAX, Rest gezählt', () => {
+    /* Telegram-Diät 29.11.2026: Telegram zeigt nur den Zähler, die Liste steht vollständig im Dashboard. */
     const z = zuordnungsAbschnitt({ ...basis, fragen: [1, 2, 3, 4, 5, 6, 7].map(frage) }, jetzt);
     expect(z[1]).toContain('Zuordnungsfragen');
-    expect(z.filter(x => x.startsWith('• K')).length).toBe(5);
+    expect(z.filter(x => x.startsWith('• K')).length).toBe(7);
     expect(z).toContain('• K1: Frage 1 → Freigabe Vorgang K1');
-    expect(z).toContain('• … und 2 weitere im Stundenreport');
+    const viele = zuordnungsAbschnitt({ ...basis, fragen: Array.from({ length: 52 }, (_, i) => frage(i)) }, jetzt);
+    expect(viele).toContain('• … und 2 weitere im Stundenreport');
   });
   test('ohne Fragen: Hinweis statt Leerstelle', () => {
     expect(zuordnungsAbschnitt(basis, jetzt)).toContain('• keine offenen Zuordnungsfragen');

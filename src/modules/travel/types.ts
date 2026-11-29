@@ -132,6 +132,10 @@ export interface WeatherBriefing {
   /** Ortszeitzone laut Open-Meteo (IANA) und Abstand zu UTC in Minuten */
   zeitzone?: string;
   utcOffsetMin?: number;
+  /** Morgen um MORGEN_FRUEH Uhr Ortszeit (Abendbriefing, 29.11.2026); null = nicht in der Vorhersage */
+  morgenFrueh?: { temp: number; desc: string } | null;
+  /** Erste Regenstunde morgen (Ortszeit) oder null */
+  morgenRainHour?: number | null;
   // legacy compat
   todayMin: number; todayMax: number;
   tomorrowMin: number; tomorrowMax: number; tomorrowDesc: string;

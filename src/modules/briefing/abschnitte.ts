@@ -183,6 +183,8 @@ export interface NkFrist {
   vorlaufHeute?: boolean;
   /** über VERALTET_TAGE überfällig und seit dem Termin nicht bearbeitet */
   veraltet?: boolean;
+  /** Fingerabdruck Status/zuletzt bearbeitet (Sekretariat) — reaktiviert ruhende Punkte (Telegram-Diät 29.11.2026) */
+  stand?: string;
   /** Freigabewort, wenn es eines gibt (Sekretariat: „Freigabe Vorgang <Kurz>“) — nur Kurzfassung */
   freigabe?: string;
 }
@@ -378,7 +380,8 @@ export interface VorbriefingStand {
   fragen: Array<{ kurz: string; frage: string; freigabe: string }>;
 }
 
-export const ZUORDNUNG_MAX = 5;
+/* Vollfassung (Dashboard): seit der Telegram-Diät 29.11.2026 die ganze Liste — Telegram zeigt nur den Zähler. */
+export const ZUORDNUNG_MAX = 50;
 /** Älter als das, und der Stand gilt nicht als Vorlauf DIESES Briefings. */
 export const VORBRIEFING_ALT_MIN = 60;
 

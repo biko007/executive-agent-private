@@ -108,36 +108,93 @@ export function telegramZeilen(p: { ergebnis: LaufErgebnis; elemente: Record<str
   return { titel: `Neu: ${zeilen.length} Vorgang/Vorgänge${p.ergebnis.einzeln.length ? `, ${p.ergebnis.einzeln.length} Netz-Treffer` : ''}`, zeilen: out };
 }
 
-/* ── Stundenlauf stumm, außer dringend (Auftrag 15.11.2026) ──────────────── */
+/* ── Stundenlauf stumm, außer dringend (Auftrag 15.11.2026, verschärft 29.11.2026) ── */
 
-/** Frist höchstens so viele Tage nach Erfassung → dringend. */
-export const DRINGEND_TAGE = 2;
-/** Betrag ab dieser Höhe (€) → dringend. */
-export const DRINGEND_BETRAG = 1000;
+/** Frist höchstens so viele Tage ab heute → dringend (Telegram-Diät 29.11.2026: 3 statt 2). */
+export const DRINGEND_TAGE = 3;
+/** Betrag ab dieser Höhe (€) → dringend, aber nur zusammen mit einer Frist (29.11.2026: 5.000 statt 1.000, ohne Frist nie). */
+export const DRINGEND_BETRAG = 5000;
+/**
+ * Beträge darüber aus der Dokumentextraktion gelten als unplausibel (Befund 29.11.2026:
+ * „Privat-Zinsbescheid2018-Einspruch-Heni 1.500.000,00 €" — Betrag falsch gelesen).
+ * Sie lösen nie „Dringend" aus; die Vorlauf-Suche stellt stattdessen „Betrag prüfen".
+ */
+export const BETRAG_UNPLAUSIBEL = 100_000;
+
+/** Merker je Vorgang: einmal gemeldet, mit der Frist, unter der gemeldet wurde. */
+export type DringendMerker = Record<string, { frist: string | null; gemeldet: string }>;
+
+/** Größter Betrag der Elemente, getrennt nach plausibel (≤ 100.000 €) und unplausibel. */
+export function betraegeVon(elemente: Array<ElementStand | undefined>): { plausibel: number; unplausibel: number } {
+  const alle = elemente.flatMap((e) => (e?.bewertung?.fakten?.betraege ?? []).map((b) => Math.abs(Number(b.betrag) || 0)));
+  return {
+    plausibel: Math.max(0, ...alle.filter((b) => b <= BETRAG_UNPLAUSIBEL)),
+    unplausibel: Math.max(0, ...alle.filter((b) => b > BETRAG_UNPLAUSIBEL)),
+  };
+}
+
+const euroText = (b: number) => `${b.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
 
 /**
- * Die einzige Telegram-Meldung des Stundenlaufs: je Vorgang dieses Laufs mit
- * Frist ≤ 2 Tage ab Erfassung oder einem Betrag ≥ 1.000 € aus einem Element
- * dieses Laufs eine Zeile. Netz-Treffer ohne Vorgang nie. Alles andere kommt
- * gesammelt ins nächste Briefing (Zuordnungsfragen) und in den Stundenreport.
+ * Auswahl der Dringend-Meldungen eines Stundenlaufs (Telegram-Diät 29.11.2026).
+ *
+ * ANLASS: Am 29.11. kamen 7 Einzelmeldungen, derselbe Vorgang bis zu dreimal —
+ * jedes neue Element machte ihn im nächsten Lauf wieder „dringend". Jetzt:
+ *   - dringend nur bei Frist ≤ 3 Tage ODER Betrag ≥ 5.000 € MIT (künftiger) Frist;
+ *   - Beträge > 100.000 € zählen nicht (unplausibel, s. o.);
+ *   - je Vorgang genau einmal (Merker); erneut nur bei einer neuen, NÄHEREN Frist.
+ * Rein: Der Aufrufer speichert `merker` erst, wenn die Meldung zugestellt ist.
  */
-export function dringendZeilen(p: { ergebnis: LaufErgebnis; elemente: Record<string, ElementStand>; jetzt?: Date }): string[] {
+export function dringendAuswahl(p: {
+  ergebnis: LaufErgebnis; elemente: Record<string, ElementStand>; jetzt?: Date; merker?: DringendMerker;
+}): { zeilen: string[]; merker: DringendMerker; gemeldet: string[] } {
   const jetzt = p.jetzt ?? new Date();
   const heute = jetzt.toISOString().slice(0, 10);
   const grenze = new Date(Date.parse(`${heute}T00:00:00Z`) + DRINGEND_TAGE * 86_400_000).toISOString().slice(0, 10);
+  const merker: DringendMerker = { ...(p.merker ?? {}) };
   const { zeilen } = vorgangsZeilen(p.ergebnis.vorgaenge, p.elemente, jetzt);
   const out: string[] = [];
+  const gemeldet: string[] = [];
   for (const { v } of zeilen) {
     const neu = p.ergebnis.elemente.filter((e) => e.vorgang === v.kennung);
-    const betrag = Math.max(0, ...neu.flatMap((e) => (e.bewertung?.fakten.betraege ?? []).map((b) => Math.abs(Number(b.betrag) || 0))));
-    const fristDringend = !!v.frist && v.frist >= heute && v.frist <= grenze;
-    if (!fristDringend && betrag < DRINGEND_BETRAG) continue;
+    const { plausibel, unplausibel } = betraegeVon(neu);
+    /* Owner-Vorgabe wörtlich: unplausibler Betrag → kein Dringend (auch nicht über die Frist), stattdessen „Betrag prüfen". */
+    if (unplausibel > 0) continue;
+    const kuenftigeFrist = !!v.frist && v.frist >= heute;
+    const fristDringend = kuenftigeFrist && v.frist! <= grenze;
+    const betragDringend = plausibel >= DRINGEND_BETRAG && kuenftigeFrist;
+    if (!fristDringend && !betragDringend) continue;
+    /* Schon gemeldet: nur eine neue, nähere Frist meldet erneut. */
+    const alt = merker[v.kennung];
+    if (alt && !(v.frist && (!alt.frist || v.frist < alt.frist))) continue;
     const was = [
-      fristDringend ? `Frist ${tag(v.frist).slice(0, 6)}` : '',
-      betrag >= DRINGEND_BETRAG ? `${betrag.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €` : '',
+      v.frist ? `Frist ${tag(v.frist).slice(0, 6)}` : '',
+      betragDringend ? euroText(plausibel) : '',
     ].filter(Boolean).join(', ');
     // „wartet" wartet auf die Gegenseite — dort gibt es nichts freizugeben.
     out.push(`⚠️ Dringend: ${anzeigeName(v)} – ${was}${v.status === 'wartet' ? '' : ` – Freigabe Vorgang ${anzeigeName(v)}`}`);
+    merker[v.kennung] = { frist: v.frist, gemeldet: jetzt.toISOString() };
+    gemeldet.push(v.kennung);
   }
-  return out;
+  return { zeilen: out, merker, gemeldet };
+}
+
+/** Kurzform ohne Merker (alte Schnittstelle, Tests). */
+export function dringendZeilen(p: { ergebnis: LaufErgebnis; elemente: Record<string, ElementStand>; jetzt?: Date; merker?: DringendMerker }): string[] {
+  return dringendAuswahl(p).zeilen;
+}
+
+/**
+ * Grundstand beim ersten Lauf ohne Merkdatei: alle offenen Vorgänge, die VOR
+ * diesem Lauf entstanden sind, gelten als schon gemeldet (sie liefen bis
+ * 29.11.2026 unter der alten Regel). Neue Vorgänge dieses Laufs bleiben offen.
+ */
+export function dringendGrundstand(vorgaenge: Vorgang[], laufBeginn: Date): DringendMerker {
+  const m: DringendMerker = {};
+  for (const v of vorgaenge) {
+    if (v.status === 'erledigt' || v.status === 'abgelegt') continue;
+    if (String(v.erstellt || '') >= laufBeginn.toISOString()) continue;
+    m[v.kennung] = { frist: v.frist, gemeldet: laufBeginn.toISOString() };
+  }
+  return m;
 }

@@ -57,14 +57,14 @@ const SEGMENTE = [
 const morgenDaten = (over: Partial<MorgenKurzDaten> = {}): MorgenKurzDaten => ({
   datumKurz: 'So 15.11.',
   ort: 'Vancouver (Ortszeit, MEZ −9 h)',
-  sonne: { auf: '07:21', unter: '16:35' },
+  astro: { sonneAuf: '07:21', sonneUnter: '16:35', mondIcon: '🌖', mondPhase: 'Abnehmender Mond', prozent: 60, mondAuf: '23:18', mondUnter: '12:45' },
   wetter: { jetztTemp: 8, jetztText: 'bewölkt ☁️', min: 5, max: 10, regenAb: 14 },
   termineHeute: [{ zeit: 'ganztägig', titel: 'QCon San Francisco' }, { zeit: '18:00–20:00', titel: 'Dinner QCon' }],
   termineMorgen: 3,
   etappenHeute: etappenAm(SEGMENTE, '2026-11-15'),
   fristen: FRISTEN,
   fristAusfall: [],
-  zuordnung: VORBRIEFING,
+  zuordnung: { stand: VORBRIEFING, neu: 1 },
   banking: [],
   gesundheit: null,
   trading: null,
@@ -83,7 +83,7 @@ const abendDaten = (over: Partial<AbendKurzDaten> = {}): AbendKurzDaten => ({
   fristen: FRISTEN,
   fristAusfall: [],
   ccReports: [cc('ok', 'a'), cc('hinweis', 'b'), cc('fehler', 'Kalender-Import'), cc('aktion', 'c')],
-  zuordnung: { ...VORBRIEFING, fragen: [] },
+  zuordnung: { stand: { ...VORBRIEFING, fragen: [] }, neu: 0 },
   ccLogin: null,
   ...over,
 });
@@ -95,10 +95,11 @@ describe('Kurzfassung Morgen', () => {
   test(`höchstens ${MORGEN_ZEILEN_ZIEL} Zeilen`, () => {
     expect(zeilenZahl(zeilen)).toBeLessThanOrEqual(MORGEN_ZEILEN_ZIEL);
   });
-  test('Kopf: Ort, Sonne, Wetter in einer Zeile; Mond, Druck, Übermorgen entfallen', () => {
-    expect(zeilen[1]).toBe('📍 Vancouver (Ortszeit, MEZ −9 h) · 🌅 07:21 🌇 16:35');
-    expect(zeilen[2]).toBe('🌡 jetzt 8°C bewölkt ☁️ · heute 5–10°C · 🌧 ab 14:00');
-    expect(text).not.toMatch(/Mond|Druck|Überm/);
+  test('Kopf: Ort, Sonne/Mond-Zeile (Owner-Wunsch 29.11.2026), Wetter; Druck, Übermorgen entfallen', () => {
+    expect(zeilen[1]).toBe('📍 Vancouver (Ortszeit, MEZ −9 h)');
+    expect(zeilen[2]).toBe('🌅 07:21 🌇 16:35 · 🌖 Abnehmender Mond 60 % · Mond 23:18–12:45');
+    expect(zeilen[3]).toBe('🌡 jetzt 8°C bewölkt ☁️ · heute 5–10°C · 🌧 ab 14:00');
+    expect(text).not.toMatch(/Druck|Überm/);
   });
   test('Heute: Etappen und Termine des Tages, morgen nur als Zähler', () => {
     expect(text).toContain('✈️ 12:25 AC564 YVR → SFO');
@@ -171,13 +172,22 @@ describe('Kurzfassung Morgen', () => {
     expect(h.filter(z => z.startsWith('⚠️ ')).length).toBe(HANDELN_ZEILEN_MAX);
     expect(h[h.length - 1]).toBe(`+ 3 weitere → ${FRISTEN_URL}`);
   });
-  test('Zuordnungsfragen mit Freigabewort; Quellenausfall nur als eine Zeile', () => {
-    expect(text).toContain('• I83-Kaution-Doris: Entwurf – Korrektur Kaution an Doris → Freigabe Vorgang I83-Kaution-Doris');
+  test('Zuordnungsfragen nur als Zähler, keine Einzelliste (Telegram-Diät 29.11.2026); Quellenausfall eine Zeile', () => {
+    expect(text).toContain(`🧩 1 Zuordnungsfrage offen (1 neu) → ${FRISTEN_URL}`);
+    expect(text).not.toContain('I83-Kaution-Doris');
     expect(text.match(/iCloud-Spiegel/g)?.length).toBe(1);
     expect(text).toContain('⚠️ Quellen nicht abrufbar: iCloud-Spiegel');
   });
-  test('ohne Zuordnungsfragen kein Abschnitt', () => {
-    expect(zuordnungKurz({ ...VORBRIEFING, fragen: [] }).abschnitt).toEqual([]);
+  test('ohne Zuordnungsfragen keine Zeile; Zähler mit „neu"', () => {
+    expect(zuordnungKurz({ stand: { ...VORBRIEFING, fragen: [] }, neu: 0 }).zeile).toBeNull();
+    const viele = { ...VORBRIEFING, fragen: Array.from({ length: 19 }, (_, i) => ({ kurz: `K${i}`, frage: 'x', freigabe: 'y' })) };
+    expect(zuordnungKurz({ stand: viele, neu: 3 }).zeile).toBe(`🧩 19 Zuordnungsfragen offen (3 neu) → ${FRISTEN_URL}`);
+    expect(zuordnungKurz({ stand: viele, neu: 0 }, true).zeile).toBeNull();
+    expect(zuordnungKurz({ stand: viele, neu: 2 }, true).zeile).toBe(`🧩 2 neue Zuordnungsfragen seit dem Morgen (19 offen) → ${FRISTEN_URL}`);
+  });
+  test('ruhende Punkte nur als Zähler', () => {
+    expect(morgenKurzZeilen(morgenDaten({ ruhend: 5 })).join('\n')).toContain(`💤 5 ruhend → ${FRISTEN_URL}`);
+    expect(text).not.toContain('ruhend');
   });
   test('kein Banking, keine Gesundheit, kein Trading, keine cc-Aufträge, kein Posteingang ohne Anlass', () => {
     expect(text).not.toMatch(/Kontensumme|Konten mit Saldo|Gewicht|HRV|Readiness|Trading|cc-Aufträge|Posteingang|Entwürfe/);

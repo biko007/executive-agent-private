@@ -28,6 +28,7 @@ import { SidecarError } from './sidecar-client.js';
 
 import type { InstitutionRow, EncryptedPayload } from './types.js';
 import { rufeUmsaetzeNachVerbindenAb, abrufMeldung, maskiereFehlertext } from './abruf-nach-verbinden.js';
+import { offeneAbweichungen } from './inhaber.js';
 
 /**
  * Fehlertext für das Formular. Der Sidecar antwortet bei Fachfehlern mit
@@ -68,7 +69,13 @@ function starteAbrufNachVerbinden(sessionId: number, institutionId: number, inst
     try {
       let text: string;
       try {
-        text = abrufMeldung(institutName, await rufeUmsaetzeNachVerbindenAb(sessionId, institutionId));
+        const beginn = new Date().toISOString();
+        const ergebnis = await rufeUmsaetzeNachVerbindenAb(sessionId, institutionId);
+        /* Inhaberabweichungen dieses Dialogs (upsertAccount prüft beim Verbinden, kurz davor):
+           seit höchstens 10 min vor dem Abruf festgestellt → Kontozeile (Telegram-Diät 29.11.2026). */
+        const grenze = new Date(Date.parse(beginn) - 10 * 60_000).toISOString();
+        const inhaber = offeneAbweichungen().filter(a => a.seit >= grenze).map(a => `…${a.endziffern}`);
+        text = abrufMeldung(institutName, ergebnis, inhaber);
       } catch (e: any) {
         const grund = maskiereFehlertext(fehlertextFuerFormular(e));
         console.error('[banking] Abruf nach Verbinden fehlgeschlagen:', grund);

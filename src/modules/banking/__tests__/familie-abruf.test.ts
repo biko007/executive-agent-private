@@ -83,7 +83,8 @@ describe('Familienkonten im Abruf nach dem Verbinden', () => {
     const datei = JSON.parse(fs.readFileSync(path.join(dir, 'umsaetze', 'vb-6009.json'), 'utf-8'));
     expect(datei.umsaetze).toHaveLength(2);
     expect(datei.saldo).toBe(4418.07);
-    expect(abrufMeldung('VB', e)).toContain('nur Bereich Familie, nicht in Ihren Summen');
+    // Telegram-Diät 29.11.2026: Familie als eine Zeile
+    expect(abrufMeldung('VB', e)).toContain('Familie: 1 Konto, 2 Umsätze, nur Bereich Familie');
     // zweiter Abruf: nichts doppelt
     const e2 = await rufeUmsaetzeNachVerbindenAb(sitzung.id, inst.id);
     expect(e2!.find((x) => x.konto.includes('Familie'))!.neu).toBe(0);
