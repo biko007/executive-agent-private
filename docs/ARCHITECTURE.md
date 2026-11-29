@@ -57,7 +57,7 @@ OpenClaw-eigene Services (Host/nginx/Postgres-Instanz: `SHARED_PLATFORM.md`):
 | ↳ Location-Endpoint | 18790 | (gateway) | iOS-Standort-Ingest |
 | ↳ Gateway-intern | 18792 | (gateway) | interner Port |
 | openclaw-dashboard | 18800 | node | Express + Web-UI |
-| openclaw-trading | 18793 | node | Trading-Modus 3 (Full Auto, Paper) |
+| openclaw-trading | 18793 | node | Trading-Modus 3 (Full Auto, Paper) – **pausiert seit 29.11.2026** (Schalter `TRADING_PAUSIERT`, Dienst gestoppt/deaktiviert; SYSTEMHANDBUCH Kap. 6) |
 | openclaw-banking-fints | 18794 | **python** | FinTS-Sidecar (NEU seit v32) |
 | openclaw-pdf-worker | 37777 | bun | PDF-Worker (NEU seit v32) |
 | ibgateway | 7497 | java | IBC + Xvfb headless |

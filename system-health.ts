@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execSync } from "node:child_process";
 import { readAnthropicKey, ANTHROPIC_MODEL } from "./src/shared/utils/index.js";
+import { tradingPausiert } from "./src/shared/trading-pause/index.js";
 
 // ── Paths ──────────────────────────────────────────────────────────────────
 
@@ -283,7 +284,8 @@ export async function runDailyHealthCheck(): Promise<HealthReport> {
   const utcMin = now.getUTCMinutes();
   const isWeekday = utcDay >= 1 && utcDay <= 5;
   const isTradingHours = (utcHour > 14 || (utcHour === 14 && utcMin >= 30)) && utcHour < 21;
-  if (isWeekday && isTradingHours) {
+  // Trading pausiert (Owner 29.11.2026): keine IBKR-Prüfung, keine Warnung.
+  if (isWeekday && isTradingHours && !tradingPausiert()) {
     try {
       const res = await fetch(`${TRADING_URL}/status`, { signal: AbortSignal.timeout(5000) });
       if (res.ok) {
@@ -336,7 +338,7 @@ export async function runDailyHealthCheck(): Promise<HealthReport> {
   }
 
   // Service Uptime
-  for (const svc of ['openclaw-gateway', 'openclaw-trading']) {
+  for (const svc of tradingPausiert() ? ['openclaw-gateway'] : ['openclaw-gateway', 'openclaw-trading']) {
     try {
       const out = execSync(
         `systemctl --user is-active ${svc}.service 2>/dev/null`,

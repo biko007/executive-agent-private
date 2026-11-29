@@ -9,6 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { HealthReport } from './system-health.js';
+import { tradingPausiert } from './src/shared/trading-pause/index.js';
 
 const HOME = process.env.HOME || '/root';
 const LEDGER_FILE = path.join(
@@ -154,7 +155,8 @@ export async function zaehlerWoche(vonISO: string, bisISO: string): Promise<stri
 
 export async function buildWeeklySummary(todayISO: string): Promise<string> {
   const week = healthWeek(todayISO);
-  const trading = await fetchTradingWeekly();
+  // Trading pausiert (Owner 29.11.2026): keine Trading-Zeilen im Wochenbericht.
+  const trading = tradingPausiert() ? null : await fetchTradingWeekly();
 
   const greenDays = week.filter(d => d.status === 'green').length;
   const sysDeviations = week

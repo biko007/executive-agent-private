@@ -81,6 +81,7 @@ import {
 import type { LlmCompleteFunc } from './src/modules/memory/extract.js';
 import { HealthMonitor, LOCATION_STALE_THRESHOLD_MS } from "./src/modules/executive/index.js";
 import * as audit from "./src/shared/audit/index.js";
+import { tradingPausiert, tradingNichtErreichbarText, TRADING_PAUSE_TEXT } from "./src/shared/trading-pause/index.js";
 import { runMigrations, query as dbQuery } from "./src/shared/db/index.js";
 import { insertLocationEvent } from "./src/modules/location/store.js";
 import {
@@ -1952,8 +1953,9 @@ export default function (api: any) {
       leseNkFristen(30),
       pruefeOffeneAktionen({ heute: heuteBerlin, abTag: berlinDate(-1), holePostfach: holePostfachStand }),
       leseKonten(),
-      leseTradingStatus(),
-      Promise.resolve().then(() => leseTradingTagesbuch()),
+      // Trading pausiert (Owner 29.11.2026): Quelle gar nicht erst abfragen.
+      tradingPausiert() ? Promise.resolve(null) : leseTradingStatus(),
+      Promise.resolve().then(() => tradingPausiert() ? null : leseTradingTagesbuch()),
       Promise.resolve().then(() => leseReisen()),
     ]);
 
@@ -2248,7 +2250,7 @@ export default function (api: any) {
     }
 
     // ── TRADING (Paper): Verbindung + Vortag ──
-    parts.push(...tradingZeilen(wert(rTrading), wert(rTagesbuch), heuteBerlin));
+    if (!tradingPausiert()) parts.push(...tradingZeilen(wert(rTrading), wert(rTagesbuch), heuteBerlin));
 
     /* Telegram-HTML: alles maskieren, dann nur die Rubrikzeilen fett setzen.
        Vorher ging der Text als Markdown raus, ohne parse_mode — im Chat standen
@@ -2282,7 +2284,7 @@ export default function (api: any) {
       banking: kBanking.status === 'fulfilled' ? kBanking.value : [ausfallZeile('Banking')],
       gesundheit: gesundheitKurz,
       // Trading nur bei Fehler oder fehlender Verbindung
-      trading: !tradingStatus ? ausfallZeile('Trading-Agent') : tradingStatus.connected ? null : '📈 Trading (Paper): NICHT verbunden ⚠️',
+      trading: tradingPausiert() ? null : !tradingStatus ? ausfallZeile('Trading-Agent') : tradingStatus.connected ? null : '📈 Trading (Paper): NICHT verbunden ⚠️',
       ccLogin: kurzCcLogin(heuteBerlin),
     });
     api.logger.info(`[briefing] Kurzfassung Morgen: ${zeilenZahl(kurzZeilen)} Zeilen`);
@@ -2406,7 +2408,7 @@ export default function (api: any) {
     description: 'Trading-Status: Modus, Positionen, P&L',
     handler: async () => {
       const s = await tradingFetch('/status');
-      if (!s) return { text: '⚠️ Trading-Service nicht erreichbar.' };
+      if (!s) return { text: tradingNichtErreichbarText() };
       const modeLabel = s.mode === 1 ? 'Monitoring' : s.mode === 2 ? 'Semi-Auto' : 'Full-Auto';
       return {
         text: [
@@ -2435,7 +2437,7 @@ export default function (api: any) {
     description: 'Offene Trading-Positionen',
     handler: async () => {
       const s = await tradingFetch('/status');
-      if (!s) return { text: '⚠️ Trading-Service nicht erreichbar.' };
+      if (!s) return { text: tradingNichtErreichbarText() };
       if (!s.positions || s.positions.length === 0) return { text: 'Keine offenen Positionen.' };
       const lines = s.positions.map((p: any) =>
         `${p.symbol} | ${p.quantity} @ ${fmtTradingNum(p.avgCost)} | Markt: ${fmtTradingNum(p.marketPrice)} | P&L: ${pnlSign(p.unrealizedPnl)}`
@@ -2460,7 +2462,7 @@ export default function (api: any) {
       const raw = String(ctx.args || '').trim();
       if (!raw) {
         const s = await tradingFetch('/status');
-        if (!s) return { text: '⚠️ Trading-Service nicht erreichbar.' };
+        if (!s) return { text: tradingNichtErreichbarText() };
         const labels: Record<number, string> = { 1: 'Monitoring', 2: 'Semi-Auto', 3: 'Full-Auto' };
         return { text: `Trading-Modus: ${s.mode} — ${labels[s.mode] || '?'}` };
       }
@@ -2471,7 +2473,7 @@ export default function (api: any) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ mode }),
       });
-      if (!result) return { text: '⚠️ Trading-Service nicht erreichbar.' };
+      if (!result) return { text: tradingNichtErreichbarText() };
       return { text: `✅ Trading-Modus auf ${result.mode} — ${result.label} gesetzt.` };
     },
   });
@@ -2492,7 +2494,7 @@ export default function (api: any) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ symbol, exchange, currency }),
       });
-      if (!list) return { text: '⚠️ Trading-Service nicht erreichbar.' };
+      if (!list) return { text: tradingNichtErreichbarText() };
       return { text: `✅ ${symbol} zur Watchlist hinzugefügt. (${list.length} Einträge)` };
     },
   });
@@ -2505,7 +2507,7 @@ export default function (api: any) {
       const symbol = String(ctx.args || '').trim().toUpperCase();
       if (!symbol) return { text: '❌ Verwendung: /tradeunwatch AAPL' };
       const list = await tradingFetch(`/watchlist/${symbol}`, { method: 'DELETE' });
-      if (!list) return { text: '⚠️ Trading-Service nicht erreichbar.' };
+      if (!list) return { text: tradingNichtErreichbarText() };
       return { text: `✅ ${symbol} von Watchlist entfernt. (${list.length} Einträge)` };
     },
   });
@@ -2515,7 +2517,7 @@ export default function (api: any) {
     description: 'Aktuelle Trading-Watchlist',
     handler: async () => {
       const list = await tradingFetch('/watchlist');
-      if (!list) return { text: '⚠️ Trading-Service nicht erreichbar.' };
+      if (!list) return { text: tradingNichtErreichbarText() };
       if (!list.length) return { text: 'Watchlist ist leer.' };
       const lines = list.map((w: any) =>
         `${w.symbol} (${w.exchange}/${w.currency})${w.lastPrice ? ` — ${fmtTradingNum(w.lastPrice)}` : ''}`
@@ -2529,7 +2531,7 @@ export default function (api: any) {
     description: 'Paper-Trading Status',
     handler: async () => {
       const h = await tradingFetch('/health');
-      if (!h) return { text: '⚠️ Trading-Service nicht erreichbar.' };
+      if (!h) return { text: tradingNichtErreichbarText() };
       return {
         text: [
           '📋 *Paper-Trading Status*',
@@ -2549,7 +2551,7 @@ export default function (api: any) {
     description: 'Trading-Performance (Tag/Woche/Monat)',
     handler: async () => {
       const s = await tradingFetch('/status');
-      if (!s) return { text: '⚠️ Trading-Service nicht erreichbar.' };
+      if (!s) return { text: tradingNichtErreichbarText() };
       return {
         text: [
           '📊 *Trading Performance*',
@@ -2571,7 +2573,7 @@ export default function (api: any) {
     description: 'Aktives Trading-Universum anzeigen',
     handler: async () => {
       const data = await tradingFetch('/universe');
-      if (!data) return { text: '⚠️ Trading-Service nicht erreichbar.' };
+      if (!data) return { text: tradingNichtErreichbarText() };
       if (!data.symbols || data.symbols.length === 0) {
         return { text: '🌐 Universum ist leer. Noch kein Scan durchgeführt.\n\nManual: /tradescan' };
       }
@@ -2612,7 +2614,7 @@ export default function (api: any) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ indices: { [index]: { enabled } } }),
       });
-      if (!result) return { text: '⚠️ Trading-Service nicht erreichbar.' };
+      if (!result) return { text: tradingNichtErreichbarText() };
       const status = result.indices?.[index]?.enabled ? '✅ aktiviert' : '❌ deaktiviert';
       return { text: `${index}: ${status}` };
     },
@@ -2623,7 +2625,7 @@ export default function (api: any) {
     description: 'Manuellen Universe-Scan auslösen',
     handler: async () => {
       const result = await tradingFetch('/universe/scan', { method: 'POST' });
-      if (!result) return { text: '⚠️ Trading-Service nicht erreichbar.' };
+      if (!result) return { text: tradingNichtErreichbarText() };
       if (result.status === 'running') {
         return { text: '📡 Scan läuft bereits. Status prüfen mit /tradescanstatus' };
       }
@@ -2636,7 +2638,7 @@ export default function (api: any) {
     description: 'Status des letzten Universe-Scans',
     handler: async () => {
       const result = await tradingFetch('/universe/scan/status');
-      if (!result) return { text: '⚠️ Trading-Service nicht erreichbar.' };
+      if (!result) return { text: tradingNichtErreichbarText() };
       const statusLabel = result.status === 'running' ? '⏳ Läuft...' : result.status === 'done' ? '✅ Fertig' : result.status === 'error' ? '❌ Fehler' : '💤 Idle';
       return {
         text: [
@@ -2657,7 +2659,7 @@ export default function (api: any) {
     description: 'Top Trading-Kandidaten anzeigen',
     handler: async () => {
       const results = await tradingFetch('/universe/top?limit=10');
-      if (!results) return { text: '⚠️ Trading-Service nicht erreichbar.' };
+      if (!results) return { text: tradingNichtErreichbarText() };
       if (!results.length) return { text: 'Keine aktuellen Scan-Kandidaten (letzte 2h).' };
       const lines = results.map((r: any) =>
         `${r.symbol} | ${r.signal} | Stärke: ${Number(r.strength).toFixed(1)} | ${r.timestamp?.slice(11, 19) || ''}`
@@ -2671,7 +2673,7 @@ export default function (api: any) {
     description: 'Scanner-Debug: zeigt wieviele Symbole jede Bedingung erfüllen',
     handler: async () => {
       const stats = await tradingFetch('/debug/scan');
-      if (!stats) return { text: '⚠️ Trading-Service nicht erreichbar.' };
+      if (!stats) return { text: tradingNichtErreichbarText() };
       if (stats.error) return { text: `⚠️ ${stats.error}` };
 
       const m = stats.momentum;
@@ -4978,9 +4980,10 @@ export default function (api: any) {
         //    Zustand nicht als frisch gemessen darstellt.
         type ServiceEntry = {
           name: string;
-          status: 'up' | 'down' | 'unknown';
+          status: 'up' | 'down' | 'unknown' | 'paused';
           uptime_seconds: number;
           source: 'db' | 'live';
+          hinweis?: string;
           checked_at: string;
           last_change?: string | null;
         };
@@ -5031,7 +5034,7 @@ export default function (api: any) {
         //   erreichbar + nicht verbunden  -> down
         //   Trading-Service nicht erreichbar -> unknown
         let ibStatus: 'up' | 'down' | 'unknown' = 'unknown';
-        try {
+        if (!tradingPausiert()) try {
           const r = await fetch('http://127.0.0.1:18793/health', { signal: AbortSignal.timeout(3000) });
           if (r.ok) {
             const data = await r.json() as { connected?: boolean };
@@ -5045,6 +5048,12 @@ export default function (api: any) {
           source: 'live',
           checked_at: jetztIso,
         });
+        if (tradingPausiert()) {
+          // Pause statt „unbekannt“/„getrennt“ (Owner 29.11.2026): beide Dienste sind bewusst gestoppt.
+          for (const name of ['Trading', 'IB Gateway']) {
+            setzeLiveZustand({ name, status: 'paused', uptime_seconds: 0, source: 'live', checked_at: jetztIso, hinweis: TRADING_PAUSE_TEXT });
+          }
+        }
 
         // 2. Token expiry
         const tokens: { name: string; days_remaining: number }[] = [];

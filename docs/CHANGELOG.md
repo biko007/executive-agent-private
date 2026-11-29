@@ -4,6 +4,15 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## Stand 2026-11-29 — Trading pausiert (Owner-Entscheidung)
+
+Owner 29.11.2026 12:06: Trading (Paper) pausiert, kein Rückbau. Neuer Schalter `TRADING_PAUSIERT` (Modul
+`src/shared/trading-pause`), ausgewertet in Briefing Voll-/Kurzfassung (`index.ts`), Wochenbericht
+(`report-ledger.ts`), Tagesprüfung (`system-health.ts`), Health-Monitor, Smoke-Test, Telegram-Befehlen `/trade…`
+und `/api/system-status` (Trading und IB Gateway `paused`). Dashboard: `/js/flags.js`, Reiter „Trading“ aus,
+`/api/trading/*` 503 mit Hinweis, Zustand „pausiert“. Dienste `openclaw-trading`, `ibgateway` gestoppt und
+deaktiviert; `scan-results.jsonl` gepackt nach `artifacts/personal/trading/archiv/`. Wiederanlauf: SYSTEMHANDBUCH Kapitel 6.
+
 ## Stand 2026-11-29 — Systemhandbuch v1 veröffentlicht, Doku-Gate
 
 `docs/SYSTEMHANDBUCH.md` (C4/arc42, 3 Mermaid-Schaubilder) aus dem Chat übernommen, vier Faktenfehler gegen den

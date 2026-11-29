@@ -12,6 +12,7 @@ import path from 'path';
 import { execSync } from 'child_process';
 import pg from 'pg';
 import { ANTHROPIC_MODEL } from '../src/shared/utils/index.js';
+import { tradingPausiert, TRADING_PAUSE_TEXT } from '../src/shared/trading-pause/index.js';
 import { listActiveTelegramBindings } from '../src/modules/telegram-binding/index.js';
 import { einstufung, diensteAusArgumenten, ergebnisZeile, codexAblaufStufe } from './smoke-bewertung.ts';
 
@@ -1003,7 +1004,10 @@ async function main() {
 
   // 1. Service Health
   checkService('openclaw-gateway', 'openclaw-gateway.service');
-  checkService('openclaw-trading', 'openclaw-trading.service');
+  // Trading pausiert (Owner 29.11.2026): gestoppter Dienst ist kein Fehler.
+  // Schalter aus der env-Datei, der Smoke-Test läuft ohne EnvironmentFile.
+  if (tradingPausiert({ TRADING_PAUSIERT: readEnvVar('TRADING_PAUSIERT') })) pass('openclaw-trading', TRADING_PAUSE_TEXT);
+  else checkService('openclaw-trading', 'openclaw-trading.service');
   await checkDashboardHttp();
 
   // 2. Instagram Token

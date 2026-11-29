@@ -447,6 +447,7 @@ nur mit Runbook + Backup + Transaktion + Nachverifikation.
 - Regelquelle: `governance/AUDIT-CHECKLIST.md`
 
 **Trading Safety:**
+- **Pausiert seit 29.11.2026 (Owner-Entscheidung):** Schalter `TRADING_PAUSIERT=true` in `~/.config/openclaw/env`, Dienste `openclaw-trading`/`ibgateway` gestoppt und deaktiviert, Reiter ausgeblendet, Trading aus Briefing, Wochenbericht, Prüfungen und Smoke. Nicht eigenmächtig wieder anschalten; Wiederanlauf nur auf Owner-Auftrag (SYSTEMHANDBUCH Kap. 6).
 - Paper Trading Account: DUP514636 — kein echtes Geld
 - Live Trading nur nach expliziter schriftlicher Freigabe durch Operator
 - Kill-Switch (/tradekill) hat immer höchste Priorität

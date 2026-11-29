@@ -8,6 +8,7 @@
  * Location staleness: proactive alert when latest location_events.recorded_at > 12h
  */
 import { query } from '../../shared/db/index.js';
+import { tradingPausiert } from '../../shared/trading-pause/index.js';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -276,7 +277,8 @@ export class HealthMonitor {
   async pollAll(): Promise<void> {
     const now = new Date();
 
-    for (const svc of SERVICES) {
+    // Trading pausiert (Owner 29.11.2026): gestoppter Dienst ist kein Ausfall.
+    for (const svc of SERVICES.filter((s) => !(s.name === 'Trading' && tradingPausiert()))) {
       const isUp = await checkService(svc.url);
       const newStatus: 'up' | 'down' = isUp ? 'up' : 'down';
       const prev = this.states.get(svc.name);

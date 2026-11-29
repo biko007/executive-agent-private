@@ -79,7 +79,7 @@ flowchart LR
     dashc["openclaw-dashboard (Node) :18800"]
     fints["openclaw-banking-fints (Python) :18794"]
     pdf["openclaw-pdf-worker"]
-    trade["openclaw-trading :18793 + ibgateway :7497"]
+    trade["openclaw-trading :18793 + ibgateway :7497<br/>(pausiert seit 29.11.2026)"]
     subgraph timer["systemd-Timer (Bun, direkt aus der Arbeitskopie)"]
       pin["prompt-inbox / dropbox-inbox alle 10 s"]
       neu["neuheiten-stunde :07 – Sekretariat, Register"]
@@ -118,7 +118,7 @@ flowchart LR
 | `openclaw-dashboard` | Web-Dashboard (Vollfassung Briefing, Status, Freigaben, Uploads) | `executive-dashboard` (Node) | 18800 |
 | `openclaw-banking-fints` | FinTS-Sidecar für KSK/Volksbank (Salden, Umsätze, TAN) | Python/uvicorn | 18794 |
 | `openclaw-pdf-worker` | NK-Abrechnungen HTML→PDF | Node/Playwright | – |
-| `openclaw-trading` + `ibgateway` | Trading-Agent (Paper) mit Interactive Brokers | Node, Java/IBC | 18793, 7497 |
+| `openclaw-trading` + `ibgateway` | Trading-Agent (Paper) mit Interactive Brokers – **pausiert seit 29.11.2026**, Dienste gestoppt und deaktiviert (Kapitel 6, „Trading pausiert“) | Node, Java/IBC | 18793, 7497 |
 | Postgres (Docker `n8n-docker-postgres-1`) | bikosoc-DB `openclaw_core` (72 Tabellen) – **im Container des n8n-Stacks** | postgres:16 | 5432 |
 | nginx | TLS, `app.bikobickel.de` → Dashboard, API, n8n | – | 443 |
 
@@ -236,7 +236,8 @@ Eine Datenbank für alle Rechtsträger; Dokumente bleiben Dateien, die Datenbank
 | cc-Sitzungen | tmux `bikosoc`, `admin`, `design`, `HDCC`; Start `~/bin/start-all-sessions.sh`; Aufträge nur über Inbox-Dateien; eigene Zustellung nur für Präfix `design-` (Sitzung design) und `prompt-admin-` (Sitzung admin), alles andere – auch `nk-` – geht an die Sitzung bikosoc |
 | Zugänge | Hauptdatei `~/.config/openclaw/env` (Telegram, M365, Dropbox, Yahoo, Postgres, Borg, Banking, IBKR, Withings/Oura, Anthropic/OpenAI); 1Password-Service-Account für Timer-Token; Bank-PINs AES-256 in der DB. Inventar vollständig im Faktenreport §7. |
 | Ablaufdaten | Codex-Login (Agentenkern) **alle ~10 Tage** erneuern: `ssh -t vps 'bash -lc "codex login --device-auth"'` (zuletzt 28.11., erwartet bis ~08.12.); Claude-Code-Token bis 25.10.2027; TLS automatisch (certbot); Instagram-Token ≤ 60 Tage manuell; M365-Client-Secret-Ablauf unbekannt *(nicht verifiziert)* |
-| Überwachung | Tagesprüfung 08:00, Health-Monitor alle 5 min, Smoke-Test bei Deploy, Statusketten-Alarm des Sekretariats |
+| Überwachung | Tagesprüfung 08:00, Health-Monitor alle 5 min, Smoke-Test bei Deploy, Statusketten-Alarm des Sekretariats (Trading ausgenommen, solange pausiert) |
+| Trading pausiert | Owner-Entscheidung 29.11.2026: Konzept überzeugt nicht, keine Zeit; Wiederaufnahme frühestens 2027. Schalter `TRADING_PAUSIERT=true` in `~/.config/openclaw/env` (Modul `src/shared/trading-pause`): kein Trading in Briefing (Voll/Kurz), Wochenbericht, Tagesprüfung, Health-Monitor, Smoke-Test; `/trade…`-Befehle antworten „pausiert“; Dashboard-Reiter „Trading“ ausgeblendet, Statusseite zeigt Trading und IB Gateway als „pausiert“. Code und Daten bleiben; `scan-results.jsonl` liegt gepackt in `artifacts/personal/trading/archiv/`. Xvfb `:1` läuft weiter (Casameta-Login nutzt es). **Wiederanlauf:** (1) `TRADING_PAUSIERT=false` in der env-Datei; (2) `systemctl --user enable --now ibgateway.service openclaw-trading.service`; (3) `scripts/deploy.sh openclaw-gateway` und `scripts/deploy.sh openclaw-dashboard` (lädt den Schalter neu); (4) `/tradestatus` und Dashboard-Reiter „Trading“ prüfen; Paper-Konto vorher in IBKR anmelden lassen (IBC, `config-paper.ini`). |
 | Doku im Repo | `executive-agent/CLAUDE.md`, `docs/ARCHITECTURE.md`, `CHANGELOG`; Spiegel in Dropbox `/bikosoc-reports/docs/repo/`; dieses Handbuch als `docs/SYSTEMHANDBUCH.md` und im Dashboard-Tab „System“ |
 
 ---
@@ -292,6 +293,7 @@ Kennzeichnung: **[T]** technisch erzwungen · **[A]** Arbeitsregel (nur durch Di
 | 28.11.2026 | Zwei Absender: A Jürgen Bickel, B „Hans Dampf – Assistenz von Jürgen Bickel“ (Postfach vorhanden, Signatur freigegeben) | Fehlrisiko bei Mails im Namen des Owners senken; Transparenz (EU-AI-Act Art. 50) |
 | 28.11.2026 | Leitablage SharePoint; Dropbox = Kanal und Eingang | Archiv (67 GB, Struktur) liegt bereits dort |
 | 28.11.2026 | Systemhandbuch v1 mit Doku-Gate; Veröffentlichung im Repo und als Dashboard-Tab „System“ | Organisation war für Owner und Dritte nirgends einsehbar |
+| 29.11.2026 | Trading pausiert (Paper): Dienste gestoppt, Reiter ausgeblendet, Thema aus Briefing/Telegram/Prüfungen; Pause statt Rückbau, Schalter `TRADING_PAUSIERT` | Owner: „Mir gefällt das ganze Tradingkonzept nicht und ich habe aktuell keine Zeit dafür.“ Wiederaufnahme frühestens 2027 |
 
 ### 8.3 Glossar
 
