@@ -4,6 +4,12 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## Stand 2026-11-29 — Banking: Inhaberabweichung melden
+
+- `src/modules/banking/inhaber.ts`: Bankwert gegen gespeicherten Inhaber (normalisiert), Abweichung nie überschreiben, sondern Ablage `banking-inhaber/abweichungen.json` + Audit `account.owner_mismatch`; Owner-PATCH des Inhabers bestätigt (`account.owner_mismatch_confirmed`) bzw. behebt.
+- `scripts/banking-wochencheck.ts`: Abschnitt „8 Kontoinhaber laut Bank weicht ab“, jede Abweichung einmal; andere Privatpersonen nur mit Initialen.
+- Dashboard: KSK-Schreibweise „Bickel / Jürgen“ wird als Jürgen Bickel erkannt (`6f93d5a`).
+
 ## Stand 2026-11-29 — Banking: Konten nach Kontoinhaber
 
 - Dashboard-Reiter Banking: je Bank Gruppen nach Inhaber (Gesellschaften alphabetisch, „Jürgen Bickel privat“, „Jürgen Bickel – Immobilien“, „Zuordnung offen“), Zwischensumme ohne Darlehen, Darlehen am Gruppenende; unten „Je Inhaber über alle Banken“; Datenstand-Kasten oben nennt die Summen je Inhaber.

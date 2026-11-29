@@ -33,6 +33,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { query } from '../src/shared/db/index.js';
+import { offeneAbweichungen, markiereGemeldet, inhaberAnzeige } from '../src/modules/banking/inhaber.js';
 import {
   anfangswert, ausgebliebeneSerien, euro, faelligeAbschlaege, gegenparteiAnzeige,
   kontoKurz, offeneAbschlaege, saldenUrteil, zweckAnzeige, zweckErlaubt, erinnerungsUrteil, type Umsatz,
@@ -280,7 +281,9 @@ async function main() {
   const tanPause = abgleich.filter(a => a.urteil === 'TAN-Pause' || a.urteil === 'läuft noch');
   const gescheitert = abgleich.filter(a => a.urteil === 'fehlgeschlagen' || a.urteil === 'kein Lauf');
   const neuGesamt = konten.reduce((s: number, k: any) => s + Number(k.neu), 0);
-  const befunde = saldoAuffaellig.length + unklar.length + fehlend.length + gross.length + (merkdateiFehler ? 1 : 0);
+  /* Owner-Freigabe 29.11.2026 20:09: abweichender Kontoinhaber laut Bank, je Abweichung nur einmal. */
+  const inhaberAbw = offeneAbweichungen();
+  const befunde = saldoAuffaellig.length + unklar.length + fehlend.length + gross.length + inhaberAbw.length + (merkdateiFehler ? 1 : 0);
 
   /* `fehler` bleibt dem Fall vorbehalten, dass der Check selbst scheitert.
      Ein ausgefallener Abgleich ist eine Owner-Aktion: nur er kann ihn
@@ -292,7 +295,7 @@ async function main() {
   const ms = mieterstrom.find(m => m.objekt === 'MG24');
   const ergebnis = [
     `Abgleich: ${abgleich.filter(a => a.urteil !== 'nur PDF' && a.urteil !== 'nicht verbunden').map(a => `${a.name.split(' ')[0]} ${a.urteil}`).join(', ') || 'kein FinTS-Institut'}; ${neuGesamt} neue Umsätze`,
-    `Saldenprobe ${saldoAuffaellig.length === 0 ? 'ohne Abweichung' : saldoAuffaellig.length + '× auffällig'}; ${unklar.length} neue unklare Buchungen ab 25 €; ${fehlend.length} erwartete Zahlungen ausgeblieben`,
+    `Saldenprobe ${saldoAuffaellig.length === 0 ? 'ohne Abweichung' : saldoAuffaellig.length + '× auffällig'}; ${unklar.length} neue unklare Buchungen ab 25 €; ${fehlend.length} erwartete Zahlungen ausgeblieben${inhaberAbw.length ? `; ${inhaberAbw.length} × Kontoinhaber laut Bank abweichend` : ''}`,
     ms?.angebunden ? `Mieterstrom MG24: ${euro(ms.offen)} offen, davon Allgemeinstrom 390-001 ${ms.fehlt390001} Abschläge` : 'Mieterstrom MG24: Stromkonto nicht aktiv',
   ];
   const titel = status === 'ok' ? 'Wochencheck Banking – alles im Rahmen'
@@ -309,7 +312,7 @@ async function main() {
   z('tests: n/a');
   z('rote_zone: nein');
   z(`dauer_min: ${Math.max(1, Math.round((Date.now() - LAUFZEIT) / 60000))}`);
-  z(`durchsuchte_quellen: "bikosoc-DB ${heute} (banking_sync_runs, banking_accounts, banking_transactions, leases, nk_period_obligations) · Regelwerk Privatausgaben (artifacts/personal) · kein Bankkontakt"`);
+  z(`durchsuchte_quellen: "bikosoc-DB ${heute} (banking_sync_runs, banking_accounts, banking_transactions, leases, nk_period_obligations) · Inhaberabweichungen (artifacts/personal/banking-inhaber) · Regelwerk Privatausgaben (artifacts/personal) · kein Bankkontakt"`);
   z('---');
   z();
   z(`# Wochencheck Banking ${heute}`);
@@ -418,6 +421,14 @@ async function main() {
   }
   z();
 
+  z('## 8 Kontoinhaber laut Bank weicht ab');
+  z();
+  if (inhaberAbw.length === 0) z('Keine neue Abweichung.');
+  else {
+    for (const a of inhaberAbw) z(`- Inhaber laut Bank weicht ab: …${a.endziffern} gespeichert ${inhaberAnzeige(a.gespeichert)}, Bank: ${inhaberAnzeige(a.bank)} (festgestellt ${datum(a.seit)}). Nicht überschrieben. Entscheiden mit „Freigabe Inhaber …${a.endziffern} bestätigt“ oder „Freigabe Inhaber …${a.endziffern} von der Bank übernehmen“ (cc setzt dann den Inhaber; das gilt als Bestätigung bzw. Behebung).`);
+  }
+  z();
+
   z('## Rote Zone berührt');
   z();
   z('nein.');
@@ -441,6 +452,12 @@ async function main() {
 
   mkdirSync(path.dirname(zielDatei), { recursive: true });
   writeFileSync(zielDatei, zeilen.join('\n'), 'utf8');
+  /* Erst nach geschriebenem Report als gemeldet vermerken; Probelauf ändert nichts. */
+  if (!probeZiel) {
+    /* Ein Fehler hier darf den fertigen Report nicht durch einen Fehlerreport ersetzen (Review 29.11.2026). */
+    try { markiereGemeldet(inhaberAbw); }
+    catch (e: any) { process.stderr.write(`Inhaberabweichungen nicht als gemeldet vermerkt: ${String(e?.message || e).slice(0, 160)}\n`); }
+  }
 
   /* Merkdatei erst NACH dem Report: scheitert der Report, misst der nächste
      Lauf wieder ab dem alten Zeitpunkt. */

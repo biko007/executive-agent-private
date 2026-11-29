@@ -8,6 +8,7 @@ import * as audit from '../../shared/audit/index.js';
 import { getCorrelationId, getRequestId } from '../../shared/correlation/index.js';
 import { getSetting } from '../../shared/settings/index.js';
 import { encrypt, decrypt } from './encryption.js';
+import { pruefeInhaber, bestaetigeInhaber } from './inhaber.js';
 import type {
   Institution, InstitutionRow,
   Account, AccountRow,
@@ -356,6 +357,15 @@ export async function upsertAccount(
       before: { owner_name: null }, after: { owner_name: rows[0].owner_name, quelle: 'FinTS-UPD' },
     });
   }
+  /* Owner-Freigabe 20:09: Steht schon ein Inhaber, den Bankwert nur vergleichen und eine
+     Abweichung melden — nie überschreiben. Ein Fehler hier darf das Verbinden nicht abbrechen. */
+  if (rows[0].owner_vorher && opts?.ownerName) {
+    try {
+      await pruefeInhaber({ id: Number(rows[0].id), iban: rows[0].iban, gespeichert: rows[0].owner_vorher }, opts.ownerName);
+    } catch (e: any) {
+      console.warn('[banking] Inhaberabgleich nicht möglich:', String(e?.message || e).slice(0, 160));
+    }
+  }
 
   return mapAccount(rows[0]);
 }
@@ -442,6 +452,16 @@ export async function renameAccount(
     before: { display_name: vorher[0].display_name, owner_name: vorher[0].owner_name },
     after: { display_name: rows[0].display_name, owner_name: rows[0].owner_name },
   });
+  /* Inhaber vom Owner gesetzt: offene Abweichung gilt als behoben (Bankwert übernommen)
+     oder als bestätigt (eigener Wert) und wird nicht erneut gemeldet. */
+  if (felder.ownerName) {
+    try {
+      const r = bestaetigeInhaber(accountId, felder.ownerName);
+      if (r) await audit.log({ actor, module: 'banking', action: r === 'behoben' ? 'account.owner_mismatch_resolved' : 'account.owner_mismatch_confirmed', entityType: 'banking_account', entityId: String(accountId), after: { owner_name: felder.ownerName } });
+    } catch (e: any) {
+      console.warn('[banking] Inhaberbestätigung nicht gespeichert:', String(e?.message || e).slice(0, 160));
+    }
+  }
 
   return mapAccount(rows[0]);
 }

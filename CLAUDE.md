@@ -346,6 +346,9 @@ Details zu allen Features: docs/CHANGELOG.md (Betriebsautomatisierung-Narrativ).
 `banking_accounts.owner_name` (Zwischensumme ohne Darlehen; unten je Inhaber über alle Banken). Den Inhaber liefert der
 Sidecar beim „Bank verbinden“ aus den UPD; `upsertAccount` füllt nur leere Felder. Inhaber nie aus Bezeichnung raten —
 leer heißt „Zuordnung offen“, bis der Owner entscheidet (Setzen per `PATCH /api/banking/accounts/:id` `owner_name`, Audit).
+Weicht der Bankwert von einem gespeicherten Inhaber ab, wird nicht überschrieben, sondern gemeldet (`banking/inhaber.ts`,
+`artifacts/personal/banking-inhaber/abweichungen.json`, Audit `account.owner_mismatch`, Wochencheck Abschnitt 8, je
+Abweichung einmal). Der Owner entscheidet per Freigabewort „Freigabe Inhaber …XXXX bestätigt“ bzw. „… von der Bank übernehmen“; cc setzt den Inhaber über `renameAccount` (PATCH-Weg) — das gilt als Bestätigung bzw. Behebung. Inhaber, die Skripte per SQL setzen, werden beim nächsten Verbinden neu verglichen.
 
 **Bereich Familie (Owner-Auftrag 29.11.2026 18:13):** Volksbank-Konten von Klaus Bickel †, Hans-Jürgen Weinhold
 (inkl. Haushaltskonto Maria Weinhold), Claudia Link und Otto Lukas Bickel werden mitgeführt, aber **getrennt**:
