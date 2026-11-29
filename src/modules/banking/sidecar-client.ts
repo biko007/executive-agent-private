@@ -213,6 +213,8 @@ export async function abrufImDialog(params: {
   from_date?: string;
   /** Konten mit Freigabe für die volle Historie, in dieser Reihenfolge (23.10.2026) */
   historie_ibans?: string[];
+  /** Familienkonten (29.11.2026): ans Ende — eine Freigabe-Forderung dort bricht die Konten des Owners nicht mehr ab */
+  zuletzt_ibans?: string[];
 }): Promise<{ konten: AbrufKonto[]; client_data?: string }> {
   const res = await sidecarFetch('/fints/abruf-im-dialog', {
     method: 'POST',

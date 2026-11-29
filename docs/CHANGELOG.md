@@ -4,6 +4,17 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## Stand 2026-11-29 — Bereich Familie (Volksbank-Fremdkonten)
+
+Owner-Auftrag 29.11.2026 18:13. Neues Modul `src/modules/familie` (kern: Ablage, Monatsübersicht, Auffälligkeiten,
+Briefingzeilen; routes: `GET /api/familie?monat=`). `abruf-nach-verbinden.ts` holt Konten mit `account_type 'familie'`
+mit (nicht mehr ausgeschlossen, keine Historien-Freigabe), schreibt sie nur in `artifacts/personal/familie/umsaetze/`,
+nie in `banking_transactions`; Status `familie`/`familie_fehler` zählt nicht für den Owner-Lauf. Abendbriefing am 1.:
+Familienzeilen (Vormonat). Datenskripte `familie-konten-20261129.ts` (10 Konten gekennzeichnet, `familie.json`, Audit
+4251–4260) und `familie-vorgaenge-20261129.ts` (3 Vorgänge, Audit 4261–4263). Dashboard-Reiter „Familie“.
+
+---
+
 ## Stand 2026-11-29 — Postfächer rechnung@ und Gmail im Stundenlauf
 
 Owner-Auftrag 29.11.2026 17:42. `neuheiten/mail-lauf.ts` kennt vier Mailquellen (`MailQuelle`: m365, yahoo,

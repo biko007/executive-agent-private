@@ -147,6 +147,8 @@ export interface AbendKurzDaten {
   /** Vorlauf-Suche 20:45 — neue Vorgänge des Tages; erscheint nur, wenn es Fragen gibt */
   zuordnung?: VorbriefingStand | null;
   ccLogin: string | null;
+  /** Monatszeilen Familie (nur am 1., Vormonat; Owner-Auftrag 29.11.2026) — leer an allen anderen Tagen */
+  familie?: string[];
 }
 
 /* ── Bausteine ───────────────────────────────────────────────────────────── */
@@ -277,6 +279,7 @@ export function abendKurzZeilen(d: AbendKurzDaten): string[] {
   zeilen.push(...handelnAbschnitt(d.fristen, d.fristAusfall));
   /* Quellenausfälle der Vorlauf-Suche meldet nur das Morgenbriefing (einmal täglich). */
   if (d.zuordnung !== undefined) zeilen.push(...zuordnungKurz(d.zuordnung).abschnitt);
+  if (d.familie?.length) zeilen.push('', ...d.familie);
   zeilen.push('', ...ccHeuteZeilen(d.ccReports));
   zeilen.push(...fussZeilen(d.ccLogin));
   return zeilen;

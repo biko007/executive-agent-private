@@ -33,12 +33,15 @@ import * as audit from '../../shared/audit/index.js';
 import * as sidecar from './sidecar-client.js';
 import { uebernimmUmsaetze, updateAccountBalance, updateSessionState, speichereAuszuege, insertSyncRun, updateSyncRun } from './store.js';
 import { nimmAbgleichSperre, gibAbgleichSperreFrei } from './sync-engine.js';
+import { ladeFamilie, kontoZuBankId, speichereFamilienAbruf } from '../familie/index.js';
 
 export interface KontoErgebnis {
   konto: string;            // nur Endziffern
   // unbekannt: Bank liefert ein Konto, das bikosoc nicht (aktiv) führt
   // neu: von der Bank erstmals gemeldet, Zuordnung offen — nicht abgerufen (23.10.2026)
-  status: 'ok' | 'tan_noetig' | 'fehler' | 'uebersprungen' | 'unbekannt' | 'neu';
+  // familie / familie_fehler: Konto der Familie (29.11.2026) — Umsätze NUR in die Familienablage,
+  // nie in banking_transactions; zählt nicht als Erfolg oder Fehler des Owner-Abrufs
+  status: 'ok' | 'tan_noetig' | 'fehler' | 'uebersprungen' | 'unbekannt' | 'neu' | 'familie' | 'familie_fehler';
   ab?: string | null;       // tatsächlicher Beginn des Abrufzeitraums
   umsaetze: number;
   neu: number;
@@ -149,7 +152,8 @@ export async function protokolliereLauf(institutionId: number, sessionId: number
   try {
     const id = await insertSyncRun({ institutionId, runPhase: 'verbinden', triggerSource: 'verbinden', triggerId: `session-${sessionId}` });
     const ok = ergebnisse.filter(e => e.status === 'ok');
-    const fehl = ergebnisse.filter(e => e.status !== 'ok' && e.status !== 'neu');
+    // Familienkonten gehören nicht zum Abruf des Owners: ein Termingeld ohne Umsätze darf seinen Lauf nicht scheitern lassen
+    const fehl = ergebnisse.filter(e => e.status !== 'ok' && e.status !== 'neu' && !e.status.startsWith('familie'));
     await updateSyncRun(id, {
       // Kein SUCCESS_PARTIAL (Spec §4, wie determineStatus): jeder Fehler → IMPORT_FAILED mit Grund
       status: fehl.length === 0 ? 'SUCCESS_FULL' : 'IMPORT_FAILED',
@@ -172,9 +176,18 @@ export async function rufeUmsaetzeNachVerbindenAb(sessionId: number, institution
     return null;
   }
   try {
+    /* Familienkonten (account_type 'familie', Owner-Auftrag 29.11.2026) bleiben archiviert —
+       also in jeder Auswertung des Owners ausgeschlossen —, werden aber mit abgerufen und
+       landen ausschliesslich in der Familienablage (modules/familie). */
+    const familienKonten = (await dbQuery<{ id: string; iban: string }>(
+      `SELECT id, iban FROM banking_accounts WHERE institution_id = $1 AND account_type = 'familie'`, [institutionId],
+    )).rows;
+    const familienIban = new Map(familienKonten.map(r => [r.iban, Number(r.id)]));
     const ausgeblendet = (await dbQuery<{ iban: string }>(
-      `SELECT iban FROM banking_accounts WHERE institution_id = $1 AND status IN ('archived', 'neu')`, [institutionId],
+      `SELECT iban FROM banking_accounts WHERE institution_id = $1 AND status IN ('archived', 'neu')
+          AND coalesce(account_type, '') <> 'familie'`, [institutionId],
     )).rows.map(r => r.iban);
+    const familie = familienKonten.length ? ladeFamilie() : null;
     // Neu gemeldete Konten: nicht abrufen, aber in der Meldung nennen (23.10.2026)
     const neuGemeldet = (await dbQuery<{ iban: string }>(
       `SELECT iban FROM banking_accounts WHERE institution_id = $1 AND status = 'neu' ORDER BY iban`, [institutionId],
@@ -183,6 +196,9 @@ export async function rufeUmsaetzeNachVerbindenAb(sessionId: number, institution
     const antwort = await sidecar.abrufImDialog({
       session_id: sessionId,
       ausschliessen_ibans: ausgeblendet,
+      // Familienkonten zuletzt (Review 29.11.2026): Verlangt die Bank bei einem davon eine
+      // Freigabe, bricht der Sidecar die Reihe ab — dann sind die Konten des Owners schon fertig.
+      zuletzt_ibans: [...familienIban.keys()],
       // Scheitert die Auswahl, ohne Historie weiter: der Abruf der 89 Tage
       // soll daran nicht hängen, und es geht keine Freigabe aufs Telefon.
       historie_ibans: await kontenFuerHistorie(institutionId).catch((e: any) => {
@@ -198,6 +214,23 @@ export async function rufeUmsaetzeNachVerbindenAb(sessionId: number, institution
     for (const k of antwort?.konten ?? []) {
       // Ein von der Bank trotzdem geliefertes neues Konto bleibt unangetastet
       if (neuGemeldet.includes(k.iban)) continue;
+      if (familienIban.has(k.iban)) {
+        const fk = kontoZuBankId(familie, familienIban.get(k.iban)!);
+        if (!fk) { ergebnisse.push({ konto: `${kurz(k.iban)} (Familie)`, status: 'familie_fehler', umsaetze: 0, neu: 0, umgeschluesselt: 0, pdfVerknuepft: 0, saldenprobe: null }); continue; }
+        /* Ein Fehler der Familienablage (Platte, Rechte) darf den Abruf des Owners nicht abbrechen. */
+        let neu = 0;
+        let gespeichert = true;
+        try {
+          if (k.status === 'ok' || k.balance != null) {
+            neu = speichereFamilienAbruf(fk.kennung, { balance: k.balance ?? null, transactions: k.status === 'ok' ? (k.transactions ?? []) : [] }, new Date().toISOString());
+          }
+        } catch (e: any) {
+          gespeichert = false;
+          console.warn('[banking] Familienablage nicht geschrieben:', String(e?.message || e).slice(0, 160));
+        }
+        ergebnisse.push({ konto: `${kurz(k.iban)} (Familie)`, status: k.status === 'ok' && gespeichert ? 'familie' : 'familie_fehler', umsaetze: k.status === 'ok' ? (k.transactions?.length ?? 0) : 0, neu, umgeschluesselt: 0, pdfVerknuepft: 0, saldenprobe: null });
+        continue;
+      }
       // Kontostand und Zeitpunkt VOR dem Abruf — Bezug für die Bezugsprobe
       const konto = (await dbQuery<{ id: string; currency: string; current_balance: string | null; last_sync_at: Date | string | null }>(
         `SELECT id, currency, current_balance, last_sync_at FROM banking_accounts WHERE iban = $1 AND institution_id = $2 AND status = 'active'`,
@@ -294,8 +327,12 @@ export function abrufMeldung(institut: string, e: KontoErgebnis[] | null): strin
       zeilen.push(`${x.konto}: neu gemeldetes Konto — nicht übernommen, bitte zuordnen`);
     } else if (x.status === 'neu') {
       zeilen.push(`${x.konto}: neu – Zuordnung offen (ausgeblendet, nicht abgerufen, nicht in Summen)`);
+    } else if (x.status === 'familie') {
+      zeilen.push(`${x.konto}: ${x.umsaetze} Umsätze, ${x.neu} neu — nur Bereich Familie, nicht in Ihren Summen`);
+    } else if (x.status === 'familie_fehler') {
+      zeilen.push(`${x.konto}: kein Umsatzabruf (Bereich Familie)`);
     }
   }
-  if (ok.length === 0) zeilen.push('Kein Konto abgerufen.');
+  if (ok.length === 0 && !e.some(x => x.status === 'familie')) zeilen.push('Kein Konto abgerufen.');
   return zeilen.join('\n');
 }
