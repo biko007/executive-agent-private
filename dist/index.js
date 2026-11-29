@@ -31,6 +31,8 @@ import { insertConversationTurn, getLastConversationLogId, updateExtractStatus, 
 import { resolveTranscript, shouldExtractMemory, runExtractSweep, invalidateRecallCache, } from './src/modules/memory/extract.js';
 import { HealthMonitor, LOCATION_STALE_THRESHOLD_MS } from "./src/modules/executive/index.js";
 import * as audit from "./src/shared/audit/index.js";
+import { tradingPausiert, tradingNichtErreichbarText } from "./src/shared/trading-pause/index.js";
+import { pruefeDienste, pruefeIntegrationen, standardZugriff } from "./src/shared/lebenszeichen/index.js";
 import { runMigrations, query as dbQuery } from "./src/shared/db/index.js";
 import { insertLocationEvent } from "./src/modules/location/store.js";
 import { sleep, fetchWithTimeout, berlinDate, targetsWithoutOrigin, } from "./src/shared/utils/index.js";
@@ -1635,7 +1637,7 @@ export default function (api) {
             ort: `${kOrt.status === 'fulfilled' ? kOrt.value.loc.label : 'Ort unbekannt'}${ortszeitHinweis(abendZone, jetzt)}`,
             termineMorgen: kTermine.status === 'fulfilled' ? kTermine.value : null,
             etappenMorgen: kurzEtappen(morgenTag),
-            fristen: kf.fristen,
+            fristen: [...await integrationOwnerFristen(), ...kf.fristen],
             fristAusfall: kf.ausfall,
             ccReports: wert(rCc),
             // Neue Vorgänge des Tages: die Stundenläufe melden nicht mehr selbst (15.11.2026)
@@ -1740,8 +1742,9 @@ export default function (api) {
             leseNkFristen(30),
             pruefeOffeneAktionen({ heute: heuteBerlin, abTag: berlinDate(-1), holePostfach: holePostfachStand }),
             leseKonten(),
-            leseTradingStatus(),
-            Promise.resolve().then(() => leseTradingTagesbuch()),
+            // Trading pausiert (Owner 29.11.2026): Quelle gar nicht erst abfragen.
+            tradingPausiert() ? Promise.resolve(null) : leseTradingStatus(),
+            Promise.resolve().then(() => tradingPausiert() ? null : leseTradingTagesbuch()),
             Promise.resolve().then(() => leseReisen()),
         ]);
         /* AUSFALL STATT LEERSTELLE (Owner-Auftrag 26.10.2026). Bisher wurde ein
@@ -2035,7 +2038,8 @@ export default function (api) {
             parts.push(...bankingAbschnitt(rKonten.value, now));
         }
         // ── TRADING (Paper): Verbindung + Vortag ──
-        parts.push(...tradingZeilen(wert(rTrading), wert(rTagesbuch), heuteBerlin));
+        if (!tradingPausiert())
+            parts.push(...tradingZeilen(wert(rTrading), wert(rTagesbuch), heuteBerlin));
         /* Telegram-HTML: alles maskieren, dann nur die Rubrikzeilen fett setzen.
            Vorher ging der Text als Markdown raus, ohne parse_mode — im Chat standen
            die Sternchen sichtbar da (Owner, 14.10.2026). */
@@ -2061,13 +2065,13 @@ export default function (api) {
             termineHeute: kHeute.status === 'fulfilled' ? kHeute.value : null,
             termineMorgen: kMorgen.status === 'fulfilled' && kMorgen.value ? kMorgen.value.length : null,
             etappenHeute: kurzEtappen(kurzTag),
-            fristen: kf.fristen,
+            fristen: [...await integrationOwnerFristen(), ...kf.fristen],
             fristAusfall: kf.ausfall,
             zuordnung: leseVorbriefing(),
             banking: kBanking.status === 'fulfilled' ? kBanking.value : [ausfallZeile('Banking')],
             gesundheit: gesundheitKurz,
             // Trading nur bei Fehler oder fehlender Verbindung
-            trading: !tradingStatus ? ausfallZeile('Trading-Agent') : tradingStatus.connected ? null : '📈 Trading (Paper): NICHT verbunden ⚠️',
+            trading: tradingPausiert() ? null : !tradingStatus ? ausfallZeile('Trading-Agent') : tradingStatus.connected ? null : '📈 Trading (Paper): NICHT verbunden ⚠️',
             ccLogin: kurzCcLogin(heuteBerlin),
         });
         api.logger.info(`[briefing] Kurzfassung Morgen: ${zeilenZahl(kurzZeilen)} Zeilen`);
@@ -2125,6 +2129,19 @@ export default function (api) {
     setInterval(() => { cleanupExpiredChallenges().catch(() => { }); }, 60_000);
     // ── Private Equity → src/modules/pe/commands.ts ──────────────────────────
     registerPECommands(api);
+    /* „Jetzt handeln“: gestörte Integration mit Owner-Aktion (Zugang neu verbinden), mit
+       Anleitung (Owner-Auftrag 29.11.2026, Teil C). Fällt die Prüfung aus, entfällt die Zeile. */
+    async function integrationOwnerFristen() {
+        try {
+            const heuteTag = berlinDate(0);
+            return (await pruefeIntegrationen(standardZugriff(dbQuery)))
+                .filter((b) => b.status === 'down' && b.ownerAktion)
+                .map((b) => ({ bereich: 'System', titel: `${b.name} gestört – ${b.ownerAktion}`, termin: heuteTag, tage: 0 }));
+        }
+        catch {
+            return [];
+        }
+    }
     // ── Trading ─────────────────────────────────────────────────────────────────
     const TRADING_URL = 'http://127.0.0.1:18793';
     async function tradingFetch(path, opts) {
@@ -2181,7 +2198,7 @@ export default function (api) {
         handler: async () => {
             const s = await tradingFetch('/status');
             if (!s)
-                return { text: '⚠️ Trading-Service nicht erreichbar.' };
+                return { text: tradingNichtErreichbarText() };
             const modeLabel = s.mode === 1 ? 'Monitoring' : s.mode === 2 ? 'Semi-Auto' : 'Full-Auto';
             return {
                 text: [
@@ -2210,7 +2227,7 @@ export default function (api) {
         handler: async () => {
             const s = await tradingFetch('/status');
             if (!s)
-                return { text: '⚠️ Trading-Service nicht erreichbar.' };
+                return { text: tradingNichtErreichbarText() };
             if (!s.positions || s.positions.length === 0)
                 return { text: 'Keine offenen Positionen.' };
             const lines = s.positions.map((p) => `${p.symbol} | ${p.quantity} @ ${fmtTradingNum(p.avgCost)} | Markt: ${fmtTradingNum(p.marketPrice)} | P&L: ${pnlSign(p.unrealizedPnl)}`);
@@ -2233,7 +2250,7 @@ export default function (api) {
             if (!raw) {
                 const s = await tradingFetch('/status');
                 if (!s)
-                    return { text: '⚠️ Trading-Service nicht erreichbar.' };
+                    return { text: tradingNichtErreichbarText() };
                 const labels = { 1: 'Monitoring', 2: 'Semi-Auto', 3: 'Full-Auto' };
                 return { text: `Trading-Modus: ${s.mode} — ${labels[s.mode] || '?'}` };
             }
@@ -2246,7 +2263,7 @@ export default function (api) {
                 body: JSON.stringify({ mode }),
             });
             if (!result)
-                return { text: '⚠️ Trading-Service nicht erreichbar.' };
+                return { text: tradingNichtErreichbarText() };
             return { text: `✅ Trading-Modus auf ${result.mode} — ${result.label} gesetzt.` };
         },
     });
@@ -2268,7 +2285,7 @@ export default function (api) {
                 body: JSON.stringify({ symbol, exchange, currency }),
             });
             if (!list)
-                return { text: '⚠️ Trading-Service nicht erreichbar.' };
+                return { text: tradingNichtErreichbarText() };
             return { text: `✅ ${symbol} zur Watchlist hinzugefügt. (${list.length} Einträge)` };
         },
     });
@@ -2282,7 +2299,7 @@ export default function (api) {
                 return { text: '❌ Verwendung: /tradeunwatch AAPL' };
             const list = await tradingFetch(`/watchlist/${symbol}`, { method: 'DELETE' });
             if (!list)
-                return { text: '⚠️ Trading-Service nicht erreichbar.' };
+                return { text: tradingNichtErreichbarText() };
             return { text: `✅ ${symbol} von Watchlist entfernt. (${list.length} Einträge)` };
         },
     });
@@ -2292,7 +2309,7 @@ export default function (api) {
         handler: async () => {
             const list = await tradingFetch('/watchlist');
             if (!list)
-                return { text: '⚠️ Trading-Service nicht erreichbar.' };
+                return { text: tradingNichtErreichbarText() };
             if (!list.length)
                 return { text: 'Watchlist ist leer.' };
             const lines = list.map((w) => `${w.symbol} (${w.exchange}/${w.currency})${w.lastPrice ? ` — ${fmtTradingNum(w.lastPrice)}` : ''}`);
@@ -2305,7 +2322,7 @@ export default function (api) {
         handler: async () => {
             const h = await tradingFetch('/health');
             if (!h)
-                return { text: '⚠️ Trading-Service nicht erreichbar.' };
+                return { text: tradingNichtErreichbarText() };
             return {
                 text: [
                     '📋 *Paper-Trading Status*',
@@ -2325,7 +2342,7 @@ export default function (api) {
         handler: async () => {
             const s = await tradingFetch('/status');
             if (!s)
-                return { text: '⚠️ Trading-Service nicht erreichbar.' };
+                return { text: tradingNichtErreichbarText() };
             return {
                 text: [
                     '📊 *Trading Performance*',
@@ -2346,7 +2363,7 @@ export default function (api) {
         handler: async () => {
             const data = await tradingFetch('/universe');
             if (!data)
-                return { text: '⚠️ Trading-Service nicht erreichbar.' };
+                return { text: tradingNichtErreichbarText() };
             if (!data.symbols || data.symbols.length === 0) {
                 return { text: '🌐 Universum ist leer. Noch kein Scan durchgeführt.\n\nManual: /tradescan' };
             }
@@ -2387,7 +2404,7 @@ export default function (api) {
                 body: JSON.stringify({ indices: { [index]: { enabled } } }),
             });
             if (!result)
-                return { text: '⚠️ Trading-Service nicht erreichbar.' };
+                return { text: tradingNichtErreichbarText() };
             const status = result.indices?.[index]?.enabled ? '✅ aktiviert' : '❌ deaktiviert';
             return { text: `${index}: ${status}` };
         },
@@ -2398,7 +2415,7 @@ export default function (api) {
         handler: async () => {
             const result = await tradingFetch('/universe/scan', { method: 'POST' });
             if (!result)
-                return { text: '⚠️ Trading-Service nicht erreichbar.' };
+                return { text: tradingNichtErreichbarText() };
             if (result.status === 'running') {
                 return { text: '📡 Scan läuft bereits. Status prüfen mit /tradescanstatus' };
             }
@@ -2411,7 +2428,7 @@ export default function (api) {
         handler: async () => {
             const result = await tradingFetch('/universe/scan/status');
             if (!result)
-                return { text: '⚠️ Trading-Service nicht erreichbar.' };
+                return { text: tradingNichtErreichbarText() };
             const statusLabel = result.status === 'running' ? '⏳ Läuft...' : result.status === 'done' ? '✅ Fertig' : result.status === 'error' ? '❌ Fehler' : '💤 Idle';
             return {
                 text: [
@@ -2432,7 +2449,7 @@ export default function (api) {
         handler: async () => {
             const results = await tradingFetch('/universe/top?limit=10');
             if (!results)
-                return { text: '⚠️ Trading-Service nicht erreichbar.' };
+                return { text: tradingNichtErreichbarText() };
             if (!results.length)
                 return { text: 'Keine aktuellen Scan-Kandidaten (letzte 2h).' };
             const lines = results.map((r) => `${r.symbol} | ${r.signal} | Stärke: ${Number(r.strength).toFixed(1)} | ${r.timestamp?.slice(11, 19) || ''}`);
@@ -2445,7 +2462,7 @@ export default function (api) {
         handler: async () => {
             const stats = await tradingFetch('/debug/scan');
             if (!stats)
-                return { text: '⚠️ Trading-Service nicht erreichbar.' };
+                return { text: tradingNichtErreichbarText() };
             if (stats.error)
                 return { text: `⚠️ ${stats.error}` };
             const m = stats.momentum;
@@ -4624,67 +4641,30 @@ export default function (api) {
         path: '/api/system-status',
         handler: async (_req, res) => {
             try {
+                // 1. Service health: gespeicherter Zustand aus der DB, ueberschrieben von
+                //    Live-Pruefungen fuer Postgres und IB Gateway.
+                //
+                //    P1-1: Vorher gewann die DB-Zeile, weil die Live-Pruefung nur bei
+                //    FEHLENDEM Eintrag angewandt wurde ("if (!entry) push"). Ein einmal
+                //    geschriebener Zustand blieb damit dauerhaft stehen. Jetzt setzt die
+                //    Live-Pruefung den Eintrag, egal ob er schon existiert.
+                //
+                //    Jeder Eintrag nennt zusaetzlich seine Herkunft (`source`) und den
+                //    Pruefzeitpunkt (`checked_at`), damit das Dashboard einen gespeicherten
+                //    Zustand nicht als frisch gemessen darstellt.
+                /* Seit 29.11.2026 (Owner-Auftrag, Teil A): JEDER Dienst live geprüft, dazu die
+                   Integrationen mit ihrem letzten erfolgreichen Lebenszeichen – dieselbe Quelle wie
+                   Health-Monitor und Tagesprüfung (src/shared/lebenszeichen). Zustand nur
+                   up | down | paused, kein gespeicherter Zustand aus service_health mehr. */
                 const jetztIso = new Date().toISOString();
-                const serviceRows = await dbQuery('SELECT service, status, last_change FROM service_health').then(r => r.rows).catch(() => []);
-                const services = serviceRows.map(r => ({
-                    name: r.service,
-                    status: (r.status === 'up' || r.status === 'down') ? r.status : 'unknown',
-                    // Achtung: das ist das Alter der DB-Zeile, keine gemessene Laufzeit.
-                    uptime_seconds: r.status === 'up' && r.last_change
-                        ? Math.round((Date.now() - new Date(r.last_change).getTime()) / 1000) : 0,
-                    source: 'db',
-                    checked_at: r.last_change ? new Date(r.last_change).toISOString() : jetztIso,
-                    last_change: r.last_change ? new Date(r.last_change).toISOString() : null,
-                }));
-                function setzeLiveZustand(eintrag) {
-                    const i = services.findIndex(s => s.name === eintrag.name);
-                    if (i >= 0)
-                        services[i] = eintrag;
-                    else
-                        services.push(eintrag);
-                }
-                // Live-check Postgres
-                let pgOk = false;
-                try {
-                    await dbQuery('SELECT 1');
-                    pgOk = true;
-                }
-                catch { /* nicht erreichbar */ }
-                setzeLiveZustand({
-                    name: 'Postgres',
-                    status: pgOk ? 'up' : 'down',
-                    uptime_seconds: pgOk ? Math.round(process.uptime()) : 0,
-                    source: 'live',
-                    checked_at: jetztIso,
+                const lzZugriff = standardZugriff(dbQuery);
+                const [dienstBefunde, integrationBefunde] = await Promise.all([pruefeDienste(lzZugriff), pruefeIntegrationen(lzZugriff)]);
+                const alsEintrag = (b) => ({
+                    name: b.name, status: b.status, uptime_seconds: 0, source: 'live', checked_at: jetztIso,
+                    hinweis: b.detail, letzter_erfolg: b.letzterErfolg, ...(b.ownerAktion ? { owner_aktion: b.ownerAktion } : {}),
                 });
-                // Live-check IB Gateway ueber den Trading-Service (18793).
-                //
-                // P1-1: Vorher wurde `data.ibkr?.connected` gelesen. Der Trading-Service
-                // liefert `connected` auf oberster Ebene (trading-agent/src/index.ts),
-                // ein `ibkr`-Objekt gibt es nicht — der Wert war damit immer `undefined`
-                // und der Status dauerhaft "down", obwohl die Verbindung stand.
-                //
-                // Drei unterscheidbare Ergebnisse, damit "unbekannt" nie als Erfolg
-                // erscheint (Spec §4 B):
-                //   erreichbar + verbunden        -> up
-                //   erreichbar + nicht verbunden  -> down
-                //   Trading-Service nicht erreichbar -> unknown
-                let ibStatus = 'unknown';
-                try {
-                    const r = await fetch('http://127.0.0.1:18793/health', { signal: AbortSignal.timeout(3000) });
-                    if (r.ok) {
-                        const data = await r.json();
-                        ibStatus = data.connected === true ? 'up' : 'down';
-                    }
-                }
-                catch { /* ibStatus bleibt 'unknown' */ }
-                setzeLiveZustand({
-                    name: 'IB Gateway',
-                    status: ibStatus,
-                    uptime_seconds: 0,
-                    source: 'live',
-                    checked_at: jetztIso,
-                });
+                const services = dienstBefunde.map(alsEintrag);
+                const integrationen = integrationBefunde.map(alsEintrag);
                 // 2. Token expiry
                 const tokens = [];
                 try {
@@ -4729,6 +4709,7 @@ export default function (api) {
                 res.writeHead(200, { 'Content-Type': 'application/json' });
                 res.end(JSON.stringify({
                     services,
+                    integrationen,
                     tokens,
                     workflows: { pending: workflowsPending, types: workflowTypes },
                     backup: { last: lastBackup },
@@ -5570,6 +5551,7 @@ export default function (api) {
             const monitor = new HealthMonitor({
                 sendTelegram,
                 getChatId: () => getCachedTelegramTarget('operativ'),
+                getDevChatId: () => getCachedTelegramTarget('dev', { fallbackToOperativ: true }),
                 logger: api.logger,
             });
             await monitor.start();
