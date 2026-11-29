@@ -766,16 +766,17 @@ Koordinaten; der Adapter setzt `/Apps/bikosoc-reports` davor), Ziel `/bikosoc-re
 
 Seit 28.11.2026 (Owner-Freigabe 22:45). Jeder Mailentwurf trägt eine Kategorie:
 **A „Jürgen Bickel"** (Behörden, Verträge/Kündigungen, Anwalt, Bank, Vermögen, Familie,
-persönliche Beziehungen inkl. Mieter, Owner-Wunsch) oder **B „Hans Dampf – Assistenz von
-Jürgen Bickel"** (Routine; Standard).
+persönliche Beziehungen inkl. Mieter, Owner-Wunsch) oder **B „Hans Dampf – Agent von
+Jürgen Bickel"** (Routine; Standard; Bezeichnung seit Owner-Korrektur 29.11.2026, vorher „Assistenz“).
 
 - **Regeln** `src/modules/absender/index.ts`, rein: `bestimmeAbsender` in der Reihenfolge
   Owner-Umstufung → interne Mitarbeiter (Domain bikolino.com) B → Art `bescheid|vertrag|kuendigung` A →
   persönliche Kontakte (Mieter aus dem Sekretariat-Kontext, `persoenlicheNamen`) A → Muster auf
   Titel + Gegenüber (Behörde, Vertrag/Kündigung, Anwalt/Notar, Bank, Vermögen, Familie, Mieter) →
   KI-Feld `absender` im Bewertungsschema → B. Der Mailtext zählt bewusst nicht (IBAN/„Bank" steht fast überall).
-- **Ziel** `entwurfZiel`: A → Owner-Postfach; B → `HANS_DAMPF_POSTFACH` mit Signatur `SIGNATUR_B` (Text vom Owner freigegeben 28.11.2026)
-  (drei Zeilen, KI offengelegt, EU-AI-Act Art. 50) und Owner in BCC; B ohne Postfach → Owner-Postfach,
+- **Ziel** `entwurfZiel`: A → Owner-Postfach; B → `HANS_DAMPF_POSTFACH` mit Signatur `SIGNATUR_B`
+  — seit Owner-Korrektur 29.11.2026 16:21 genau eine Zeile „Hans Dampf – Agent von Jürgen Bickel“ (kein KI-Hinweis, keine
+  Rückfragen-Zeile; Anzeigename/From gleich; Antworten an hans.dampf@, kein Reply-To auf den Owner) und Owner in BCC; B ohne Postfach → Owner-Postfach,
   „B (Postfach fehlt)".
 - **Anlegen** `src/modules/absender/entwurf.ts` + `scripts/mail-entwurf.ts`: nur `POST /users/{pf}/messages`
   bzw. `…/{id}/createReply`, Outlook-Kategorie „Absender …", Probe ohne Aufruf. Kein `/send` (statischer Test).

@@ -61,7 +61,7 @@ flowchart TB
   steuer -.->|Mail / Austausch| m365
 ```
 
-**Rollen.** Owner = Entscheider (Freigabewörter, `/arm`, Push). Claude-Chat = Konzept, Bewertung der Reports, Owner-Texte; vier Chats mit festen Zuständigkeiten (bikosoc, NK, Design, ADMIN). cc = Bau, Betrieb, Reports; läuft dauerhaft in tmux und pusht nie selbst. Hans_Dampf = Telegram-Gesicht des Systems (Briefing, Dringend, Knöpfe). Ab 28.11. zusätzlich Absender „Hans Dampf – Assistenz von Jürgen Bickel“ für Routine-Mails (Kapitel 7).
+**Rollen.** Owner = Entscheider (Freigabewörter, `/arm`, Push). Claude-Chat = Konzept, Bewertung der Reports, Owner-Texte; vier Chats mit festen Zuständigkeiten (bikosoc, NK, Design, ADMIN). cc = Bau, Betrieb, Reports; läuft dauerhaft in tmux und pusht nie selbst. Hans_Dampf = Telegram-Gesicht des Systems (Briefing, Dringend, Knöpfe). Ab 28.11. zusätzlich Absender „Hans Dampf – Agent von Jürgen Bickel“ (bis 29.11. „Assistenz“) für Routine-Mails (Kapitel 7).
 
 ---
 
@@ -253,7 +253,7 @@ Kennzeichnung: **[T]** technisch erzwungen · **[A]** Arbeitsregel (nur durch Di
 | C2 DB-Schreiben | nur mit Freigabewort, vorher Dump, Rückweg im Report | **[A]**; im Dashboard-API zweistufiges Freigabe-Gate mit Tokens **[T]** |
 | Freigabewörter | `Freigabe Vorgang <Kurz>`, `Freigabe Mail …`, `go bikosoc <report>` – Chat gibt sie als Auftrag an cc | **[A]** |
 | Mails nie senden (§0g) | cc und Chat erzeugen nur Entwürfe; der Owner sendet | **[A]**; Stundenlauf und Briefing lesen technisch nur **[T]**; `/draftsend` im Gateway kann technisch senden – **Abweichung** |
-| Absender A/B (28.11.) | A = Jürgen Bickel (Bescheide, Verträge, Kündigungen, Behörden, Anwalt, Bank, Vermögen, Familie, Mieter); B = „Hans Dampf – Assistenz von Jürgen Bickel“ aus `hans.dampf@bikolino.com` (Routine, Owner in BCC, Signatur B freigegeben 28.11.). Jeder Entwurf gekennzeichnet (`absender:` im Reportkopf); Standard B; Probephase nur Entwurf | **[T]** Modul `absender`, 47 Tests, deployt 28.11. |
+| Absender A/B (28.11.) | A = Jürgen Bickel (Bescheide, Verträge, Kündigungen, Behörden, Anwalt, Bank, Vermögen, Familie, Mieter); B = „Hans Dampf – Agent von Jürgen Bickel“ aus `hans.dampf@bikolino.com` (Routine, Owner in BCC; Signatur seit Owner-Korrektur 29.11.2026 nur diese eine Zeile, kein KI-Hinweis, Antworten an hans.dampf@). Jeder Entwurf gekennzeichnet (`absender:` im Reportkopf); Standard B; Probephase nur Entwurf | **[T]** Modul `absender`, 47 Tests, deployt 28.11. |
 | C5 Sensibles | Mieter nur als „Mieter <Objekt> <Wohnung>“, IBAN nur Endziffern, keine Gesundheitsdaten an KI | Maskierung **[T]** nur in Sekretariatsausgaben; cc-Reports ungefiltert **[A]**; `sensitive`-Filter im Watcher fehlt |
 | C7 Code | nur mit Tests, Review, Smoke, Deploy | **[A]**; Deploy-Gate **[T]** für Dienste, nicht für Timer-Skripte |
 | Löschen | Dropbox-Adapter ohne Löschfunktion (nur Verschieben); Postfächer nur lesen/verschieben | **[T]** im Adapter; `rm <datei>` einzeln nicht gesperrt |
@@ -297,6 +297,7 @@ Kennzeichnung: **[T]** technisch erzwungen · **[A]** Arbeitsregel (nur durch Di
 | 29.11.2026 | Eine Lebenszeichen-Quelle für alle Dienste und Integrationen; nur läuft / gestört / pausiert; Störung → dev, Owner nur mit Owner-Aktion | Statusseite zeigte monatealte „unbekannte“ Zustände; Instagram war unbemerkt tot |
 | 29.11.2026 | Trading pausiert (Paper): Dienste gestoppt, Reiter ausgeblendet, Thema aus Briefing/Telegram/Prüfungen; Pause statt Rückbau, Schalter `TRADING_PAUSIERT` | Owner: „Mir gefällt das ganze Tradingkonzept nicht und ich habe aktuell keine Zeit dafür.“ Wiederaufnahme frühestens 2027 |
 | 29.11.2026 | Beteiligungsstruktur als Datei `investments.json` (Schema beteiligungsstruktur-v1) statt alter Investment-Liste; Dashboard-Reiter „Private Equity“ nur lesen (Organigramm + Tabelle + offene Punkte), Pflege per Freigabe; Heubergweg 22 und Schloss Bronnen nicht im Schaubild | Owner-Freigabe 16:12 nach Schritt 1; spätere Übernahme in `mandanten`/`beteiligungen` ohne Umbau |
+| 29.11.2026 | Signatur B nur noch „Hans Dampf – Agent von Jürgen Bickel“ (auch Anzeigename und OWA-Signatur); kein KI-Hinweis-Satz, keine Rückfragen-Zeile; Antworten an hans.dampf@ | Owner-Korrektur 16:21–16:22, fest vereinbart |
 
 ### 8.3 Glossar
 

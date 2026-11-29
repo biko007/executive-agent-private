@@ -4,6 +4,16 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## Stand 2026-11-29 — Signatur B: „Hans Dampf – Agent von Jürgen Bickel“
+
+Owner-Korrektur 29.11.2026 16:21–16:22 (fest vereinbart). `SIGNATUR_B` ist nur noch die eine Zeile
+„Hans Dampf – Agent von Jürgen Bickel“, ebenso der Anzeigename (From) der B-Entwürfe; KI-Hinweis-Satz und
+Rückfragen-Zeile an den Owner entfallen. Antworten gehen an hans.dampf@ (kein Reply-To auf den Owner),
+BCC an den Owner bleibt. KI-Prompt und Bewertungsschema sprechen von „Agent“. OWA-Signatur des Postfachs
+hat der Chat gleichlautend gesetzt.
+
+---
+
 ## Stand 2026-11-29 — Beteiligungsstruktur (Private Equity Schritt 2)
 
 Owner-Freigabe 29.11.2026 16:12. `investments.json` hält jetzt die Beteiligungsstruktur (Schema

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   bestimmeAbsender, persoenlicheNamen, hansDampfPostfach, entwurfZiel, absenderZeile, brauchtEntwurf,
-  SIGNATUR_B, OWNER_POSTFACH,
+  SIGNATUR_B, OWNER_POSTFACH, HANS_DAMPF_ANZEIGE,
 } from '../index.js';
 import { legeEntwurfAn, baueNachricht, entwurfHtml } from '../entwurf.js';
 import { pruefeBewertung } from '../../sekretariat/schema.js';
@@ -96,10 +96,11 @@ describe('Ziel des Entwurfs', () => {
     expect(z.postfach).toBe(OWNER_POSTFACH);
     expect(absenderZeile(z.kennzeichnung)).toBe('Absender: B (Postfach fehlt)');
   });
-  test('Signatur B: drei Zeilen, KI offengelegt, Rückfragen an den Owner', () => {
-    expect(SIGNATUR_B).toHaveLength(3);
-    expect(SIGNATUR_B.join(' ')).toMatch(/KI/);
-    expect(SIGNATUR_B[2]).toContain(OWNER_POSTFACH);
+  test('Signatur B: genau eine Zeile „Hans Dampf – Agent von Jürgen Bickel" (Owner 29.11.2026)', () => {
+    expect(SIGNATUR_B).toEqual(['Hans Dampf – Agent von Jürgen Bickel']);
+    // keine Rückfragen-Umleitung an den Owner: Antworten gehen an hans.dampf@
+    expect(SIGNATUR_B.join(' ')).not.toContain(OWNER_POSTFACH);
+    expect(HANS_DAMPF_ANZEIGE).toBe('Hans Dampf – Agent von Jürgen Bickel');
   });
   test('Entwurf nur bei Vorschlag c und e', () => {
     expect(['a', 'b', 'c', 'd', 'e', 'f'].filter(brauchtEntwurf)).toEqual(['c', 'e']);
@@ -119,7 +120,10 @@ describe('Entwurf anlegen — nur Entwurf, nie senden', () => {
     expect(aufrufe[0].body.bccRecipients).toEqual([{ emailAddress: { address: OWNER_POSTFACH } }]);
     expect(aufrufe[0].body.categories).toEqual(['Absender B']);
     expect(aufrufe[0].body.from.emailAddress.address).toBe('hans.dampf@bikolino.com');
-    expect(aufrufe[0].body.body.content).toContain('KI');
+    expect(aufrufe[0].body.from.emailAddress.name).toBe('Hans Dampf – Agent von Jürgen Bickel');
+    expect(aufrufe[0].body.replyTo).toBeUndefined(); // Antworten an hans.dampf@, nicht an den Owner
+    expect(aufrufe[0].body.body.content).toContain('Hans Dampf – Agent von Jürgen Bickel');
+    expect(aufrufe[0].body.body.content).not.toContain('KI');
     expect(r).toMatchObject({ id: 'AAA', zeile: 'Absender: B' });
   });
   test('B ohne Postfach: Owner-Postfach, Kategorie „Absender B (Postfach fehlt)", kein from', async () => {

@@ -5,11 +5,11 @@
  *   A „Jürgen Bickel"  Behörden, Verträge/Kündigungen, Anwalt, Bank, Vermögen,
  *                       Familie und persönliche Beziehungen (auch Mieter) oder auf
  *                       Owner-Wunsch. Entwurf im Owner-Postfach, Versand nur Owner.
- *   B „Hans Dampf – Assistenz von Jürgen Bickel"
+ *   B „Hans Dampf – Agent von Jürgen Bickel"
  *                       Routine: Belege nachfordern, Termine abstimmen, Rückfragen
  *                       bei Dienstleistern/Shops, Erinnerungen an Doris,
- *                       Statusabfragen. Eigenes Postfach, Signatur legt die
- *                       KI-Assistenz offen, Owner immer in BCC.
+ *                       Statusabfragen. Eigenes Postfach, Owner immer in BCC.
+ *                       Antworten gehen an hans.dampf@ (Stundenlauf liest es).
  *
  * Standard ist B; A, sobald eine Regel, die KI-Einschätzung oder der Owner es
  * sagt. Der Owner kann umstufen (Vorrang vor allem anderen).
@@ -23,17 +23,16 @@ export type AbsenderKennzeichnung = 'A' | 'B' | 'B (Postfach fehlt)';
 export const OWNER_POSTFACH = 'juergen.bickel@bikolino.com';
 /** Vorschlag für das Postfach; gilt erst, wenn HANS_DAMPF_POSTFACH gesetzt ist. */
 export const HANS_DAMPF_VORSCHLAG = 'hans.dampf@bikolino.com';
-export const HANS_DAMPF_ANZEIGE = 'Hans Dampf – Assistenz von Jürgen Bickel';
+export const HANS_DAMPF_ANZEIGE = 'Hans Dampf – Agent von Jürgen Bickel';
 
 /**
- * Signatur B (EU-AI-Act Art. 50: offenlegen, dass eine KI schreibt).
- * Fassung zur Owner-Freigabe — Änderungen nur nach Freigabe.
+ * Signatur B — Owner-Korrektur 29.11.2026 16:21–16:22, fest vereinbart: ausschließlich
+ * diese eine Zeile. Kein KI-Hinweis-Satz und keine Rückfragen-Zeile mehr (die Fassung
+ * vom 28.11.2026 hatte beides); Antworten sollen bei hans.dampf@ landen, nicht beim
+ * Owner. Gleichlautend als OWA-Signatur im Postfach hans.dampf@ gesetzt (Chat, 16:22).
+ * Änderungen nur nach neuer Owner-Freigabe.
  */
-export const SIGNATUR_B: readonly string[] = [
-  'Hans Dampf – KI-gestützte Assistenz von Jürgen Bickel',
-  'Diese Nachricht wurde von einem KI-System im Auftrag von Jürgen Bickel erstellt und vor dem Versand von ihm geprüft.',
-  `Rückfragen bitte direkt an Jürgen Bickel: ${OWNER_POSTFACH}`,
-];
+export const SIGNATUR_B: readonly string[] = [HANS_DAMPF_ANZEIGE];
 
 /** Regeln für A: Name und Muster (Kleinschreibung, auf Titel + Text + Gegenüber). */
 const REGELN_A: ReadonlyArray<{ grund: string; muster: RegExp }> = [
