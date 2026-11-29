@@ -5,16 +5,35 @@ import {
   getAllInvestments, getInvestment, createInvestment, updateInvestment,
   addValuation, getValuationHistory, calculateIRR,
   formatInvestmentList, formatInvestmentDetail,
+  leseBeteiligungsstruktur, PE_NUR_LESEN,
 } from './store.js';
+
+/** Kurzfassung der Beteiligungsstruktur für Telegram (nur aktive Beteiligungen, Dritte nur mit Kürzel). */
+export function formatBeteiligungsstruktur(s: NonNullable<ReturnType<typeof leseBeteiligungsstruktur>>): string {
+  const name = new Map<string, string>();
+  for (const m of [...s.mandanten, ...(s.dritte ?? [])]) name.set(m.id, m.name);
+  const zeilen = [`🏢 Beteiligungsstruktur (Stand ${s.stand ?? '–'})`, ''];
+  for (const b of s.beteiligungen.filter((x) => x.status !== 'ehemalig')) {
+    zeilen.push(`• ${name.get(b.von) ?? b.von} → ${name.get(b.an) ?? b.an}: ${b.quote_text ?? '–'}`);
+  }
+  const offen = (s.forderungen ?? []).filter((f) => f.status === 'offen');
+  if (offen.length) zeilen.push('', ...offen.map((f) => `💶 ${f.text ?? 'Forderung'}`));
+  if (s.offene_punkte?.length) zeilen.push('', ...s.offene_punkte.map((o) => `⏳ ${o.text} (fällig ${o.faellig ?? '–'})`));
+  zeilen.push('', PE_NUR_LESEN);
+  return zeilen.join('\n');
+}
 
 // ── Command handlers ───────────────────────────────────────────────────────
 
 export function handlePE(): { text: string } {
+  const struktur = leseBeteiligungsstruktur();
+  if (struktur) return { text: formatBeteiligungsstruktur(struktur) };
   const investments = getAllInvestments();
   return { text: formatInvestmentList(investments) };
 }
 
 export function handlePEShow(argsStr: string): { text: string } {
+  if (leseBeteiligungsstruktur()) return { text: PE_NUR_LESEN };
   const id = argsStr.trim();
   if (!id) return { text: '❌ Verwendung: /peshow <id>' };
   const inv = getInvestment(id);
@@ -33,6 +52,7 @@ export function handlePEShow(argsStr: string): { text: string } {
 }
 
 export function handlePENew(argsStr: string): { text: string } {
+  if (leseBeteiligungsstruktur()) return { text: PE_NUR_LESEN };
   const parts = argsStr.trim().split(/\s+/);
   if (parts.length < 5) return { text: '❌ Verwendung: /penew <Firma> <Sektor> <Betrag> <Anteile> <Gesamt-Anteile>\nBeispiel: /penew TobaGrown Cannabis 50000 500 10000' };
   const [company, sector, amtStr, sharesStr, totalStr] = parts;
@@ -47,6 +67,7 @@ export function handlePENew(argsStr: string): { text: string } {
 }
 
 export function handlePEEdit(argsStr: string): { text: string } {
+  if (leseBeteiligungsstruktur()) return { text: PE_NUR_LESEN };
   const parts = argsStr.trim().split(/\s+/);
   if (parts.length < 3) return { text: '❌ Verwendung: /peedit <id> <feld> <wert>\nFelder: company, sector, status, contact, notes, shares, ownershipPct' };
   const [id, field, ...rest] = parts;
@@ -76,6 +97,7 @@ export function handlePEEdit(argsStr: string): { text: string } {
 }
 
 export function handlePEValue(argsStr: string): { text: string } {
+  if (leseBeteiligungsstruktur()) return { text: PE_NUR_LESEN };
   const parts = argsStr.trim().split(/\s+/);
   if (parts.length < 2) return { text: '❌ Verwendung: /pevalue <id> <betrag> [methode]' };
   const [id, amtStr, ...methodParts] = parts;

@@ -4,6 +4,17 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## Stand 2026-11-29 — Beteiligungsstruktur (Private Equity Schritt 2)
+
+Owner-Freigabe 29.11.2026 16:12. `investments.json` hält jetzt die Beteiligungsstruktur (Schema
+`beteiligungsstruktur-v1`); `pe/store.ts` erkennt sie (`leseBeteiligungsstruktur`), behandelt sie nicht als
+Investment-Liste und verweigert jedes Schreiben (`PE_NUR_LESEN`). `/pe` zeigt eine Kurzfassung (aktive
+Beteiligungen, offene Forderungen, offene Punkte). Zwei Owner-Fristen als Sekretariat-Vorgänge ohne Objekt über
+`scripts/beteiligung-fristen-20261129.ts` (Audit 4232/4233). Dashboard: Reiter „Private Equity“ nur lesen.
+Test `src/modules/pe/__tests__/beteiligungsstruktur.test.ts`.
+
+---
+
 ## Stand 2026-11-29 — Lebenszeichen: Status live, Integrationen, Instagram, Links
 
 Owner-Auftrag 29.11.2026 12:06. Neues Modul `src/shared/lebenszeichen` (Dienste live per systemd + HTTP,

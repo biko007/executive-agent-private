@@ -20,17 +20,56 @@ function ensureDir(): void {
 
 // ── Internal persistence ───────────────────────────────────────────────────
 
+/* Seit der Owner-Freigabe vom 29.11.2026 16:12 („Freigabe Beteiligungsstruktur
+   Schritt 2“) hält investments.json die Beteiligungsstruktur als OBJEKT
+   (schema beteiligungsstruktur-v1, Anzeige im Dashboard-Reiter „Private
+   Equity“), nicht mehr die alte Liste. Gepflegt wird nur per Freigabe.
+   Ohne diese Weiche würde /penew die Struktur mit einer Liste überschreiben. */
+export const PE_NUR_LESEN = 'Beteiligungsstruktur nur lesen – Pflege per Owner-Freigabe (Dashboard → Private Equity).';
+
+export interface Beteiligungsstruktur {
+  schema: string;
+  stand?: string;
+  mandanten: Array<{ id: string; name: string; typ?: string; status?: string }>;
+  beteiligungen: Array<{ von: string; an: string; quote_text?: string; status?: string }>;
+  dritte?: Array<{ id: string; name: string }>;
+  forderungen?: Array<{ text?: string; status?: string }>;
+  offene_punkte?: Array<{ text: string; faellig?: string }>;
+}
+
+/** Die Beteiligungsstruktur, falls die Ablage sie enthält — sonst null (fehlend, Liste, defekt). */
+export function leseBeteiligungsstruktur(): Beteiligungsstruktur | null {
+  if (!fs.existsSync(INVESTMENTS_FILE)) return null;
+  try {
+    const daten = JSON.parse(fs.readFileSync(INVESTMENTS_FILE, 'utf-8'));
+    if (daten && typeof daten === 'object' && !Array.isArray(daten) && Array.isArray(daten.beteiligungen)) {
+      return daten as Beteiligungsstruktur;
+    }
+  } catch { /* defekte Datei: wie bisher als leer behandeln */ }
+  return null;
+}
+
 function loadAll(): PEInvestment[] {
   ensureDir();
   if (!fs.existsSync(INVESTMENTS_FILE)) return [];
   try {
-    return JSON.parse(fs.readFileSync(INVESTMENTS_FILE, 'utf-8')) as PEInvestment[];
+    const daten = JSON.parse(fs.readFileSync(INVESTMENTS_FILE, 'utf-8'));
+    // Die Beteiligungsstruktur ist keine Investment-Liste.
+    return Array.isArray(daten) ? (daten as PEInvestment[]) : [];
   } catch {
     return [];
   }
 }
 
 function saveAll(investments: PEInvestment[]): void {
+  /* Im Zweifel sperren (Review 29.11.2026): Geschrieben wird nur, wenn die Datei fehlt
+     oder eine gültige Liste enthält. Eine defekte oder halb gepflegte Struktur-Datei
+     würde loadAll() als leere Liste lesen — /penew dürfte sie dann nicht überschreiben. */
+  if (fs.existsSync(INVESTMENTS_FILE)) {
+    let istListe = false;
+    try { istListe = Array.isArray(JSON.parse(fs.readFileSync(INVESTMENTS_FILE, 'utf-8'))); } catch { istListe = false; }
+    if (!istListe) throw new Error(PE_NUR_LESEN);
+  }
   ensureDir();
   fs.writeFileSync(INVESTMENTS_FILE, JSON.stringify(investments, null, 2), 'utf-8');
 }

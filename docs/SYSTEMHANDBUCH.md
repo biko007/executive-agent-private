@@ -206,6 +206,7 @@ Borg auf Hetzner Storage Box: `pg_dump openclaw_core`, n8n-Dump, `artifacts/pers
 | **Dropbox `/Apps/bikosoc-reports`** | Inbox (Aufträge), Reports, `ALTE REPORTS`, Doku-Spiegel, Transfer | Kanal, kein Archiv |
 | `~/bikosoc-spec/` | Reports und Specs der Agenten (Quelle des Report-Watchers) | 1.125 md |
 | `~/icloud-spiegel/` | Spiegel des iCloud Drive vom iMac (nur lesen) | 41 GB |
+| **Beteiligungsstruktur** `artifacts/personal/private-equity/investments.json` | Owner → Sängerheim Holding → bikolino, La Perla, TobaGrown; B&S BauKult ehemalig; Forderungen und offene Punkte der Holding. Schema `beteiligungsstruktur-v1` (`mandanten`, `beteiligungen`, `dritte`, `forderungen`, `offene_punkte`), so geschnitten, dass es 1:1 in die Zieltabellen `mandanten`/`beteiligungen` (5.2) wandert. Anzeige Dashboard-Reiter „Private Equity“ (Organigramm Mermaid + Tabelle, `executive-dashboard/pe-struktur.mjs`, `GET /api/pe`), Telegram `/pe` nur Kurzfassung. **Nur lesen, Pflege per Owner-Freigabe**; Schreibwege (`/penew`, `/peedit`, `/pevalue`, `POST/PUT/DELETE /api/pe*`) lehnen ab. Fristen dazu als Sekretariat-Vorgänge ohne Objekt (`Firmen-TobaGrown-Aktionaersregister` 07.03.2027, `Firmen-Gesellschafterlisten-scannen` 31.01.2027) | 1 Datei |
 
 ### 5.2 Zielmodell (Owner-Entscheidung 28.11.2026)
 
@@ -295,6 +296,7 @@ Kennzeichnung: **[T]** technisch erzwungen · **[A]** Arbeitsregel (nur durch Di
 | 28.11.2026 | Systemhandbuch v1 mit Doku-Gate; Veröffentlichung im Repo und als Dashboard-Tab „System“ | Organisation war für Owner und Dritte nirgends einsehbar |
 | 29.11.2026 | Eine Lebenszeichen-Quelle für alle Dienste und Integrationen; nur läuft / gestört / pausiert; Störung → dev, Owner nur mit Owner-Aktion | Statusseite zeigte monatealte „unbekannte“ Zustände; Instagram war unbemerkt tot |
 | 29.11.2026 | Trading pausiert (Paper): Dienste gestoppt, Reiter ausgeblendet, Thema aus Briefing/Telegram/Prüfungen; Pause statt Rückbau, Schalter `TRADING_PAUSIERT` | Owner: „Mir gefällt das ganze Tradingkonzept nicht und ich habe aktuell keine Zeit dafür.“ Wiederaufnahme frühestens 2027 |
+| 29.11.2026 | Beteiligungsstruktur als Datei `investments.json` (Schema beteiligungsstruktur-v1) statt alter Investment-Liste; Dashboard-Reiter „Private Equity“ nur lesen (Organigramm + Tabelle + offene Punkte), Pflege per Freigabe; Heubergweg 22 und Schloss Bronnen nicht im Schaubild | Owner-Freigabe 16:12 nach Schritt 1; spätere Übernahme in `mandanten`/`beteiligungen` ohne Umbau |
 
 ### 8.3 Glossar
 
