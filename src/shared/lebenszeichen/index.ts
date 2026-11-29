@@ -45,6 +45,8 @@ export interface Zugriff {
   leseJson(pfad: string): any | null;
   jetzt?: Date;
   pausiert?: boolean;
+  /** Umgebungsvariable lesen (Standard: process.env; Tests setzen sie selbst). */
+  env?: (k: string) => string;
 }
 
 /* ── Dienste ─────────────────────────────────────────────────────────────── */
@@ -121,6 +123,11 @@ interface IntegrationDef {
   lebenszeichen(z: Zugriff): Promise<{ erfolg: string | null; fehler?: string | null }>;
   /** Anleitung, wenn der Zugang neu verbunden werden muss */
   anleitung: string;
+  /**
+   * Nur für Quellen, die der Owner erst einrichten muss (Gmail, 29.11.2026): Solange das
+   * false liefert, gilt die Integration als „pausiert – nicht konfiguriert“ — kein Alarm.
+   */
+  konfiguriert?: (z: Zugriff) => boolean;
 }
 
 const isoVon = (v: unknown): string | null => {
@@ -171,6 +178,22 @@ export const INTEGRATIONEN: IntegrationDef[] = [
     anleitung: 'Bei Yahoo (Kontosicherheit) ein neues App-Passwort erzeugen und cc geben; cc trägt es ein.',
   },
   {
+    /* Rechnungseingang aller Gesellschaften, im Stundenlauf seit 29.11.2026 (Graph, nur lesend). */
+    name: 'rechnung@ (M365)', maxTage: STANDARD_MAX_TAGE,
+    lebenszeichen: async (z) => ({ erfolg: isoVon(z.leseJson(path.join(ARTEFAKTE, 'mail-register/stunde-stand.json'))?.letzterLauf?.rechnung) }),
+    anleitung: 'Im Entra Admin Center das Client-Secret der App „bikosOpenClaw2“ prüfen und bei Ablauf ein neues erzeugen; cc trägt es ein.',
+  },
+  {
+    /* Privates Gmail per IMAP (nur lesend), aktiv erst mit GMAIL_USER + GMAIL_APP_PASSWORD. */
+    name: 'Gmail', maxTage: STANDARD_MAX_TAGE,
+    konfiguriert: (z) => {
+      const env = z.env ?? ((k: string) => (process.env[k] ?? '').trim());
+      return !!(env('GMAIL_USER') && env('GMAIL_APP_PASSWORD'));
+    },
+    lebenszeichen: async (z) => ({ erfolg: isoVon(z.leseJson(path.join(ARTEFAKTE, 'mail-register/stunde-stand.json'))?.letzterLauf?.gmail) }),
+    anleitung: 'Bei Google (myaccount.google.com/apppasswords) ein neues App-Passwort erzeugen und per ssh -t vps mit „bash scripts/secret-setzen.sh GMAIL_APP_PASSWORD“ eintragen.',
+  },
+  {
     name: 'FinTS (Banking)', maxTage: 8,
     lebenszeichen: async (z) => {
       const [r] = await z.query(`SELECT max(finished_at) AS erfolg FROM banking_sync_runs WHERE status LIKE 'SUCCESS%'`);
@@ -188,6 +211,10 @@ export async function pruefeIntegrationen(z: Zugriff): Promise<Befund[]> {
   const out: Befund[] = [];
   for (const i of INTEGRATIONEN) {
     const basis = { name: i.name, art: 'integration' as const };
+    if (i.konfiguriert && !i.konfiguriert(z)) {
+      out.push({ ...basis, status: 'paused', detail: 'nicht konfiguriert – Zugang noch nicht eingetragen', letzterErfolg: null });
+      continue;
+    }
     try {
       const { erfolg, fehler } = await i.lebenszeichen(z);
       const alterTage = erfolg ? (jetzt.getTime() - new Date(erfolg).getTime()) / TAG_MS : null;

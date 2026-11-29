@@ -25,12 +25,52 @@ import { ladeJson, schreibeJson, type NeuheitZeile } from './bericht.js';
 import type { Element } from '../sekretariat/element.js';
 import type { DropboxAdapter } from '../../adapters/dropbox.js';
 
-export const POSTFACH: Record<string, string> = {
+/**
+ * Mailquellen des Stundenlaufs. Seit 29.11.2026 (Owner-Auftrag 17:42) zusätzlich
+ * rechnung@bikolino.com (Rechnungseingang aller Gesellschaften, Graph) und
+ * biko1001@gmail.com (privat: Buchungsbestätigungen, Konferenzen; IMAP). Beide nur lesend.
+ */
+export type MailQuelle = 'm365' | 'yahoo' | 'rechnung' | 'gmail';
+export const MAIL_QUELLEN: readonly MailQuelle[] = ['m365', 'yahoo', 'rechnung', 'gmail'];
+
+export const POSTFACH: Record<MailQuelle, string> = {
   m365: 'juergen.bickel@bikolino.com', yahoo: 'jbickel2@yahoo.de',
+  rechnung: 'rechnung@bikolino.com', gmail: 'biko1001@gmail.com',
 };
 
-/** Beginn des Registers fuer beide Postfaecher (Auftrag 27.10.2026). */
+/** Anzeigename je Quelle (Report, Vorlauf-Suche). */
+export const QUELLE_ANZEIGE: Record<MailQuelle, string> = {
+  m365: 'juergen.bickel@', yahoo: 'Yahoo', rechnung: 'rechnung@', gmail: 'Gmail',
+};
+
+/** Beginn des Registers fuer juergen.bickel@ und Yahoo (Auftrag 27.10.2026). */
 export const MAIL_START = '2026-10-18T00:00:00.000Z';
+/**
+ * Neue Quellen beginnen eine Woche vor ihrer Aufnahme: rechnung@ hält 644 Mails seit
+ * 2022, ein Gmail-Konto vermutlich Tausende — ein Start bei 18.10. würde das Sekretariat
+ * (Deckel 60 KI-Aufrufe/h) tagelang mit Altpost füllen.
+ */
+export const QUELL_START: Partial<Record<MailQuelle, string>> = {
+  rechnung: '2026-11-22T00:00:00.000Z', gmail: '2026-11-22T00:00:00.000Z',
+};
+const startVon = (q: MailQuelle) => QUELL_START[q] ?? MAIL_START;
+
+/**
+ * Die Gmail-Adresse ist eine eigene Adresse des Owners. Gmail liefert in „Alle Nachrichten“
+ * auch die gesendeten Mails — ohne diese Ergänzung gingen sie als fremde Post an die KI.
+ * MUSS überall angewandt werden, wo `ladeRegeln` gelesen wird (Regel- UND Sekretariat-Zweig,
+ * Review 29.11.2026), nicht nur in `mailLauf`.
+ */
+export function regelnMitEigenenAdressen(regeln: Regelwerk, env: (k: string) => string): Regelwerk {
+  const gmail = env('GMAIL_USER').trim().toLowerCase();
+  if (!gmail || regeln.ownerAdressen.some((a) => a.toLowerCase() === gmail)) return regeln;
+  return { ...regeln, ownerAdressen: [...regeln.ownerAdressen, gmail] };
+}
+
+/** Gmail ist aktiv, sobald beide Schlüssel gesetzt sind — vorher „nicht konfiguriert“, kein Fehler. */
+export function gmailKonfiguriert(env: (k: string) => string): boolean {
+  return !!(env('GMAIL_USER') && env('GMAIL_APP_PASSWORD'));
+}
 /** Rueckblick je Stundenlauf: spaet eintreffende oder verschobene Mails. */
 const UEBERLAPPUNG_MS = 48 * 3_600_000;
 /** Neben data-register.csv, eine Ebene hoeher als `data/`. */
@@ -66,7 +106,7 @@ export interface MailLaufOptionen {
   log?: (m: string) => void;
   warn?: (m: string) => void;
   /** Fuer Tests: eigene Quellen statt Graph/IMAP. */
-  quellen?: Array<{ name: 'm365' | 'yahoo'; zugang: () => LeseQuelle }>;
+  quellen?: Array<{ name: MailQuelle; zugang: () => LeseQuelle }>;
   /**
    * Sekretariat (Spec v1, 27.10.2026): statt der Regelbewertung jede noch
    * unbekannte Mail als Element sammeln — mit Text (bis 3.000 Zeichen) und
@@ -90,16 +130,21 @@ export interface MailLaufErgebnis {
 export function mailZeile(v: MailVorschlag): NeuheitZeile {
   return {
     kennung: v.id, art: 'Mail', datum: v.datum,
-    quelle: v.quelle === 'm365' ? 'juergen.bickel@' : 'Yahoo',
+    quelle: QUELLE_ANZEIGE[v.quelle as MailQuelle] ?? v.quelle,
     von: `${v.absenderName || v.absender} (${v.absender})`, titel: v.betreff,
     vorschlag: v.vorschlag, text: v.text,
   };
 }
 
-function standardQuellen(o: MailLaufOptionen): Array<{ name: 'm365' | 'yahoo'; zugang: () => LeseQuelle }> {
+function standardQuellen(o: MailLaufOptionen): Array<{ name: MailQuelle; zugang: () => LeseQuelle }> {
   const { env } = o;
   const warn = o.warn ?? (() => {});
-  const raus: Array<{ name: 'm365' | 'yahoo'; zugang: () => LeseQuelle }> = [];
+  const raus: Array<{ name: MailQuelle; zugang: () => LeseQuelle }> = [];
+  const m365Da = !!(env('M365_TENANT_ID') && env('M365_CLIENT_ID') && env('M365_CLIENT_SECRET'));
+  const graphZugang = (postfach: string) => {
+    const z = { tenantId: env('M365_TENANT_ID'), clientId: env('M365_CLIENT_ID'), clientSecret: env('M365_CLIENT_SECRET'), postfach };
+    return () => nurLesendGraph(erstelleMailboxZugang(z), z);
+  };
   if (!o.nur || o.nur === 'm365' || o.nur === 'mail') {
     if (env('M365_TENANT_ID') && env('M365_CLIENT_ID') && env('M365_CLIENT_SECRET')) {
       const z = {
@@ -122,6 +167,21 @@ function standardQuellen(o: MailLaufOptionen): Array<{ name: 'm365' | 'yahoo'; z
       });
     } else warn('neuheiten: Yahoo-Zugang fehlt — Yahoo übersprungen.');
   }
+  if (!o.nur || o.nur === 'rechnung' || o.nur === 'mail') {
+    if (m365Da) raus.push({ name: 'rechnung', zugang: graphZugang(POSTFACH.rechnung) });
+    else warn('neuheiten: M365-Zugang fehlt — rechnung@ übersprungen.');
+  }
+  /* Gmail bleibt still aus, bis der Owner GMAIL_USER/GMAIL_APP_PASSWORD gesetzt hat
+     (scripts/secret-setzen.sh) — „nicht konfiguriert“ ist kein Fehler. */
+  if ((!o.nur || o.nur === 'gmail' || o.nur === 'mail') && gmailKonfiguriert(env)) {
+    raus.push({
+      name: 'gmail',
+      zugang: () => erstelleImapQuelle({
+        host: env('GMAIL_IMAP_HOST') || 'imap.gmail.com', port: Number(env('GMAIL_IMAP_PORT') || 993),
+        user: env('GMAIL_USER'), pass: env('GMAIL_APP_PASSWORD'), nurSpezialOrdner: '\\All', warn,
+      }),
+    });
+  }
   return raus;
 }
 
@@ -137,6 +197,8 @@ export async function mailLauf(o: MailLaufOptionen): Promise<MailLaufErgebnis> {
     data: path.join(o.zustand, 'data.jsonl'),
     m365: path.join(o.zustand, 'm365.jsonl'),
     yahoo: path.join(o.zustand, 'yahoo.jsonl'),
+    rechnung: path.join(o.zustand, 'rechnung.jsonl'),
+    gmail: path.join(o.zustand, 'gmail.jsonl'),
     vorschlaege: path.join(o.zustand, 'vorschlaege.jsonl'),
     bewertet: path.join(o.zustand, 'bewertet.json'),
     stand: path.join(o.zustand, 'stunde-stand.json'),
@@ -145,7 +207,8 @@ export async function mailLauf(o: MailLaufOptionen): Promise<MailLaufErgebnis> {
 
   const stand = ladeJson<{ letzterLauf: Record<string, string> }>(P.stand, { letzterLauf: {} });
   const bewertet = ladeJson<{ version: 1; ids: Record<string, string> }>(P.bewertet, { version: 1, ids: {} });
-  const bekannte = bekannteIdsAus([P.data, P.m365, P.yahoo]);
+  const bekannte = bekannteIdsAus([P.data, P.m365, P.yahoo, P.rechnung, P.gmail]);
+  const regeln = regelnMitEigenenAdressen(o.regeln, o.env);
   const fehler: string[] = [];
   const laeufe: LeseLauf[] = [];
   const offen: Array<{ g: GeseheneMail; zugang: LeseQuelle }> = [];
@@ -160,8 +223,9 @@ export async function mailLauf(o: MailLaufOptionen): Promise<MailLaufErgebnis> {
     const zugang = q.zugang();
     zugaenge.push(zugang);
     const letzter = stand.letzterLauf[q.name];
-    const seit = o.nachlauf || !letzter ? MAIL_START
-      : new Date(Math.max(Date.parse(MAIL_START), Date.parse(letzter) - UEBERLAPPUNG_MS)).toISOString();
+    const start = startVon(q.name);
+    const seit = o.nachlauf || !letzter ? start
+      : new Date(Math.max(Date.parse(start), Date.parse(letzter) - UEBERLAPPUNG_MS)).toISOString();
     try {
       const lauf = await registriereLesend({
         quelle: q.name, postfach: zugang, bekannteIds: bekannte, seitIso: seit, now: jetzt,
@@ -199,7 +263,7 @@ export async function mailLauf(o: MailLaufOptionen): Promise<MailLaufErgebnis> {
       if (o.sekretariat.bekannt(kennung) || elemente.some((x) => x.kennung === kennung)) continue;
       const k = g.mail.kopf;
       const grund = kopfAusschluss({ absender: g.mail.absender, absenderName: g.mail.absenderName,
-        betreff: g.mail.betreff, ordner: g.ordner, kopf: k }, o.regeln);
+        betreff: g.mail.betreff, ordner: g.ordner, kopf: k }, regeln);
       let text = '';
       if (!grund || !OFFENSICHTLICH.has(grund)) {
         try { text = (await zugang.text(g.mail.id)).slice(0, 3000); } catch { textFehlerS++; continue; }
@@ -216,7 +280,7 @@ export async function mailLauf(o: MailLaufOptionen): Promise<MailLaufErgebnis> {
     if (!o.probe) schreibeJson(P.stand, stand);
     const zusammen = `mail: ${laeufe.map((l) => `${l.quelle} ${l.mailsGesehen} gesehen/${l.neu.length} neu`).join(', ')}; `
       + `${elemente.length} für das Sekretariat`;
-    if (o.probe) for (const q of ['m365', 'yahoo']) { try { fs.unlinkSync(probeDatei(q)); } catch { /* keine */ } }
+    if (o.probe) for (const q of MAIL_QUELLEN) { try { fs.unlinkSync(probeDatei(q)); } catch { /* keine */ } }
     else await csvHochladen();
     return { elemente, vorschlaege: [], laeufe, zaehler: {}, fehler, zusammen };
   }
@@ -232,7 +296,7 @@ export async function mailLauf(o: MailLaufOptionen): Promise<MailLaufErgebnis> {
       absender: g.mail.absender, absenderName: g.mail.absenderName, betreff: g.mail.betreff,
       ordner: g.ordner, kopf: g.mail.kopf,
     };
-    const aus = kopfAusschluss(eingang, o.regeln);
+    const aus = kopfAusschluss(eingang, regeln);
     let ergebnis;
     if (aus) ergebnis = { relevant: false, grund: aus } as const;
     else {
@@ -243,14 +307,14 @@ export async function mailLauf(o: MailLaufOptionen): Promise<MailLaufErgebnis> {
         textFehler++;
         continue;
       }
-      ergebnis = bewerte({ ...eingang, text }, o.regeln, gesendet);
+      ergebnis = bewerte({ ...eingang, text }, regeln, gesendet);
       if (!ergebnis.relevant && !gesendetVollstaendig) continue;
     }
     bewertet.ids[mid] = ergebnis.relevant ? 'relevant' : ergebnis.grund;
     if (!ergebnis.relevant) { zaehler[ergebnis.grund] = (zaehler[ergebnis.grund] ?? 0) + 1; continue; }
     const b = ergebnis as ReturnType<typeof bewerte>;
     vorschlaege.push({
-      id: kurzId(mid), messageId: mid, quelle: g.quelle, postfach: POSTFACH[g.quelle],
+      id: kurzId(mid), messageId: mid, quelle: g.quelle, postfach: POSTFACH[g.quelle as MailQuelle],
       ordner: g.ordner, datum: g.mail.empfangenIso, absender: g.mail.absender.toLowerCase(),
       absenderName: maskiere(g.mail.absenderName), betreff: maskiere(g.mail.betreff),
       objekt: b.objekt, thema: b.thema, vorschlag: b.vorschlag, text: vorschlagText(b),
@@ -264,7 +328,7 @@ export async function mailLauf(o: MailLaufOptionen): Promise<MailLaufErgebnis> {
     + `${vorschlaege.length} relevant`;
 
   if (o.probe) {
-    for (const q of ['m365', 'yahoo']) { try { fs.unlinkSync(probeDatei(q)); } catch { /* keine */ } }
+    for (const q of MAIL_QUELLEN) { try { fs.unlinkSync(probeDatei(q)); } catch { /* keine */ } }
     return { vorschlaege, laeufe, zaehler, fehler, zusammen };
   }
 
@@ -282,7 +346,7 @@ export async function mailLauf(o: MailLaufOptionen): Promise<MailLaufErgebnis> {
   for (const l of laeufe.filter((x) => x.neu.length)) {
     const name = `${l.quelle}-register.csv`;
     /* Betreff gekuerzt um IBAN/Kontonummern, bevor er Dropbox erreicht. */
-    const inhalt = registerCsv(ladeRegister(P[l.quelle as 'm365' | 'yahoo']).eintraege
+    const inhalt = registerCsv(ladeRegister(P[l.quelle as MailQuelle]).eintraege
       .map((e) => ({ ...e, betreff: maskiere(e.betreff), absenderName: maskiere(e.absenderName) })));
     fs.writeFileSync(path.join(o.zustand, name), inhalt, 'utf-8');
     if (o.dropbox) {

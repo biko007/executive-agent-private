@@ -26,7 +26,7 @@ import path from 'node:path';
 import { dropboxZugang, dropboxVollzugang } from '../src/adapters/dropbox-zugang.js';
 import { graphGet, graphToken } from '../src/shared/m365/index.js';
 import { ladeRegeln, regelnAnlegenFallsFehlend } from '../src/modules/mail-register/relevanz.js';
-import { mailLauf, mailZeile, type MailLaufErgebnis } from '../src/modules/neuheiten/mail-lauf.js';
+import { mailLauf, mailZeile, MAIL_QUELLEN, QUELLE_ANZEIGE, POSTFACH, gmailKonfiguriert, regelnMitEigenenAdressen, type MailLaufErgebnis } from '../src/modules/neuheiten/mail-lauf.js';
 import {
   stundenReport, sperre, tabelle, freigabeZeilen, zurFreigabe, KATALOG_ZEILE, zelle, type NeuheitZeile,
 } from '../src/modules/neuheiten/bericht.js';
@@ -223,7 +223,8 @@ async function lauf(): Promise<number> {
   const jetzt = new Date();
   if (!probe && regelnAnlegenFallsFehlend(REGELN)) log(`Regelwerk angelegt: ${REGELN}`);
   if (!probe && dokRegelnErgaenzen(REGELN)) log(`Regelwerk um den Block „dokumente" ergänzt: ${REGELN}`);
-  const { regeln, warnungen } = ladeRegeln(REGELN);
+  const { regeln: regelnDatei, warnungen } = ladeRegeln(REGELN);
+  const regeln = regelnMitEigenenAdressen(regelnDatei, env);
   const { regeln: dokRegeln, warnungen: dw } = ladeDokRegeln(REGELN);
   for (const w of [...warnungen, ...dw]) warn(`relevanz: ${w}`);
   const app = dropboxZugang((k) => process.env[k]);
@@ -235,7 +236,7 @@ async function lauf(): Promise<number> {
   const code = () => (fehler.some(istAusfall) ? 1 : 0);
 
   let mail: MailLaufErgebnis | null = null;
-  if (!nur || ['mail', 'm365', 'yahoo'].includes(nur)) {
+  if (!nur || ['mail', ...MAIL_QUELLEN].includes(nur)) {
     mail = await mailLauf({
       zustand: MAIL_ZUSTAND, regeln, env, probe, nachlauf, jetzt, nur: nur || undefined,
       dropbox: app?.adapter ?? null, log, warn,
@@ -292,12 +293,14 @@ async function lauf(): Promise<number> {
     const datum = jetzt.toISOString().slice(0, 10).replace(/-/g, '');
     let name: string; let inhalt: string;
     if (nur === 'mail' && mail) {
-      const m = mail.laeufe.find((l) => l.quelle === 'm365'); const y = mail.laeufe.find((l) => l.quelle === 'yahoo');
+      /* Alle gelaufenen Mailquellen (seit 29.11.2026 auch rechnung@ und Gmail, diese ab 22.11.). */
+      const je = mail.laeufe.map((l) => `${QUELLE_ANZEIGE[l.quelle as keyof typeof QUELLE_ANZEIGE] ?? l.quelle} ${l.mailsGesehen}`).join(', ');
+      const neu = mail.laeufe.reduce((n, l) => n + l.neu.length, 0);
+      const doppelt = mail.laeufe.reduce((n, l) => n + l.doppelt, 0);
       name = `report-mail-nachlauf-${datum}.md`;
       inhalt = nachlaufReport('mail', mails, mail.zaehler,
-        `${mails.length} relevante Mails seit 18.10. (gesehen: juergen.bickel@ ${m?.mailsGesehen ?? 0}, Yahoo ${y?.mailsGesehen ?? 0}; `
-          + `Register neu: ${m?.neu.length ?? 0} + ${y?.neu.length ?? 0}, Doppel ${(m?.doppelt ?? 0) + (y?.doppelt ?? 0)})`,
-        `juergen.bickel@ (Graph) und jbickel2@yahoo.de (IMAP, nur lesend) ab 18.10.2026, Stand ${jetzt.toISOString().slice(0, 16)} UTC`,
+        `${mails.length} relevante Mails (gesehen: ${je}; Register neu: ${neu}, Doppel ${doppelt})`,
+        `${mail.laeufe.map((l) => POSTFACH[l.quelle as keyof typeof POSTFACH] ?? l.quelle).join(', ')} — nur lesend; juergen.bickel@/Yahoo ab 18.10.2026, rechnung@/Gmail ab 22.11.2026; Stand ${jetzt.toISOString().slice(0, 16)} UTC`,
         dauer, fehler);
     } else {
       const jq = dok?.jeQuelle ?? {};
@@ -443,6 +446,41 @@ interface VorbriefingSammler {
 }
 
 /**
+ * Gesendet-Ordner eines IMAP-Kontos (Special-Use \\Sent) seit `seitIso`, nur lesend (EXAMINE).
+ * Bis 29.11.2026 stand das nur für Yahoo im Code; seitdem auch für Gmail
+ * („[Gmail]/Gesendet“ ist ebenfalls als \\Sent markiert, der Name ist sprachabhängig).
+ */
+async function imapGesendet(k: { name: string; quelle: string; host: string; port: number; user: string; pass: string },
+  seitIso: string, nimm: (e: Element) => void, quellen: VorbriefingStand['quellen']): Promise<void> {
+  const c = new ImapFlow({ host: k.host, port: k.port, secure: true, auth: { user: k.user, pass: k.pass }, logger: false, socketTimeout: 120_000 });
+  c.on('error', () => { /* der laufende Befehl wirft selbst */ });
+  try {
+    if (!k.user || !k.pass) throw new Error(`${k.name}: Zugang fehlt`);
+    await c.connect();
+    const sent = (await c.list()).find((o) => o.specialUse === '\\Sent')?.path;
+    if (sent) {
+      const sperre = await c.getMailboxLock(sent, { readOnly: true });
+      try {
+        const uids = await c.search({ since: new Date(Date.parse(seitIso) - 86_400_000) }, { uid: true });
+        if (uids && uids.length) {
+          for await (const m of c.fetch(uids, { uid: true, envelope: true, internalDate: true }, { uid: true })) {
+            const datum = new Date((m.envelope?.date ?? m.internalDate) as Date).toISOString();
+            const mid = String(m.envelope?.messageId || '').trim();
+            if (!mid || datum < seitIso) continue;
+            nimm({ typ: 'mail', kennung: kurzId(mid), quelle: k.quelle, datum, titel: String(m.envelope?.subject || ''),
+              von: String(m.envelope?.from?.[0]?.address || k.user).toLowerCase(), vonName: String(m.envelope?.from?.[0]?.name || ''),
+              text: `An: ${(m.envelope?.to ?? []).map((x: any) => x.address).filter(Boolean).join(', ')}`,
+              messageId: mid, threadIds: m.envelope?.inReplyTo ? [String(m.envelope.inReplyTo)] : [], ordner: 'Sent', kopf: {} });
+          }
+        }
+      } finally { sperre.release(); }
+    }
+    quellen.push({ name: k.name, ok: true });
+  } catch (e: any) { quellen.push({ name: k.name, ok: false, grund: String(e?.message ?? e).slice(0, 120) }); }
+  finally { await c.logout().catch(() => c.close()); }
+}
+
+/**
  * Vorlauf-Suche (4a): Gesendet von juergen.bickel@, data@ und Yahoo seit dem
  * letzten Vorlauf — nur lesend (Graph GET, IMAP EXAMINE), nur Erfassung. Die
  * Bewertung legt eigene Mails im Vorfilter ab („eigene Mail", ohne KI-Kosten);
@@ -473,33 +511,13 @@ async function gesendetElemente(bekannt: (k: string) => boolean, seitIso: string
       quellen.push({ name, ok: true });
     } catch (e: any) { quellen.push({ name, ok: false, grund: String(e?.message ?? e).slice(0, 120) }); }
   }
-  const c = new ImapFlow({ host: env('YAHOO_IMAP_HOST') || 'imap.mail.yahoo.com', port: Number(env('YAHOO_IMAP_PORT') || 993), secure: true,
-    auth: { user: env('YAHOO_USER'), pass: env('YAHOO_APP_PASSWORD') }, logger: false, socketTimeout: 120_000 });
-  c.on('error', () => { /* der laufende Befehl wirft selbst */ });
-  try {
-    if (!env('YAHOO_USER') || !env('YAHOO_APP_PASSWORD')) throw new Error('Yahoo-Zugang fehlt');
-    await c.connect();
-    const sent = (await c.list()).find((o) => o.specialUse === '\\Sent')?.path;
-    if (sent) {
-      const sperre = await c.getMailboxLock(sent, { readOnly: true });
-      try {
-        const uids = await c.search({ since: new Date(Date.parse(seitIso) - 86_400_000) }, { uid: true });
-        if (uids && uids.length) {
-          for await (const m of c.fetch(uids, { uid: true, envelope: true, internalDate: true }, { uid: true })) {
-            const datum = new Date((m.envelope?.date ?? m.internalDate) as Date).toISOString();
-            const mid = String(m.envelope?.messageId || '').trim();
-            if (!mid || datum < seitIso) continue;
-            nimm({ typ: 'mail', kennung: kurzId(mid), quelle: 'yahoo', datum, titel: String(m.envelope?.subject || ''),
-              von: String(m.envelope?.from?.[0]?.address || env('YAHOO_USER')).toLowerCase(), vonName: String(m.envelope?.from?.[0]?.name || ''),
-              text: `An: ${(m.envelope?.to ?? []).map((x: any) => x.address).filter(Boolean).join(', ')}`,
-              messageId: mid, threadIds: m.envelope?.inReplyTo ? [String(m.envelope.inReplyTo)] : [], ordner: 'Sent', kopf: {} });
-          }
-        }
-      } finally { sperre.release(); }
-    }
-    quellen.push({ name: 'Gesendet Yahoo', ok: true });
-  } catch (e: any) { quellen.push({ name: 'Gesendet Yahoo', ok: false, grund: String(e?.message ?? e).slice(0, 120) }); }
-  finally { await c.logout().catch(() => c.close()); }
+  /* Gesendet aus den IMAP-Konten. Gmail erst nach Einrichtung (sonst keine Zeile). */
+  await imapGesendet({ name: 'Gesendet Yahoo', quelle: 'yahoo', host: env('YAHOO_IMAP_HOST') || 'imap.mail.yahoo.com',
+    port: Number(env('YAHOO_IMAP_PORT') || 993), user: env('YAHOO_USER'), pass: env('YAHOO_APP_PASSWORD') }, seitIso, nimm, quellen);
+  if (gmailKonfiguriert(env)) {
+    await imapGesendet({ name: 'Gesendet Gmail', quelle: 'gmail', host: env('GMAIL_IMAP_HOST') || 'imap.gmail.com',
+      port: Number(env('GMAIL_IMAP_PORT') || 993), user: env('GMAIL_USER'), pass: env('GMAIL_APP_PASSWORD') }, seitIso, nimm, quellen);
+  }
   return { elemente, quellen };
 }
 
@@ -507,7 +525,8 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
   const beginn = Date.now();
   const jetzt = new Date();
   const einst = sekEinstellungen();
-  const { regeln } = ladeRegeln(REGELN);
+  /* Gmail-Adresse als eigene Adresse auch hier: dieser Zweig (Modus „ki“) ist der produktive. */
+  const regeln = regelnMitEigenenAdressen(ladeRegeln(REGELN).regeln, env);
   const { regeln: dokRegeln } = ladeDokRegeln(REGELN);
   const app = dropboxZugang((k) => process.env[k]);
   const hinweise: string[] = [];
@@ -539,9 +558,10 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
     dropbox: app?.adapter ?? null, log, warn, sekretariat: { bekannt }, yahooAlleOrdner: !!vb });
   hinweise.push(...mail.fehler);
   if (vb) {
-    for (const [q, name, adresse] of [['m365', 'juergen.bickel@', 'juergen.bickel@'], ['yahoo', 'Yahoo', 'jbickel2@']] as const) {
+    /* Gmail erst nach Einrichtung (secret-setzen.sh) — vorher keine Zeile, also auch kein „nicht abrufbar“. */
+    for (const q of MAIL_QUELLEN.filter((x) => x !== 'gmail' || gmailKonfiguriert(env))) {
       const ok = mail.laeufe.some((l) => l.quelle === q);
-      vb.quellen.push({ name, ok, ...(ok ? {} : { grund: mail.fehler.find((f) => f.includes(adresse))?.slice(0, 120) ?? 'nicht gelaufen' }) });
+      vb.quellen.push({ name: QUELLE_ANZEIGE[q], ok, ...(ok ? {} : { grund: mail.fehler.find((f) => f.includes(POSTFACH[q]))?.slice(0, 120) ?? 'nicht gelaufen' }) });
     }
   }
   const data = await dataElemente(bekannt, nachlaufModus ? '2026-10-18T00:00:00.000Z' : new Date(jetzt.getTime() - 3 * 86_400_000).toISOString());

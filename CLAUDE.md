@@ -365,7 +365,7 @@ Gilt für Sekretariat, Nachfass-Logik und alle Mailentwürfe von cc.
 - Entwurf anlegen: `bun run scripts/mail-entwurf.ts --absender A|B --an … --betreff … --text-datei … [--antwort-auf <graph-id>] [--probe]` (nur `POST …/messages` bzw. `createReply`, Outlook-Kategorie „Absender …"; statischer Test: kein Versandaufruf). Yahoo-Entwürfe (A) wie bisher.
 - **Reportkopf:** Jeder Report mit Entwurf trägt zusätzlich `absender: A | B | B (Postfach fehlt)` (neben `betreff:`). Fehlt er bei „Entwurf …" in `aktion`, warnt der Bot.
 
-**Die vier Postwege (Owner-Entscheidung 18.10.2026):**
+**Die Postwege (Owner-Entscheidung 18.10.2026, erweitert 29.11.2026 um rechnung@ und Gmail):**
 
 | Quelle | Weg | Modul |
 |---|---|---|
@@ -373,6 +373,8 @@ Gilt für Sekretariat, Nachfass-Logik und alle Mailentwürfe von cc.
 | Yahoo `jbickel2@yahoo.de` | IMAP, keine Weiterleitung | `mail/inventar`; stündliches Register seit 27.10.2026 (`neuheiten-stunde`) |
 | Owner-Eingang/Aufträge | **`data@bikolino.com`** (bevorzugt) oder `juergen.bickel+bikosoc@bikolino.com` (alt) | `mail-register` bzw. `mail-eingang` |
 | Geschäftspost | `juergen.bickel@bikolino.com` | Register vom 17.10.2026; stündlich seit 27.10.2026 (`neuheiten-stunde`) |
+| Rechnungseingang | `rechnung@bikolino.com` (eigenes Postfach, 644 Mails seit 2022) | stündlich seit 29.11.2026, Graph nur lesend, ab 22.11.2026, Register `mail-register/rechnung.jsonl`, Sekretariat-Quelle `rechnung` (`neuheiten/mail-lauf.ts`) |
+| Privat Gmail | `biko1001@gmail.com` | IMAP nur lesend, nur Ordner `\\All` („Alle Nachrichten“, keine Label-Doppel), Gesendet (`\\Sent`) für Vorlauf-Suche; aktiv erst mit `GMAIL_USER`/`GMAIL_APP_PASSWORD` (Owner: `bash scripts/secret-setzen.sh`), vorher Status „nicht konfiguriert“ ohne Alarm |
 
 `juergen.bickel+proton@bikolino.com` **entfällt** — Weiterleitung gelöscht,
 Ordner `Posteingang/Proton` am 18.10.2026 leer entfernt, die geplante

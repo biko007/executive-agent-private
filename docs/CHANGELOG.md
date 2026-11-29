@@ -4,6 +4,19 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## Stand 2026-11-29 — Postfächer rechnung@ und Gmail im Stundenlauf
+
+Owner-Auftrag 29.11.2026 17:42. `neuheiten/mail-lauf.ts` kennt vier Mailquellen (`MailQuelle`: m365, yahoo,
+rechnung, gmail). **rechnung@bikolino.com** (eigenes Postfach, 644 Mails seit 2022, nicht überwacht gewesen) über
+Graph nur lesend; **biko1001@gmail.com** per IMAP nur lesend, ausschließlich Special-Use-Ordner `\All` („Alle
+Nachrichten“, jede Mail einmal; `ImapZugangsdaten.nurSpezialOrdner`), aktiv erst mit `GMAIL_USER`/`GMAIL_APP_PASSWORD`.
+Beide starten am 22.11.2026 (`QUELL_START`), Register `rechnung.jsonl`/`gmail.jsonl`, Doppel über Message-ID gegen alle
+Register, Gmail-Adresse zählt als eigene Adresse. Vorlauf-Suche liest zusätzlich Gmail-Gesendet (`imapGesendet`).
+Lebenszeichen: Integrationen „rechnung@ (M365)“ und „Gmail“ (ohne Schlüssel „pausiert – nicht konfiguriert“).
+KI-Prompt kennt die Quellen. Neu `scripts/secret-setzen.sh` (Owner trägt Geheimnisse selbst ein, ohne Echo).
+
+---
+
 ## Stand 2026-11-29 — Signatur B: „Hans Dampf – Agent von Jürgen Bickel“
 
 Owner-Korrektur 29.11.2026 16:21–16:22 (fest vereinbart). `SIGNATUR_B` ist nur noch die eine Zeile

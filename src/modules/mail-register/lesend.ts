@@ -120,6 +120,16 @@ export interface ImapZugangsdaten {
    * Gesendet bleibt wie immer draussen (`ordnerAusgeschlossen`).
    */
   alleOrdner?: boolean;
+  /**
+   * Gmail (Owner-Auftrag 29.11.2026): Gmail führt Labels als Ordner; dieselbe Mail liegt
+   * in INBOX, unter jedem Label und in „[Gmail]/Alle Nachrichten“. Gelesen wird deshalb
+   * NUR der Ordner mit diesem Special-Use (`\All`), der jede Mail genau einmal enthält
+   * (ohne Spam und Papierkorb) — das vermeidet Doppel, unabhängig von der Sprache des
+   * Ordnernamens. Fehlt er, fällt die Quelle auf INBOX zurück.
+   */
+  nurSpezialOrdner?: string;
+  /** Hinweise (z. B. Rückfall auf INBOX) an den Lauf melden. */
+  warn?: (m: string) => void;
 }
 
 /** Spam, Papierkorb, Entwürfe — nie gelesen, auch nicht mit `alleOrdner`. */
@@ -208,6 +218,16 @@ export function erstelleImapQuelle(z: ImapZugangsdaten): LeseQuelle {
     async ordner() {
       const c = await verbinde();
       const raus: Array<{ id: string; name: string; anzahl: number }> = [];
+      if (z.nurSpezialOrdner) {
+        const liste = await c.list();
+        const spezial = liste.find((o) => o.specialUse === z.nurSpezialOrdner && !o.flags?.has('\\Noselect'));
+        if (spezial) return [{ id: spezial.path, name: spezial.path, anzahl: 0 }];
+        /* Rückfall nicht still (Review 29.11.2026): In Gmail ist „Alle Nachrichten“ für IMAP
+           abschaltbar — dann fehlen archivierte und nur gelabelte Mails. */
+        z.warn?.(`IMAP ${z.user}: Ordner ${z.nurSpezialOrdner} nicht gefunden (in Gmail „Alle Nachrichten“ für IMAP freigeben) — lese nur INBOX`);
+        const inbox = liste.find((o) => o.path.toUpperCase() === 'INBOX');
+        return inbox ? [{ id: inbox.path, name: inbox.path, anzahl: 0 }] : [];
+      }
       for (const o of await c.list()) {
         if (o.flags?.has('\\Noselect')) continue;
         if (z.alleOrdner ? imapOrdnerUebergehen(o) : !erlaubt.has(o.path.toLowerCase())) continue;

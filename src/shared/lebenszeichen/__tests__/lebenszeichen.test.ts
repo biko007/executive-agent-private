@@ -20,6 +20,8 @@ function zugriff(over: Partial<Zugriff> = {}, json: Record<string, any> = {}, ro
     },
     jetzt: JETZT,
     pausiert: false,
+    /* Gmail gilt hier als eingerichtet; „nicht konfiguriert“ prüft postfaecher-rechnung-gmail.test.ts. */
+    env: (k: string) => (k.startsWith('GMAIL_') ? 'x' : ''),
     ...over,
   };
 }
@@ -59,7 +61,7 @@ describe('Integrationen', () => {
   const frisch = {
     'instagram/abruf-stand.json': { letzterErfolg: vorTagen(0.5) },
     'doc-register/stand.json': { quellen: { dropbox: { letzterLauf: vorTagen(0.1) } } },
-    'mail-register/stunde-stand.json': { letzterLauf: { m365: vorTagen(0.1), yahoo: vorTagen(0.1) } },
+    'mail-register/stunde-stand.json': { letzterLauf: { m365: vorTagen(0.1), yahoo: vorTagen(0.1), rechnung: vorTagen(0.1), gmail: vorTagen(0.1) } },
   };
   const zeilen = {
     health_withings_tokens: [{ last_sync: vorTagen(0.3), last_sync_error: null }],

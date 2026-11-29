@@ -34,6 +34,7 @@ flowchart TB
   dbx["Dropbox<br/>/Apps/bikosoc-reports, /Austausch"]
   m365["Microsoft 365<br/>Postfächer, Kalender, SharePoint, OneDrive"]
   yahoo["Yahoo (IMAP, lesen)"]
+  gmail["Gmail biko1001@ (IMAP, lesen; aktiv nach Einrichtung)"]
   proton["Proton → Weiterleitung an data@"]
   banken["Banken: KSK, Volksbank (FinTS)"]
   ki["KI: OpenAI/Codex, Anthropic"]
@@ -50,6 +51,7 @@ flowchart TB
   bikosoc --> dash
   bikosoc -->|lesen; Kalender schreiben; Mail verschieben| m365
   bikosoc -->|lesen| yahoo
+  bikosoc -.->|lesen| gmail
   proton -.-> m365
   bikosoc -->|Umsätze lesen| banken
   bikosoc --> ki
@@ -129,8 +131,8 @@ Befehle: `systemctl --user status|restart <dienst>`, Logs `journalctl --user -u 
 | Lauf | Wann | Was |
 |---|---|---|
 | prompt-inbox, dropbox-inbox | alle 10 s | Aufträge aus Dropbox-Inbox holen und an cc in tmux zustellen, Quittung schreiben |
-| neuheiten-stunde | stündlich :07 | Postfächer + Ablagen lesen, KI-Bewertung (Sekretariat), Vorgänge, Fristenabgleich; stumm außer „Dringend“ |
-| neuheiten-vorbriefing | 15 min vor jedem Briefing (Ortszeit) | Vorlauf-Suche inkl. Gesendet und aller Yahoo-Ordner → Zuordnungsfragen |
+| neuheiten-stunde | stündlich :07 | Postfächer (juergen.bickel@, data@, hans.dampf@, rechnung@, Yahoo, Gmail) + Ablagen lesen, KI-Bewertung (Sekretariat), Vorgänge, Fristenabgleich; stumm außer „Dringend“ |
+| neuheiten-vorbriefing | 15 min vor jedem Briefing (Ortszeit) | Vorlauf-Suche inkl. Gesendet (juergen.bickel@, data@, Yahoo, Gmail) und aller Yahoo-Ordner → Zuordnungsfragen |
 | Morgen-/Abendbriefing (Gateway) | 07:00 / 21:00 **Ortszeit des Aufenthaltsorts** (aus Reiseflügen) | Kurzfassung Telegram, Vollfassung Dashboard |
 | Montagsabgleich (Gateway) | Mo 13:00 Berlin | FinTS KSK; Volksbank nur Erinnerung „Bank verbinden“ |
 | banking-wochencheck | Mo 13:45 Berlin | lesender Wochenreport |
@@ -176,7 +178,7 @@ sequenceDiagram
 Wichtig: **Freigabewörter sind Textkonventionen.** Es gibt keinen Automaten, der auf „Freigabe Vorgang …“ etwas ausführt; der Chat gibt sie als Auftrag an cc weiter. Nur `/arm` (Rote Zone) ist technisch erzwungen. cc pusht nie; der Owner pusht per `ssh -t vps '…git push…'`.
 
 ### 4.2 Stundenlauf Neuheiten (Sekretariat)
-Postfächer (M365, Yahoo, data@) und Ablagen (SharePoint, OneDrive, Dropbox, iCloud-Spiegel) werden nur lesend erfasst → Vorfilter (Newsletter, Paketstatus; Gesundheitspost nie an die KI) → „zweites Netz“ (Bank, Versicherung, Behörde, Betrag immer melden) → KI-Bewertung mit `claude-sonnet-4-6`, Deckel 60 Aufrufe/Stunde → Verknüpfung zu Vorgängen mit Vorschlag a–f (Beleg ablegen + Buchung, Antwortentwurf, Frist, Fakten, Reklamation, Kenntnis) → Zustand in JSON unter `artifacts/personal/sekretariat/` → Report nach Dropbox; Telegram nur „⚠️ Dringend“ (Frist ≤ 2 Tage oder Betrag ≥ 1.000 €). Die Vorschläge erscheinen gesammelt als „Zuordnungsfragen“ im Briefing.
+Postfächer (M365 juergen.bickel@, data@, hans.dampf@, **rechnung@** seit 29.11.; Yahoo; **Gmail** biko1001@ seit 29.11., aktiv nach Einrichtung) und Ablagen (SharePoint, OneDrive, Dropbox, iCloud-Spiegel) werden nur lesend erfasst → Vorfilter (Newsletter, Paketstatus; Gesundheitspost nie an die KI) → „zweites Netz“ (Bank, Versicherung, Behörde, Betrag immer melden) → KI-Bewertung mit `claude-sonnet-4-6`, Deckel 60 Aufrufe/Stunde → Verknüpfung zu Vorgängen mit Vorschlag a–f (Beleg ablegen + Buchung, Antwortentwurf, Frist, Fakten, Reklamation, Kenntnis) → Zustand in JSON unter `artifacts/personal/sekretariat/` → Report nach Dropbox; Telegram nur „⚠️ Dringend“ (Frist ≤ 2 Tage oder Betrag ≥ 1.000 €). Die Vorschläge erscheinen gesammelt als „Zuordnungsfragen“ im Briefing.
 
 ### 4.3 Briefing
 Zeitplan aus den Reiseflügen (Flughafen → Zeitzone) → Vorlauf-Suche 15 min vorher → Erzeugung Voll- und Kurzfassung (Richtwert 25 bzw. 12 Zeilen) → Telegram `operativ` erhält die Kurzfassung, Dashboard die Vollfassung. „Jetzt handeln“: Fristen ≤ 2 Tage oder überfällig, max. 5 Zeilen, nur Owner-Aktionen; NK nur als Zählerzeile. Kein Nachholen über +60 min hinaus (dann Fehlermeldung).
@@ -235,9 +237,9 @@ Eine Datenbank für alle Rechtsträger; Dokumente bleiben Dateien, die Datenbank
 | Deploy / Rückfall | `scripts/deploy.sh <dienst>`; Rückfall automatisch auf LAST_GOOD; Revert per `git revert` + Deploy |
 | Push | nur Owner: `ssh -t vps 'set -e; cd ~/.openclaw/workspace/.openclaw/extensions/executive-agent && git push origin master; cd ~/.openclaw/workspace && git push origin main'` |
 | cc-Sitzungen | tmux `bikosoc`, `admin`, `design`, `HDCC`; Start `~/bin/start-all-sessions.sh`; Aufträge nur über Inbox-Dateien; eigene Zustellung nur für Präfix `design-` (Sitzung design) und `prompt-admin-` (Sitzung admin), alles andere – auch `nk-` – geht an die Sitzung bikosoc |
-| Zugänge | Hauptdatei `~/.config/openclaw/env` (Telegram, M365, Dropbox, Yahoo, Postgres, Borg, Banking, IBKR, Withings/Oura, Anthropic/OpenAI); 1Password-Service-Account für Timer-Token; Bank-PINs AES-256 in der DB. Inventar vollständig im Faktenreport §7. |
+| Zugänge | Hauptdatei `~/.config/openclaw/env` (Telegram, M365, Dropbox, Yahoo, Gmail `GMAIL_USER`/`GMAIL_APP_PASSWORD` (App-Passwort, Owner trägt es selbst ein: `bash scripts/secret-setzen.sh <SCHLÜSSEL>` – Eingabe ohne Echo, Sicherung `env.bak-secret-*`, Rechte 600, Gateway-Neustart), Postgres, Borg, Banking, IBKR, Withings/Oura, Anthropic/OpenAI); 1Password-Service-Account für Timer-Token; Bank-PINs AES-256 in der DB. Inventar vollständig im Faktenreport §7. |
 | Ablaufdaten | Codex-Login (Agentenkern) **alle ~10 Tage** erneuern: `ssh -t vps 'bash -lc "codex login --device-auth"'` (zuletzt 28.11., erwartet bis ~08.12.); Claude-Code-Token bis 25.10.2027; TLS automatisch (certbot); Instagram-Token ≤ 60 Tage manuell; M365-Client-Secret-Ablauf unbekannt *(nicht verifiziert)* |
-| Überwachung | **Eine Quelle:** `src/shared/lebenszeichen` prüft jeden Dienst live (systemd-Unit aktiv + HTTP: Core, Dashboard, Banking FinTS, PDF-Worker, n8n, Postgres, Trading, IB Gateway) und jede Integration über ihr letztes erfolgreiches Lebenszeichen (Instagram, Withings, Oura, Dropbox, Microsoft 365, Yahoo: Grenze 3 Tage; FinTS 8 Tage). Zustand nur läuft / gestört / pausiert. Nutzer: Statusseite (`/api/system-status`, auch n8n im Reiter Automatisierung), Health-Monitor alle 5 min (Wechsel auf „gestört“ → Telegram dev; Owner nur bei nötiger Owner-Aktion, mit Anleitung), Tagesprüfung 08:00 (jede Störung als Fehler), Briefing „Jetzt handeln“ (Owner-Aktion). Instagram-Insights und -Beiträge holt der Health-Monitor höchstens alle 20 h lesend (`instagram/abruf-stand.json`). Dazu Smoke-Test bei Deploy und Statusketten-Alarm des Sekretariats. |
+| Überwachung | **Eine Quelle:** `src/shared/lebenszeichen` prüft jeden Dienst live (systemd-Unit aktiv + HTTP: Core, Dashboard, Banking FinTS, PDF-Worker, n8n, Postgres, Trading, IB Gateway) und jede Integration über ihr letztes erfolgreiches Lebenszeichen (Instagram, Withings, Oura, Dropbox, Microsoft 365, rechnung@, Yahoo, Gmail: Grenze 3 Tage; FinTS 8 Tage; Gmail ohne Schlüssel „pausiert – nicht konfiguriert“, kein Alarm). Zustand nur läuft / gestört / pausiert. Nutzer: Statusseite (`/api/system-status`, auch n8n im Reiter Automatisierung), Health-Monitor alle 5 min (Wechsel auf „gestört“ → Telegram dev; Owner nur bei nötiger Owner-Aktion, mit Anleitung), Tagesprüfung 08:00 (jede Störung als Fehler), Briefing „Jetzt handeln“ (Owner-Aktion). Instagram-Insights und -Beiträge holt der Health-Monitor höchstens alle 20 h lesend (`instagram/abruf-stand.json`). Dazu Smoke-Test bei Deploy und Statusketten-Alarm des Sekretariats. |
 | Trading pausiert | Owner-Entscheidung 29.11.2026: Konzept überzeugt nicht, keine Zeit; Wiederaufnahme frühestens 2027. Schalter `TRADING_PAUSIERT=true` in `~/.config/openclaw/env` (Modul `src/shared/trading-pause`): kein Trading in Briefing (Voll/Kurz), Wochenbericht, Tagesprüfung, Health-Monitor, Smoke-Test; `/trade…`-Befehle antworten „pausiert“; Dashboard-Reiter „Trading“ ausgeblendet, Statusseite zeigt Trading und IB Gateway als „pausiert“. Code und Daten bleiben; `scan-results.jsonl` liegt gepackt in `artifacts/personal/trading/archiv/`. Xvfb `:1` läuft weiter (Casameta-Login nutzt es). **Wiederanlauf:** (1) `TRADING_PAUSIERT=false` in der env-Datei; (2) `systemctl --user enable --now ibgateway.service openclaw-trading.service`; (3) `scripts/deploy.sh openclaw-gateway` und `scripts/deploy.sh openclaw-dashboard` (lädt den Schalter neu); (4) `/tradestatus` und Dashboard-Reiter „Trading“ prüfen; Paper-Konto vorher in IBKR anmelden lassen (IBC, `config-paper.ini`). |
 | Doku im Repo | `executive-agent/CLAUDE.md`, `docs/ARCHITECTURE.md`, `CHANGELOG`; Spiegel in Dropbox `/bikosoc-reports/docs/repo/`; dieses Handbuch als `docs/SYSTEMHANDBUCH.md` und im Dashboard-Tab „System“ |
 
@@ -298,6 +300,7 @@ Kennzeichnung: **[T]** technisch erzwungen · **[A]** Arbeitsregel (nur durch Di
 | 29.11.2026 | Trading pausiert (Paper): Dienste gestoppt, Reiter ausgeblendet, Thema aus Briefing/Telegram/Prüfungen; Pause statt Rückbau, Schalter `TRADING_PAUSIERT` | Owner: „Mir gefällt das ganze Tradingkonzept nicht und ich habe aktuell keine Zeit dafür.“ Wiederaufnahme frühestens 2027 |
 | 29.11.2026 | Beteiligungsstruktur als Datei `investments.json` (Schema beteiligungsstruktur-v1) statt alter Investment-Liste; Dashboard-Reiter „Private Equity“ nur lesen (Organigramm + Tabelle + offene Punkte), Pflege per Freigabe; Heubergweg 22 und Schloss Bronnen nicht im Schaubild | Owner-Freigabe 16:12 nach Schritt 1; spätere Übernahme in `mandanten`/`beteiligungen` ohne Umbau |
 | 29.11.2026 | Signatur B nur noch „Hans Dampf – Agent von Jürgen Bickel“ (auch Anzeigename und OWA-Signatur); kein KI-Hinweis-Satz, keine Rückfragen-Zeile; Antworten an hans.dampf@ | Owner-Korrektur 16:21–16:22, fest vereinbart |
+| 29.11.2026 | rechnung@bikolino.com (Rechnungseingang, Graph) und das private Gmail-Konto des Owners (IMAP, nur „Alle Nachrichten“ = jede Mail einmal) als Quellen des Stundenlaufs, nur lesend, Start 22.11.2026; Gmail aktiv erst mit App-Passwort | Owner-Auftrag 17:42: beide Postfächer waren unüberwacht |
 
 ### 8.3 Glossar
 
