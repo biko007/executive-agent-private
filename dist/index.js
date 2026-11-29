@@ -9,6 +9,7 @@ import { registerBankingHttpRoutes, initBankingCommands, registerBankingCommands
 import { registerLinksHttpRoutes } from "./src/modules/links/routes.js";
 import { registerSharePointHttpRoutes } from "./src/modules/sharepoint/routes.js";
 import { registerWikiHttpRoutes, registerWikiTools } from "./src/modules/wiki/index.js";
+import { registerFamilieHttpRoutes, ladeFamilienUebersicht, familieMonatszeilen, vormonat } from "./src/modules/familie/index.js";
 import { registerPECommands } from "./src/modules/pe/index.js";
 import { registerCalendarCommands, initCalendarCommands, createCalendarEventDirect } from "./src/modules/calendar/index.js";
 import { registerMailCommands, initMailCommands, m365Unread, yahooUnread, listDrafts, scanMailsForBookings, pendingBookings, pendingTripSelections, pendingMeetings, } from "./src/modules/mail/index.js";
@@ -1643,6 +1644,10 @@ export default function (api) {
             // Neue Vorgänge des Tages: die Stundenläufe melden nicht mehr selbst (15.11.2026)
             zuordnung: leseVorbriefing(),
             ccLogin: kurzCcLogin(heute),
+            // Monatszeile Familie nur am 1. (Vormonat); Fehler hier dürfen das Briefing nicht stoppen
+            familie: heute.endsWith('-01')
+                ? familieMonatszeilen(heute, await ladeFamilienUebersicht(vormonat(heute)).catch(() => null))
+                : [],
         });
         const voll = abendZeilen({
             datumLang,
@@ -5339,6 +5344,8 @@ export default function (api) {
     // niemals als sensibel markierte Seiten (Filter in src/modules/wiki/store.ts).
     registerWikiHttpRoutes(api);
     registerBriefingHttpRoutes(api);
+    // Bereich Familie (Owner-Auftrag 29.11.2026): nur lesen, getrennt von den Zahlen des Owners
+    registerFamilieHttpRoutes(api);
     registerWikiTools(api);
     // ── Instagram Inbox HTTP API (E2b) ──────────────────────────────────────
     registerInboxHttpRoute(api);
