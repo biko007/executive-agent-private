@@ -5,6 +5,7 @@
  * Search uses pg_trgm GIN index on search_haystack column.
  */
 import { query } from '../../shared/db/index.js';
+import { SITE_BLACKLIST } from '../../../sharepoint-store.js';
 
 /* ── Types ─────────────────────────────────────────────────────────────────── */
 
@@ -32,6 +33,8 @@ export interface SiteSummary {
   site_id: string;
   site_name: string;
   file_count: number;
+  /** Wurzeladresse der Site, aus den Dateiadressen abgeleitet */
+  site_url: string | null;
 }
 
 export interface DriveSummary {
@@ -97,11 +100,13 @@ export async function searchFiles(queryStr: string, limit = 25): Promise<SharePo
 
 export async function listSitesFromDb(): Promise<SiteSummary[]> {
   const { rows } = await query(`
-    SELECT site_id, site_name, COUNT(*)::int AS file_count
+    SELECT site_id, site_name, COUNT(*)::int AS file_count,
+           /* Site-Wurzel aus den Datei-Adressen (…/sites/dms, …/personal/<nutzer>) für „Öffnen“ (Owner 29.11.2026). */
+           MIN(substring(web_url from '^https://[^/]+/(?:sites|personal|portals)/[^/]+')) AS site_url
     FROM sharepoint_files
-    WHERE missing_since IS NULL
+    WHERE missing_since IS NULL AND NOT (site_name = ANY($1::text[]))
     GROUP BY site_id, site_name
-    ORDER BY site_name`);
+    ORDER BY site_name`, [SITE_BLACKLIST]);
   return rows;
 }
 

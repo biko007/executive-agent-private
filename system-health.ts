@@ -3,6 +3,8 @@ import path from "node:path";
 import { execSync } from "node:child_process";
 import { readAnthropicKey, ANTHROPIC_MODEL } from "./src/shared/utils/index.js";
 import { tradingPausiert } from "./src/shared/trading-pause/index.js";
+import { pruefeDienste, pruefeIntegrationen, standardZugriff } from "./src/shared/lebenszeichen/index.js";
+import { query as dbQuery } from "./src/shared/db/index.js";
 
 // ── Paths ──────────────────────────────────────────────────────────────────
 
@@ -337,22 +339,19 @@ export async function runDailyHealthCheck(): Promise<HealthReport> {
     checks.push({ name: 'Disk Space', status: 'warn', detail: 'Prüfung fehlgeschlagen' });
   }
 
-  // Service Uptime
-  for (const svc of tradingPausiert() ? ['openclaw-gateway'] : ['openclaw-gateway', 'openclaw-trading']) {
-    try {
-      const out = execSync(
-        `systemctl --user is-active ${svc}.service 2>/dev/null`,
-        { encoding: 'utf-8' },
-      ).trim();
-      if (out === 'active') {
-        checks.push({ name: svc, status: 'ok', detail: 'Läuft' });
-      } else {
-        checks.push({ name: svc, status: 'warn', detail: out });
-      }
-    } catch {
-      checks.push({ name: svc, status: 'warn', detail: 'Nicht aktiv' });
+  /* Alle Dienste und Integrationen aus der gemeinsamen Live-Prüfung (Owner-Auftrag 29.11.2026):
+     gestört = error, pausiert = nicht aufgeführt. Ersetzt die alte Zwei-Dienste-Schleife. */
+  try {
+    const z = standardZugriff(dbQuery as any);
+    for (const b of [...await pruefeDienste(z), ...await pruefeIntegrationen(z)]) {
+      if (b.status === 'paused') continue;
+      checks.push({ name: b.art === 'integration' ? `Integration ${b.name}` : b.name, status: b.status === 'up' ? 'ok' : 'error',
+        detail: b.detail + (b.ownerAktion ? ` – Ihre Aktion: ${b.ownerAktion}` : '') });
     }
+  } catch (e: any) {
+    checks.push({ name: 'Dienste/Integrationen', status: 'error', detail: `Prüfung fehlgeschlagen: ${String(e?.message ?? e).slice(0, 100)}` });
   }
+
 
   const hasError = checks.some(c => c.status === 'error');
   const hasWarn = checks.some(c => c.status === 'warn');

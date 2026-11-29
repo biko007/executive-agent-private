@@ -37,13 +37,15 @@ describe('alle Kommunikationswege hängen am Schalter', () => {
     expect(index).not.toContain("'⚠️ Trading-Service nicht erreichbar.'");
   });
   test('Statusseite: Trading und IB Gateway als paused', () => {
-    expect(index).toMatch(/for \(const name of \['Trading', 'IB Gateway'\]\)[\s\S]{0,200}status: 'paused'/);
+    // seit 29.11.2026 über die gemeinsame Live-Prüfung (Trading/IB Gateway → paused)
+    expect(index).toContain('pruefeDienste(lzZugriff)');
   });
   test('Zustandsprüfung, Tagesprüfung, Wochenbericht, Smoke-Test', () => {
-    expect(lies('src/modules/executive/health-monitor.ts')).toContain("!(s.name === 'Trading' && tradingPausiert())");
+    expect(lies('src/modules/executive/health-monitor.ts')).toContain(".filter((b) => b.status !== 'paused')");
+    expect(lies('src/shared/lebenszeichen/index.ts')).toContain("if (d.trading && z.pausiert) return { ...basis, status: 'paused'");
     const sh = lies('system-health.ts');
     expect(sh).toContain('isTradingHours && !tradingPausiert()');
-    expect(sh).toContain("tradingPausiert() ? ['openclaw-gateway'] : ['openclaw-gateway', 'openclaw-trading']");
+    expect(sh).toContain("if (b.status === 'paused') continue;");
     expect(lies('report-ledger.ts')).toContain('tradingPausiert() ? null : await fetchTradingWeekly()');
     expect(lies('scripts/smoke-test.ts')).toContain("if (tradingPausiert({ TRADING_PAUSIERT: readEnvVar('TRADING_PAUSIERT') })) pass('openclaw-trading', TRADING_PAUSE_TEXT);");
   });

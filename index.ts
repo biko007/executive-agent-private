@@ -81,7 +81,8 @@ import {
 import type { LlmCompleteFunc } from './src/modules/memory/extract.js';
 import { HealthMonitor, LOCATION_STALE_THRESHOLD_MS } from "./src/modules/executive/index.js";
 import * as audit from "./src/shared/audit/index.js";
-import { tradingPausiert, tradingNichtErreichbarText, TRADING_PAUSE_TEXT } from "./src/shared/trading-pause/index.js";
+import { tradingPausiert, tradingNichtErreichbarText } from "./src/shared/trading-pause/index.js";
+import { pruefeDienste, pruefeIntegrationen, standardZugriff, type Befund } from "./src/shared/lebenszeichen/index.js";
 import { runMigrations, query as dbQuery } from "./src/shared/db/index.js";
 import { insertLocationEvent } from "./src/modules/location/store.js";
 import {
@@ -1849,7 +1850,7 @@ export default function (api: any) {
       ort: `${kOrt.status === 'fulfilled' ? kOrt.value.loc.label : 'Ort unbekannt'}${ortszeitHinweis(abendZone, jetzt)}`,
       termineMorgen: kTermine.status === 'fulfilled' ? kTermine.value : null,
       etappenMorgen: kurzEtappen(morgenTag),
-      fristen: kf.fristen,
+      fristen: [...await integrationOwnerFristen(), ...kf.fristen],
       fristAusfall: kf.ausfall,
       ccReports: wert(rCc),
       // Neue Vorgänge des Tages: die Stundenläufe melden nicht mehr selbst (15.11.2026)
@@ -2278,7 +2279,7 @@ export default function (api: any) {
       termineHeute: kHeute.status === 'fulfilled' ? kHeute.value : null,
       termineMorgen: kMorgen.status === 'fulfilled' && kMorgen.value ? kMorgen.value.length : null,
       etappenHeute: kurzEtappen(kurzTag),
-      fristen: kf.fristen,
+      fristen: [...await integrationOwnerFristen(), ...kf.fristen],
       fristAusfall: kf.ausfall,
       zuordnung: leseVorbriefing(),
       banking: kBanking.status === 'fulfilled' ? kBanking.value : [ausfallZeile('Banking')],
@@ -2348,6 +2349,17 @@ export default function (api: any) {
 
   // ── Private Equity → src/modules/pe/commands.ts ──────────────────────────
   registerPECommands(api);
+
+  /* „Jetzt handeln“: gestörte Integration mit Owner-Aktion (Zugang neu verbinden), mit
+     Anleitung (Owner-Auftrag 29.11.2026, Teil C). Fällt die Prüfung aus, entfällt die Zeile. */
+  async function integrationOwnerFristen() {
+    try {
+      const heuteTag = berlinDate(0);
+      return (await pruefeIntegrationen(standardZugriff(dbQuery as any)))
+        .filter((b) => b.status === 'down' && b.ownerAktion)
+        .map((b) => ({ bereich: 'System', titel: `${b.name} gestört – ${b.ownerAktion}`, termin: heuteTag, tage: 0 }));
+    } catch { return []; }
+  }
 
   // ── Trading ─────────────────────────────────────────────────────────────────
 
@@ -4978,82 +4990,19 @@ export default function (api: any) {
         //    Jeder Eintrag nennt zusaetzlich seine Herkunft (`source`) und den
         //    Pruefzeitpunkt (`checked_at`), damit das Dashboard einen gespeicherten
         //    Zustand nicht als frisch gemessen darstellt.
-        type ServiceEntry = {
-          name: string;
-          status: 'up' | 'down' | 'unknown' | 'paused';
-          uptime_seconds: number;
-          source: 'db' | 'live';
-          hinweis?: string;
-          checked_at: string;
-          last_change?: string | null;
-        };
-
+        /* Seit 29.11.2026 (Owner-Auftrag, Teil A): JEDER Dienst live geprüft, dazu die
+           Integrationen mit ihrem letzten erfolgreichen Lebenszeichen – dieselbe Quelle wie
+           Health-Monitor und Tagesprüfung (src/shared/lebenszeichen). Zustand nur
+           up | down | paused, kein gespeicherter Zustand aus service_health mehr. */
         const jetztIso = new Date().toISOString();
-
-        const serviceRows = await dbQuery<{
-          service: string; status: string; last_change: Date | null;
-        }>('SELECT service, status, last_change FROM service_health').then(r => r.rows).catch(() => []);
-
-        const services: ServiceEntry[] = serviceRows.map(r => ({
-          name: r.service,
-          status: (r.status === 'up' || r.status === 'down') ? r.status : 'unknown',
-          // Achtung: das ist das Alter der DB-Zeile, keine gemessene Laufzeit.
-          uptime_seconds: r.status === 'up' && r.last_change
-            ? Math.round((Date.now() - new Date(r.last_change).getTime()) / 1000) : 0,
-          source: 'db',
-          checked_at: r.last_change ? new Date(r.last_change).toISOString() : jetztIso,
-          last_change: r.last_change ? new Date(r.last_change).toISOString() : null,
-        }));
-
-        function setzeLiveZustand(eintrag: ServiceEntry): void {
-          const i = services.findIndex(s => s.name === eintrag.name);
-          if (i >= 0) services[i] = eintrag; else services.push(eintrag);
-        }
-
-        // Live-check Postgres
-        let pgOk = false;
-        try { await dbQuery('SELECT 1'); pgOk = true; } catch { /* nicht erreichbar */ }
-        setzeLiveZustand({
-          name: 'Postgres',
-          status: pgOk ? 'up' : 'down',
-          uptime_seconds: pgOk ? Math.round(process.uptime()) : 0,
-          source: 'live',
-          checked_at: jetztIso,
+        const lzZugriff = standardZugriff(dbQuery as any);
+        const [dienstBefunde, integrationBefunde] = await Promise.all([pruefeDienste(lzZugriff), pruefeIntegrationen(lzZugriff)]);
+        const alsEintrag = (b: Befund) => ({
+          name: b.name, status: b.status, uptime_seconds: 0, source: 'live' as const, checked_at: jetztIso,
+          hinweis: b.detail, letzter_erfolg: b.letzterErfolg, ...(b.ownerAktion ? { owner_aktion: b.ownerAktion } : {}),
         });
-
-        // Live-check IB Gateway ueber den Trading-Service (18793).
-        //
-        // P1-1: Vorher wurde `data.ibkr?.connected` gelesen. Der Trading-Service
-        // liefert `connected` auf oberster Ebene (trading-agent/src/index.ts),
-        // ein `ibkr`-Objekt gibt es nicht — der Wert war damit immer `undefined`
-        // und der Status dauerhaft "down", obwohl die Verbindung stand.
-        //
-        // Drei unterscheidbare Ergebnisse, damit "unbekannt" nie als Erfolg
-        // erscheint (Spec §4 B):
-        //   erreichbar + verbunden        -> up
-        //   erreichbar + nicht verbunden  -> down
-        //   Trading-Service nicht erreichbar -> unknown
-        let ibStatus: 'up' | 'down' | 'unknown' = 'unknown';
-        if (!tradingPausiert()) try {
-          const r = await fetch('http://127.0.0.1:18793/health', { signal: AbortSignal.timeout(3000) });
-          if (r.ok) {
-            const data = await r.json() as { connected?: boolean };
-            ibStatus = data.connected === true ? 'up' : 'down';
-          }
-        } catch { /* ibStatus bleibt 'unknown' */ }
-        setzeLiveZustand({
-          name: 'IB Gateway',
-          status: ibStatus,
-          uptime_seconds: 0,
-          source: 'live',
-          checked_at: jetztIso,
-        });
-        if (tradingPausiert()) {
-          // Pause statt „unbekannt“/„getrennt“ (Owner 29.11.2026): beide Dienste sind bewusst gestoppt.
-          for (const name of ['Trading', 'IB Gateway']) {
-            setzeLiveZustand({ name, status: 'paused', uptime_seconds: 0, source: 'live', checked_at: jetztIso, hinweis: TRADING_PAUSE_TEXT });
-          }
-        }
+        const services = dienstBefunde.map(alsEintrag);
+        const integrationen = integrationBefunde.map(alsEintrag);
 
         // 2. Token expiry
         const tokens: { name: string; days_remaining: number }[] = [];
@@ -5106,6 +5055,7 @@ export default function (api: any) {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({
           services,
+          integrationen,
           tokens,
           workflows: { pending: workflowsPending, types: workflowTypes },
           backup: { last: lastBackup },
@@ -5979,6 +5929,7 @@ export default function (api: any) {
       const monitor = new HealthMonitor({
         sendTelegram,
         getChatId: () => getCachedTelegramTarget('operativ'),
+        getDevChatId: () => getCachedTelegramTarget('dev', { fallbackToOperativ: true }),
         logger: api.logger,
       });
       await monitor.start();

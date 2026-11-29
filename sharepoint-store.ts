@@ -427,9 +427,11 @@ export type SPSyncResult = {
 };
 
 /* Configurable site blacklist — sites whose displayName matches are skipped during sync */
-const SITE_BLACKLIST: string[] = [
+export const SITE_BLACKLIST: string[] = [
   "Mein Arbeitsbereich",
   "Designer",
+  /* Von Microsoft automatisch angelegte Systemsite (nur AppPages), keine Ablage (Owner 29.11.2026). */
+  "PointPublishing-Hubwebsite",
 ];
 
 const INDEX_FILE = path.join(POLL_STATE_DIR, "sharepoint-index.json");

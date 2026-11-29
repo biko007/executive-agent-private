@@ -68,6 +68,7 @@ export {
   ensureFreshToken as ensureInstaToken,
   markTokenFailed as markInstaTokenFailed,
   fetchInsights,
+  taeglicherAbruf as instagramTaeglicherAbruf,
   // Approval-Hard-Rule (spec §17.2) — testable publish validation
   createDraft, publish, validateDraftApproval,
 } from './store.js';

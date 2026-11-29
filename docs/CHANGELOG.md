@@ -4,6 +4,17 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## Stand 2026-11-29 — Lebenszeichen: Status live, Integrationen, Instagram, Links
+
+Owner-Auftrag 29.11.2026 12:06. Neues Modul `src/shared/lebenszeichen` (Dienste live per systemd + HTTP,
+Integrationen über letztes erfolgreiches Lebenszeichen, Zustand up/down/paused). `/api/system-status` liefert
+`services` (alle live) und `integrationen`; service_health dient nur noch dem Health-Monitor als Zustandsgedächtnis.
+Health-Monitor nutzt dieselbe Liste, meldet Störungen an dev und Owner-Aktionen an operativ; Tagesprüfung führt jede
+Störung als Fehler; Briefing-Kurzfassung „Jetzt handeln“ mit Anleitung. Instagram: täglicher lesender Abruf
+(`taeglicherAbruf`, abruf-stand.json). SharePoint: Systemsite „PointPublishing-Hubwebsite“ auf `SITE_BLACKLIST`,
+Siteliste mit `site_url`. Dashboard: Statusseite läuft/gestört/pausiert mit Integrationen, n8n in Automatisierung aus
+derselben Quelle, Link „Site öffnen“, Kalender-Ersatzlink bei Reisen.
+
 ## Stand 2026-11-29 — Trading pausiert (Owner-Entscheidung)
 
 Owner 29.11.2026 12:06: Trading (Paper) pausiert, kein Rückbau. Neuer Schalter `TRADING_PAUSIERT` (Modul

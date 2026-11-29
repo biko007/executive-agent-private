@@ -577,6 +577,39 @@ export async function fetchMedia(token: string, igId: string, force = false): Pr
   return items;
 }
 
+// ── Täglicher lesender Abruf (Owner-Auftrag 29.11.2026, Teil C) ─────────────
+/* Bisher wurden Insights und Beiträge nur auf einen Telegram-Befehl hin geholt; die
+   Zwischenspeicher im Dashboard standen deshalb seit Mai/Juni still, ohne dass etwas
+   meldete. Jetzt holt der Health-Monitor sie höchstens alle 20 h (nur GET, kein Post)
+   und schreibt Erfolg/Fehler nach abruf-stand.json. Daraus liest
+   src/shared/lebenszeichen den Zustand „läuft/gestört“. */
+export const ABRUF_STAND_FILE = path.join(INSTA_DIR, 'abruf-stand.json');
+const ABRUF_ABSTAND_MS = 20 * 60 * 60 * 1000;
+
+export async function taeglicherAbruf(now = Date.now()): Promise<{ status: 'ok' | 'fehler' | 'uebersprungen'; fehler?: string }> {
+  let stand: { letzterVersuch?: string; letzterErfolg?: string | null; letzterFehler?: string | null } = {};
+  try { stand = JSON.parse(fs.readFileSync(ABRUF_STAND_FILE, 'utf-8')); } catch { /* erster Lauf */ }
+  if (stand.letzterVersuch && now - Date.parse(stand.letzterVersuch) < ABRUF_ABSTAND_MS) return { status: 'uebersprungen' };
+  stand.letzterVersuch = new Date(now).toISOString();
+  let ergebnis: { status: 'ok' | 'fehler'; fehler?: string };
+  try {
+    const t = await loadTokensAsync();
+    if (!t?.access_token) throw new Error('kein aktives Token in insta_tokens');
+    if (!t.ig_business_id) throw new Error('INSTAGRAM_BUSINESS_ID fehlt');
+    await fetchInsights(t.access_token, t.ig_business_id, true);
+    await fetchMedia(t.access_token, t.ig_business_id, true);
+    stand.letzterErfolg = new Date(now).toISOString();
+    stand.letzterFehler = null;
+    ergebnis = { status: 'ok' };
+  } catch (e: any) {
+    stand.letzterFehler = String(e?.message ?? e).slice(0, 300);
+    ergebnis = { status: 'fehler', fehler: stand.letzterFehler };
+  }
+  fs.mkdirSync(INSTA_DIR, { recursive: true });
+  fs.writeFileSync(ABRUF_STAND_FILE, JSON.stringify(stand, null, 2), 'utf-8');
+  return ergebnis;
+}
+
 // ── Drafts (DB-backed) ──────────────────────────────────────────────────────
 
 function rowToDraft(row: any): InstaDraft {

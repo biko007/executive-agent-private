@@ -8,7 +8,7 @@
  * Location staleness: proactive alert when latest location_events.recorded_at > 12h
  */
 import { query } from '../../shared/db/index.js';
-import { tradingPausiert } from '../../shared/trading-pause/index.js';
+import { pruefeDienste, pruefeIntegrationen, standardZugriff, type Befund } from '../../shared/lebenszeichen/index.js';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -48,12 +48,7 @@ export const LOCATION_STALE_THRESHOLD_MS = 12 * 60 * 60 * 1000;
 /** Re-alert interval while location remains stale (24h) */
 export const LOCATION_STALE_RENAG_MS = 24 * 60 * 60 * 1000;
 
-const SERVICES: ServiceEntry[] = [
-  { name: 'Core', url: 'http://127.0.0.1:18789/health' },
-  { name: 'Dashboard', url: 'http://127.0.0.1:18800/health' },
-  { name: 'Trading', url: 'http://127.0.0.1:18793/health' },
-  { name: 'n8n', url: 'http://127.0.0.1:5678/healthz' },
-];
+/* Dienstliste seit 29.11.2026 in src/shared/lebenszeichen (DIENSTE). */
 
 // ── Alert Throttling ───────────────────────────────────────────────────────
 
@@ -158,17 +153,6 @@ async function persistState(state: ServiceState): Promise<void> {
 
 // ── HTTP Health Check ──────────────────────────────────────────────────────
 
-async function checkService(url: string): Promise<boolean> {
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-    const res = await fetch(url, { signal: controller.signal });
-    clearTimeout(timer);
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
 
 // ── Time Formatting ────────────────────────────────────────────────────────
 
@@ -220,6 +204,8 @@ export class HealthMonitor {
   private lastTokenCheckDay = '';
   private sendTelegram: SendTelegramFn;
   private getChatId: GetChatIdFn;
+  /** Dienst-/Integrationsstörungen gehen an dev (Owner-Auftrag 29.11.2026); Owner nur bei Owner-Aktion */
+  private getDevChatId: GetChatIdFn;
   private logger: LoggerFn;
   private locationStale: boolean | null = null;
   private lastStaleAlertAt: number | null = null;
@@ -227,10 +213,12 @@ export class HealthMonitor {
   constructor(opts: {
     sendTelegram: SendTelegramFn;
     getChatId: GetChatIdFn;
+    getDevChatId?: GetChatIdFn;
     logger: LoggerFn;
   }) {
     this.sendTelegram = opts.sendTelegram;
     this.getChatId = opts.getChatId;
+    this.getDevChatId = opts.getDevChatId ?? opts.getChatId;
     this.logger = opts.logger;
   }
 
@@ -277,10 +265,25 @@ export class HealthMonitor {
   async pollAll(): Promise<void> {
     const now = new Date();
 
-    // Trading pausiert (Owner 29.11.2026): gestoppter Dienst ist kein Ausfall.
-    for (const svc of SERVICES.filter((s) => !(s.name === 'Trading' && tradingPausiert()))) {
-      const isUp = await checkService(svc.url);
-      const newStatus: 'up' | 'down' = isUp ? 'up' : 'down';
+    /* Seit 29.11.2026 alle Dienste und Integrationen aus src/shared/lebenszeichen (eine Quelle
+       mit Statusseite und Tagesprüfung). Pausierte Dienste (Trading) werden nicht überwacht. */
+    try {
+      const { instagramTaeglicherAbruf } = await import('../instagram/index.js');
+      const r = await instagramTaeglicherAbruf();
+      if (r.status === 'fehler') this.logger.warn(`[health-monitor] Instagram-Abruf fehlgeschlagen: ${r.fehler}`);
+    } catch (err: any) {
+      this.logger.error(`[health-monitor] Instagram-Abruf nicht ausführbar: ${err.message}`);
+    }
+    const zugriff = standardZugriff(query as any);
+    let befunde: Befund[] = [];
+    try {
+      befunde = [...await pruefeDienste(zugriff), ...await pruefeIntegrationen(zugriff)].filter((b) => b.status !== 'paused');
+    } catch (err: any) {
+      this.logger.error(`[health-monitor] Lebenszeichen nicht prüfbar: ${err.message}`);
+    }
+    for (const b of befunde) {
+      const svc = { name: b.art === 'integration' ? `Integration ${b.name}` : b.name };
+      const newStatus: 'up' | 'down' = b.status === 'up' ? 'up' : 'down';
       const prev = this.states.get(svc.name);
       const prevStatus = prev?.status ?? 'unknown';
 
@@ -304,8 +307,10 @@ export class HealthMonitor {
       }
 
       // State transition → alert
-      if (prevStatus !== 'unknown' && prevStatus !== newStatus) {
-        await this.sendAlert(svc.name, newStatus, prev?.downtimeStart ?? null);
+      /* Neuer Name ohne Vorzustand (Review 29.11.2026): eine erste Störung meldet sich einmal,
+         danach greift der gespeicherte Zustand – kein Alarm alle 5 min. */
+      if ((prevStatus !== 'unknown' && prevStatus !== newStatus) || (prevStatus === 'unknown' && newStatus === 'down')) {
+        await this.sendAlert(svc.name, newStatus, prev?.downtimeStart ?? null, newStatus === 'down' ? b : undefined);
       }
     }
 
@@ -317,8 +322,9 @@ export class HealthMonitor {
     service: string,
     newStatus: 'up' | 'down',
     prevDowntimeStart: Date | null,
+    befund?: Befund,
   ): Promise<void> {
-    const chatId = this.getChatId();
+    const chatId = this.getDevChatId();
     if (!chatId) return;
 
     const event = newStatus === 'down' ? 'down' : 'up';
@@ -329,7 +335,14 @@ export class HealthMonitor {
 
     let text: string;
     if (newStatus === 'down') {
-      text = `🔴 ${service} DOWN since ${berlinTime()}`;
+      text = `🔴 ${service} gestört seit ${berlinTime()}${befund ? ` – ${befund.detail}` : ''}`;
+      /* Fehlt die dev-Bindung, landet alles bei operativ: dann die Anleitung gleich mitschicken. */
+      if (befund?.ownerAktion && this.getChatId() === chatId) text += `\nIhre Aktion: ${befund.ownerAktion}`;
+      /* Owner nur, wenn er handeln muss (Zugang neu verbinden), mit Anleitung. */
+      const owner = this.getChatId();
+      if (befund?.ownerAktion && owner && owner !== chatId) {
+        await this.sendTelegram(owner, `⚠️ ${befund.name} gestört – Ihre Aktion: ${befund.ownerAktion}`).catch(() => false);
+      }
     } else {
       const downtimeMs = prevDowntimeStart
         ? Date.now() - prevDowntimeStart.getTime()

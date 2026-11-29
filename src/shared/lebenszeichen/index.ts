@@ -1,0 +1,238 @@
+/**
+ * Lebenszeichen aller Dienste und Integrationen – EINE Quelle für Statusseite,
+ * Zustandsprüfung (Health-Monitor), Tagesprüfung und „Jetzt handeln“.
+ *
+ * ANLASS (Owner-Auftrag 29.11.2026 12:06, Teil A und C): Die Statusseite zeigte
+ * Core, Dashboard, Trading und n8n als „unbekannt“ mit gespeicherten Zuständen
+ * vom Mai bis Oktober; nur Postgres und IB Gateway wurden live geprüft.
+ * Instagram war monatelang ohne Abruf, ohne dass etwas meldete.
+ *
+ * REGELN:
+ *   - Jeder Dienst wird live geprüft: systemd-Unit aktiv UND (falls vorhanden)
+ *     HTTP-Antwort. Zustand nur up (läuft) | down (gestört) | paused (pausiert).
+ *     Eine Prüfung, die selbst scheitert, ist „gestört“ – nie „unbekannt“.
+ *   - Jede Integration hat ein letztes erfolgreiches Lebenszeichen aus ihrer
+ *     eigenen Ablage (Stand-Datei, Token-Tabelle, Lauftabelle). Älter als
+ *     `maxTage` oder keines → gestört. Owner-Aktion nur, wenn ein Zugang neu
+ *     verbunden werden muss (Fehlertext nach Anmeldung/Token), mit Anleitung.
+ *
+ * Reine Funktionen mit eingereichtem Zugriff – testbar ohne Netz und DB.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { tradingPausiert, TRADING_PAUSE_TEXT } from '../trading-pause/index.js';
+
+export type Zustand = 'up' | 'down' | 'paused';
+
+export interface Befund {
+  name: string;
+  art: 'dienst' | 'integration';
+  status: Zustand;
+  /** Klartext: „läuft“, „Unit nicht aktiv“, „letzter Erfolg vor 5 Tagen“ … */
+  detail: string;
+  /** ISO-Zeit des letzten Erfolgs (Dienst: jetzt, wenn er läuft) */
+  letzterErfolg: string | null;
+  /** nur wenn der Owner handeln muss: was genau zu tun ist */
+  ownerAktion?: string;
+}
+
+export interface Zugriff {
+  unitAktiv(unit: string, system: boolean): Promise<boolean>;
+  http(url: string): Promise<{ ok: boolean; json?: any }>;
+  dbOk(): Promise<boolean>;
+  query(sql: string, params?: unknown[]): Promise<any[]>;
+  leseJson(pfad: string): any | null;
+  jetzt?: Date;
+  pausiert?: boolean;
+}
+
+/* ── Dienste ─────────────────────────────────────────────────────────────── */
+
+interface DienstDef {
+  name: string;
+  unit?: string;
+  /** System-Unit statt User-Unit */
+  system?: boolean;
+  url?: string;
+  db?: boolean;
+  /** zur Trading-Pause gehörig */
+  trading?: boolean;
+  /** HTTP-Antwort muss `connected: true` enthalten */
+  verbunden?: boolean;
+}
+
+export const DIENSTE: DienstDef[] = [
+  { name: 'Core', unit: 'openclaw-gateway.service', url: 'http://127.0.0.1:18789/health' },
+  { name: 'Dashboard', unit: 'openclaw-dashboard.service', url: 'http://127.0.0.1:18800/health' },
+  { name: 'Banking FinTS', unit: 'openclaw-banking-fints.service', url: 'http://127.0.0.1:18794/health' },
+  { name: 'PDF-Worker', unit: 'openclaw-pdf-worker.service' },
+  { name: 'n8n', unit: 'n8n.service', system: true, url: 'http://127.0.0.1:5678/healthz' },
+  { name: 'Postgres', db: true },
+  { name: 'Trading', unit: 'openclaw-trading.service', url: 'http://127.0.0.1:18793/health', trading: true },
+  { name: 'IB Gateway', unit: 'ibgateway.service', url: 'http://127.0.0.1:18793/health', trading: true, verbunden: true },
+];
+
+async function pruefeDienst(d: DienstDef, z: Zugriff, jetztIso: string): Promise<Befund> {
+  const basis = { name: d.name, art: 'dienst' as const };
+  if (d.trading && z.pausiert) return { ...basis, status: 'paused', detail: TRADING_PAUSE_TEXT, letzterErfolg: null };
+  try {
+    if (d.db) {
+      return (await z.dbOk())
+        ? { ...basis, status: 'up', detail: 'läuft (SELECT 1)', letzterErfolg: jetztIso }
+        : { ...basis, status: 'down', detail: 'Datenbank antwortet nicht', letzterErfolg: null };
+    }
+    if (d.unit && !(await z.unitAktiv(d.unit, !!d.system))) {
+      return { ...basis, status: 'down', detail: `Unit ${d.unit} nicht aktiv`, letzterErfolg: null };
+    }
+    if (d.url) {
+      const r = await z.http(d.url);
+      if (!r.ok) return { ...basis, status: 'down', detail: 'Unit aktiv, aber keine HTTP-Antwort', letzterErfolg: null };
+      if (d.verbunden && r.json?.connected !== true) {
+        return { ...basis, status: 'down', detail: 'Dienst antwortet, Verbindung zum Broker fehlt', letzterErfolg: null };
+      }
+    }
+    return { ...basis, status: 'up', detail: d.url ? 'läuft (Unit aktiv, HTTP ok)' : 'läuft (Unit aktiv)', letzterErfolg: jetztIso };
+  } catch (e: any) {
+    return { ...basis, status: 'down', detail: `Prüfung fehlgeschlagen: ${String(e?.message ?? e).slice(0, 100)}`, letzterErfolg: null };
+  }
+}
+
+export async function pruefeDienste(z: Zugriff): Promise<Befund[]> {
+  const jetztIso = (z.jetzt ?? new Date()).toISOString();
+  return Promise.all(DIENSTE.map((d) => pruefeDienst(d, z, jetztIso)));
+}
+
+/* ── Integrationen ───────────────────────────────────────────────────────── */
+
+const ARTEFAKTE = path.join(process.env.HOME || '/root', '.openclaw/workspace/artifacts/personal');
+export const INSTAGRAM_ABRUF_STAND = path.join(ARTEFAKTE, 'instagram/abruf-stand.json');
+
+/** Owner-Vorschlag 29.11.2026: 3 Tage. FinTS läuft nur montags, daher 8. */
+export const STANDARD_MAX_TAGE = 3;
+
+/** Fehlertexte, die auf einen abgelaufenen oder entzogenen Zugang deuten. */
+const ZUGANG_FEHLER = /401|403|invalid_grant|invalid.token|expired|abgelaufen|unauthori[sz]ed|OAuthException|token/i;
+
+interface IntegrationDef {
+  name: string;
+  maxTage: number;
+  /** letzter Erfolg (ISO) und – falls bekannt – letzter Fehlertext */
+  lebenszeichen(z: Zugriff): Promise<{ erfolg: string | null; fehler?: string | null }>;
+  /** Anleitung, wenn der Zugang neu verbunden werden muss */
+  anleitung: string;
+}
+
+const isoVon = (v: unknown): string | null => {
+  if (v === null || v === undefined || v === '') return null;
+  const d = typeof v === 'number' ? new Date(v) : new Date(String(v));
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+};
+
+export const INTEGRATIONEN: IntegrationDef[] = [
+  {
+    name: 'Instagram', maxTage: STANDARD_MAX_TAGE,
+    lebenszeichen: async (z) => {
+      const s = z.leseJson(INSTAGRAM_ABRUF_STAND);
+      const cache = z.leseJson(path.join(ARTEFAKTE, 'instagram/insights-cache.json'));
+      return { erfolg: isoVon(s?.letzterErfolg) ?? isoVon(cache?.fetched_at), fehler: s?.letzterFehler ?? null };
+    },
+    anleitung: 'Instagram-Zugang neu verbinden: im Meta-Entwicklerportal (App „Hans_Dampf Social API“) ein neues Nutzer-Token mit den bisherigen Rechten erzeugen und cc geben; cc trägt es ein.',
+  },
+  {
+    name: 'Withings', maxTage: STANDARD_MAX_TAGE,
+    lebenszeichen: async (z) => {
+      const [r] = await z.query(`SELECT last_sync, last_sync_error FROM health_withings_tokens WHERE active = true ORDER BY last_sync DESC NULLS LAST LIMIT 1`);
+      return { erfolg: isoVon(r?.last_sync), fehler: r?.last_sync_error ?? null };
+    },
+    anleitung: 'Withings neu verbinden: in Telegram /withingsauth senden, den Link öffnen und mit dem Withings-Konto anmelden.',
+  },
+  {
+    name: 'Oura', maxTage: STANDARD_MAX_TAGE,
+    lebenszeichen: async (z) => {
+      const [r] = await z.query(`SELECT last_sync, last_sync_error FROM health_oura_tokens WHERE active = true ORDER BY last_sync DESC NULLS LAST LIMIT 1`);
+      return { erfolg: isoVon(r?.last_sync), fehler: r?.last_sync_error ?? null };
+    },
+    anleitung: 'Oura neu verbinden: in Telegram /ouraauth senden, den Link öffnen und mit dem Oura-Konto anmelden.',
+  },
+  {
+    name: 'Dropbox', maxTage: STANDARD_MAX_TAGE,
+    lebenszeichen: async (z) => ({ erfolg: isoVon(z.leseJson(path.join(ARTEFAKTE, 'doc-register/stand.json'))?.quellen?.dropbox?.letzterLauf) }),
+    anleitung: 'Dropbox-Zugang neu verbinden lassen: cc beauftragen („Dropbox-Token erneuern“), dafür einmal in Dropbox anmelden.',
+  },
+  {
+    name: 'Microsoft 365 (Graph)', maxTage: STANDARD_MAX_TAGE,
+    lebenszeichen: async (z) => ({ erfolg: isoVon(z.leseJson(path.join(ARTEFAKTE, 'mail-register/stunde-stand.json'))?.letzterLauf?.m365) }),
+    anleitung: 'Im Entra Admin Center das Client-Secret der App „bikosOpenClaw2“ prüfen und bei Ablauf ein neues erzeugen; cc trägt es ein.',
+  },
+  {
+    name: 'Yahoo', maxTage: STANDARD_MAX_TAGE,
+    lebenszeichen: async (z) => ({ erfolg: isoVon(z.leseJson(path.join(ARTEFAKTE, 'mail-register/stunde-stand.json'))?.letzterLauf?.yahoo) }),
+    anleitung: 'Bei Yahoo (Kontosicherheit) ein neues App-Passwort erzeugen und cc geben; cc trägt es ein.',
+  },
+  {
+    name: 'FinTS (Banking)', maxTage: 8,
+    lebenszeichen: async (z) => {
+      const [r] = await z.query(`SELECT max(finished_at) AS erfolg FROM banking_sync_runs WHERE status LIKE 'SUCCESS%'`);
+      const [f] = await z.query(`SELECT error_message FROM banking_sync_runs WHERE status = 'IMPORT_FAILED' ORDER BY started_at DESC LIMIT 1`);
+      return { erfolg: isoVon(r?.erfolg), fehler: f?.error_message ?? null };
+    },
+    anleitung: 'Im Dashboard Reiter „Banking“ → „Bank verbinden“ und den Abruf mit TAN bestätigen.',
+  },
+];
+
+const TAG_MS = 86_400_000;
+
+export async function pruefeIntegrationen(z: Zugriff): Promise<Befund[]> {
+  const jetzt = z.jetzt ?? new Date();
+  const out: Befund[] = [];
+  for (const i of INTEGRATIONEN) {
+    const basis = { name: i.name, art: 'integration' as const };
+    try {
+      const { erfolg, fehler } = await i.lebenszeichen(z);
+      const alterTage = erfolg ? (jetzt.getTime() - new Date(erfolg).getTime()) / TAG_MS : null;
+      if (alterTage !== null && alterTage <= i.maxTage) {
+        out.push({ ...basis, status: 'up', detail: `letzter Erfolg vor ${alterText(alterTage)}`, letzterErfolg: erfolg });
+        continue;
+      }
+      const zugang = !!fehler && ZUGANG_FEHLER.test(String(fehler));
+      out.push({
+        ...basis, status: 'down', letzterErfolg: erfolg,
+        detail: (erfolg ? `seit ${alterText(alterTage!)} kein erfolgreicher Abruf (Grenze ${i.maxTage} Tage)` : 'noch nie ein erfolgreicher Abruf erfasst')
+          + (fehler ? ` · letzter Fehler: ${String(fehler).slice(0, 120)}` : ''),
+        ...(zugang ? { ownerAktion: i.anleitung } : {}),
+      });
+    } catch (e: any) {
+      out.push({ ...basis, status: 'down', detail: `Prüfung fehlgeschlagen: ${String(e?.message ?? e).slice(0, 100)}`, letzterErfolg: null });
+    }
+  }
+  return out;
+}
+
+function alterText(tage: number): string {
+  if (tage < 1 / 24) return `${Math.max(1, Math.round(tage * 1440))} min`;
+  if (tage < 1) return `${Math.round(tage * 24)} h`;
+  return `${Math.round(tage)} Tag${Math.round(tage) === 1 ? '' : 'en'}`;
+}
+
+/* ── Standardzugriff (Produktion) ────────────────────────────────────────── */
+
+export function standardZugriff(query: (sql: string, params?: unknown[]) => Promise<{ rows: any[] }>): Zugriff {
+  return {
+    unitAktiv: (unit, system) => new Promise((ok) => {
+      execFile('systemctl', [...(system ? [] : ['--user']), 'is-active', unit], { timeout: 5000 },
+        (_e, stdout) => ok(String(stdout).trim() === 'active'));
+    }),
+    http: async (url) => {
+      try {
+        const r = await fetch(url, { signal: AbortSignal.timeout(4000) });
+        const json = await r.json().catch(() => undefined);
+        return { ok: r.ok, json };
+      } catch { return { ok: false }; }
+    },
+    dbOk: async () => { try { await query('SELECT 1'); return true; } catch { return false; } },
+    query: async (sql, params) => (await query(sql, params)).rows,
+    leseJson: (p) => { try { return JSON.parse(fs.readFileSync(p, 'utf-8')); } catch { return null; } },
+    pausiert: tradingPausiert(),
+  };
+}
