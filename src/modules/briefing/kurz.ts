@@ -474,62 +474,7 @@ export const CAPTION_MAX = 1024;
  * nicht gegen die 1024 Zeichen zählen. Nur Adressen des eigenen Dashboards.
  */
 export function bildunterschrift(html: string): string {
-  return linksAlsKnoepfe(html).html;
-}
-
-/* ── Knöpfe statt Textlinks (Owner 01.12.2026 08:13) ─────────────────────────
-   „→ öffnen" als Textlink in der Bildunterschrift war auf Telegram iOS nicht
-   antippbar. Inline-Knöpfe unter dem Foto sind auf allen Geräten klickbar und
-   zählen nicht zu den 1024 Zeichen. Deshalb fallen die Pfeil-Links aus dem
-   Text heraus und werden zu Knöpfen (höchstens 2 Reihen à 3). */
-
-export interface LinkKnopf { text: string; url: string }
-export interface KnopfMarkup { inline_keyboard: LinkKnopf[][] }
-
-const DASHBOARD_LINK = /\s*→ (https:\/\/app\.bikobickel\.de\/dashboard\/[^\s<]*)/;
-export const KNOEPFE_PRO_REIHE = 3;
-export const KNOEPFE_MAX = 6;
-
-/** Beschriftung eines Knopfs aus dem Inhalt der Zeile (sonst aus dem Reiter). */
-export function knopfText(zeile: string, url: string): string {
-  if (/^Vollansicht/.test(zeile)) return 'Dashboard';
-  if (/NK:/.test(zeile)) return 'NK';
-  if (/ruhend/.test(zeile)) return 'Ruhend';
-  if (/Zuordnungsfrage/.test(zeile)) return 'Zuordnungsfragen';
-  if (/Snow/.test(zeile)) return 'Snow';
-  if (/tab=banking-connect/.test(url)) return 'Bank verbinden';
-  if (/tab=banking/.test(url)) return 'Banking';
-  if (/tab=calendar/.test(url)) return 'Kalender';
-  if (/tab=agents/.test(url)) return 'cc-Aufträge';
-  if (/tab=heute/.test(url)) return 'Heute';
-  return 'Dashboard';
-}
-
-/**
- * Zieht die Dashboard-Links („… → https://app.bikobickel.de/dashboard/…") aus
- * dem Text und liefert sie als Knöpfe. Die Zeile „Vollansicht →" entfällt ganz
- * (sie wird zum Knopf „Dashboard", immer zuletzt). Gleiche Beschriftung nur
- * einmal; fremde Links bleiben Text.
- */
-export function linksAlsKnoepfe(html: string): { html: string; markup: KnopfMarkup | null } {
-  const knoepfe: LinkKnopf[] = [];
-  let dashboard: LinkKnopf | null = null;
-  const zeilen: string[] = [];
-  for (const zeile of html.split('\n')) {
-    const m = zeile.match(DASHBOARD_LINK);
-    if (!m) { zeilen.push(zeile); continue; }
-    const text = knopfText(zeile, m[1]);
-    const knopf = { text, url: m[1].replace(/&amp;/g, '&') };
-    if (text === 'Dashboard') dashboard ??= knopf;
-    else if (!knoepfe.some((k) => k.text === text)) knoepfe.push(knopf);
-    if (!/^Vollansicht/.test(zeile)) zeilen.push(zeile.replace(DASHBOARD_LINK, ''));
-  }
-  /* Leerzeile vor der entfallenen Vollansicht nicht stehen lassen. */
-  while (zeilen.length && zeilen[zeilen.length - 1].trim() === '') zeilen.pop();
-  const alle = [...knoepfe.slice(0, KNOEPFE_MAX - (dashboard ? 1 : 0)), ...(dashboard ? [dashboard] : [])];
-  const reihen: LinkKnopf[][] = [];
-  for (let i = 0; i < alle.length; i += KNOEPFE_PRO_REIHE) reihen.push(alle.slice(i, i + KNOEPFE_PRO_REIHE));
-  return { html: zeilen.join('\n'), markup: reihen.length ? { inline_keyboard: reihen } : null };
+  return html.replace(/→ (https:\/\/app\.bikobickel\.de\/dashboard\/[^\s<]*)/g, (_m, url: string) => `<a href="${url.replace(/"/g, '&quot;')}">→ öffnen</a>`);
 }
 
 /** Sichtbare Länge eines Telegram-HTML-Texts in UTF-16-Einheiten (Tags zählen nicht, Entitäten als ein Zeichen). */

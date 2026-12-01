@@ -60,7 +60,7 @@ export {
   MORGEN_ZEILEN_ZIEL, ABEND_ZEILEN_ZIEL, DASHBOARD_URL, FRISTEN_URL, BANKING_URL,
   handelnZeile, handelnAbschnitt, zuordnungKurz, morgenKurzZeilen, abendKurzZeilen, ccHeuteZeilen,
   zeilenZahl, etappenAm, ccLoginKurz, istNkFrist, istInfoFrist, istCcFrist, NK_OBJEKTE,
-  handelnSchluessel, handelnFaellig, sonneMondZeile, wetterMorgenZeile, bildunterschrift, linksAlsKnoepfe, knopfText, KNOEPFE_MAX, sichtbareLaenge, CAPTION_MAX,
+  handelnSchluessel, handelnFaellig, sonneMondZeile, wetterMorgenZeile, bildunterschrift, sichtbareLaenge, CAPTION_MAX,
 } from './kurz.js';
 export type {
   KurzTermin, KurzEtappe, HandelnFrist, KurzWetter, MorgenKurzDaten, AbendKurzDaten,

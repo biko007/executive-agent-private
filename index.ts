@@ -621,7 +621,7 @@ export default function (api: any) {
    * + Briefingtext als EINE Nachricht). Die Unterschrift darf höchstens 1024
    * sichtbare Zeichen haben — das prüft der Aufrufer.
    */
-  async function sendTelegramPhotoHtml(chatId: string, photoPath: string, captionHtml: string, replyMarkup?: unknown): Promise<boolean> {
+  async function sendTelegramPhotoHtml(chatId: string, photoPath: string, captionHtml: string): Promise<boolean> {
     if (!telegramBotToken) return false;
     try {
       const form = new FormData();
@@ -629,13 +629,8 @@ export default function (api: any) {
       form.append('photo', new Blob([fs.readFileSync(photoPath)], { type: 'image/png' }), path.basename(photoPath));
       form.append('caption', captionHtml);
       form.append('parse_mode', 'HTML');
-      if (replyMarkup) form.append('reply_markup', JSON.stringify(replyMarkup));
       const res = await fetchWithTimeout(`https://api.telegram.org/bot${telegramBotToken}/sendPhoto`, { method: 'POST', body: form }, 30000);
-      if (!res.ok) {
-        api.logger.warn(`[briefing] sendPhoto HTTP ${res.status}: ${(await res.text().catch(() => '')).slice(0, 200)}`);
-        /* Lehnt Telegram die Knöpfe ab, zweiter Versuch ohne — das Briefing ist wichtiger als die Knöpfe. */
-        if (replyMarkup && res.status >= 400 && res.status < 500) return sendTelegramPhotoHtml(chatId, photoPath, captionHtml);
-      }
+      if (!res.ok) api.logger.warn(`[briefing] sendPhoto HTTP ${res.status}: ${(await res.text().catch(() => '')).slice(0, 200)}`);
       return res.ok;
     } catch (e: any) {
       api.logger.warn(`[briefing] sendPhoto fehlgeschlagen: ${e?.message}`);
@@ -4009,7 +4004,7 @@ export default function (api: any) {
         text, bild,
         ziel: path.join(os.homedir(), '.openclaw', 'workspace', 'artifacts', 'personal', 'briefing', `tageslicht-${art}-${datum}.png`),
         render: (a) => rendereTageslicht({ ...a, log: (t) => api.logger.warn(t) }),
-        sendeFoto: (png, unterschrift, knoepfe) => sendTelegramPhotoHtml(chatId, png, unterschrift, knoepfe ?? undefined),
+        sendeFoto: (png, unterschrift) => sendTelegramPhotoHtml(chatId, png, unterschrift),
         sendeText: async (html) => (await sendTelegramHtmlWithMarkup(chatId, html, undefined)).sent,
         log: (t) => api.logger.info(`${t} (${ARTNAME[art]})`),
       });

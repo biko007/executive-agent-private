@@ -285,7 +285,7 @@ describe('Hilfen', () => {
     ], { letzterCheck: '2026-11-16T12:45:00Z', unklar: 3 }, jetzt);
     expect(z[0]).toBe('🏦 Volksbank: Abruf fehlgeschlagen – 9050 Nachricht enthält Fehler → https://app.bikobickel.de/dashboard/?tab=banking-connect');
     expect(z[1]).toContain('Bank verbinden');
-    expect(z[2]).toBe('🏦 3 unklare Buchungen ab 25 € (Wochencheck) → https://app.bikobickel.de/dashboard/?tab=banking');
+    expect(z[2]).toBe('🏦 3 unklare Buchungen ab 25 € (Wochencheck) → Report Banking-Wochencheck');
     // Am übernächsten Tag nicht mehr
     expect(bankingHandlungZeilen([], { letzterCheck: '2026-11-16T12:45:00Z', unklar: 3 }, new Date('2026-11-18T06:00:00Z'))).toEqual([]);
   });

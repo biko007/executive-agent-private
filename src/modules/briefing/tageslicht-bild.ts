@@ -24,7 +24,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AstroDaten, OrtsZeitzone } from './ortszeit.js';
-import { linksAlsKnoepfe, sichtbareLaenge, CAPTION_MAX, type KnopfMarkup } from './kurz.js';
+import { bildunterschrift, sichtbareLaenge, CAPTION_MAX } from './kurz.js';
 
 /** Dashboard-Quellen (Geschwister-Repo im Workspace). */
 export const DASHBOARD_PUBLIC = path.join(os.homedir(), '.openclaw', 'workspace', '.openclaw', 'extensions', 'executive-dashboard', 'public');
@@ -133,20 +133,19 @@ export async function zustellenMitBild(p: {
   bild?: { kopf: string[]; jetztMin: number; zone: OrtsZeitzone | null };
   ziel: string;
   render: (a: { kopf: string[]; jetztMin: number; zone: OrtsZeitzone | null; ziel: string }) => Promise<string | null>;
-  /** Foto mit Unterschrift; Dashboard-Links kommen als Inline-Knöpfe (Owner 01.12.2026). */
-  sendeFoto: (png: string, unterschriftHtml: string, knoepfe: KnopfMarkup | null) => Promise<boolean>;
+  sendeFoto: (png: string, unterschriftHtml: string) => Promise<boolean>;
   sendeText: (html: string) => Promise<boolean>;
   log?: (t: string) => void;
 }): Promise<{ ok: boolean; weg: 'foto' | 'text'; grund?: string }> {
   let grund: string | undefined;
   if (p.bild) {
-    const { html: unterschrift, markup } = linksAlsKnoepfe(p.text);
+    const unterschrift = bildunterschrift(p.text);
     const laenge = sichtbareLaenge(unterschrift);
     if (laenge > CAPTION_MAX) grund = `Text ${laenge} Zeichen > ${CAPTION_MAX}`;
     else {
       const png = await p.render({ ...p.bild, ziel: p.ziel }).catch(() => null);
       if (!png) grund = 'Bild nicht gerendert';
-      else if (await p.sendeFoto(png, unterschrift, markup).catch(() => false)) return { ok: true, weg: 'foto' };
+      else if (await p.sendeFoto(png, unterschrift).catch(() => false)) return { ok: true, weg: 'foto' };
       else grund = 'Foto nicht zugestellt';
     }
     p.log?.(`[briefing] ohne Bild: ${grund}`);
