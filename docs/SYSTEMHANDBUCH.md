@@ -59,11 +59,11 @@ flowchart TB
   cc -->|Reports| bikosoc
   imac --> bikosoc
   bikosoc -->|Sicherung| storage
-  cc -->|Commits; Push nur Owner| gh
+  cc -->|Commits; grüne Pushes selbst, rote nach /arm| gh
   steuer -.->|Mail / Austausch| m365
 ```
 
-**Rollen.** Owner = Entscheider (Freigabewörter, `/arm`, Push). Claude-Chat = Konzept, Bewertung der Reports, Owner-Texte; vier Chats mit festen Zuständigkeiten (bikosoc, NK, Design, ADMIN). cc = Bau, Betrieb, Reports; läuft dauerhaft in tmux und pusht nie selbst. Hans_Dampf = Telegram-Gesicht des Systems (Briefing, Dringend, Knöpfe). Ab 28.11. zusätzlich Absender „Hans Dampf – Agent von Jürgen Bickel“ (bis 29.11. „Assistenz“) für Routine-Mails (Kapitel 7).
+**Rollen.** Owner = Entscheider (Freigabewörter, `/arm`, Push). Claude-Chat = Konzept, Bewertung der Reports, Owner-Texte; vier Chats mit festen Zuständigkeiten (bikosoc, NK, Design, ADMIN). cc = Bau, Betrieb, Reports; läuft dauerhaft in tmux; pusht grüne Commits nach Auftragsende selbst, rote erst nach `/arm` (ab 01.12.2026). Hans_Dampf = Telegram-Gesicht des Systems (Briefing, Dringend, Knöpfe). Ab 28.11. zusätzlich Absender „Hans Dampf – Agent von Jürgen Bickel“ (bis 29.11. „Assistenz“) für Routine-Mails (Kapitel 7).
 
 ---
 
@@ -176,7 +176,7 @@ sequenceDiagram
   end
 ```
 
-Wichtig: **Freigabewörter sind Textkonventionen.** Es gibt keinen Automaten, der auf „Freigabe Vorgang …“ etwas ausführt; der Chat gibt sie als Auftrag an cc weiter. Nur `/arm` (Rote Zone) ist technisch erzwungen. cc pusht nie; der Owner pusht per `ssh -t vps '…git push…'`.
+Wichtig: **Freigabewörter sind Textkonventionen.** Es gibt keinen Automaten, der auf „Freigabe Vorgang …“ etwas ausführt; der Chat gibt sie als Auftrag an cc weiter. Nur `/arm` (Rote Zone) ist technisch erzwungen. **Push (Owner-Entscheidung 01.12.2026 09:16 „Grüne Commits kann er selbst pushen.“):** cc pusht Commits ohne roten Pfad nach Abschluss eines Auftrags selbst (executive-agent, executive-dashboard, openclaw-banking-fints, danach Workspace-Zeiger); rote Pfade (Migrationen, Hooks, Secrets u. a. laut `red-zone.conf`) nur nach `/arm push` und Freigabeknopf des Owners. Der pre-push-Hook entscheidet, nicht cc.
 
 ### 4.2 Stundenlauf Neuheiten (Sekretariat)
 Postfächer (M365 juergen.bickel@, data@, hans.dampf@, **rechnung@** seit 29.11.; Yahoo; **Gmail** biko1001@ seit 29.11., aktiv nach Einrichtung) und Ablagen (SharePoint, OneDrive, Dropbox, iCloud-Spiegel) werden nur lesend erfasst → Vorfilter (Newsletter, Paketstatus; Gesundheitspost nie an die KI) → „zweites Netz“ (Bank, Versicherung, Behörde, Betrag immer melden) → KI-Bewertung mit `claude-sonnet-4-6`, Deckel 60 Aufrufe/Stunde → Verknüpfung zu Vorgängen mit Vorschlag a–f (Beleg ablegen + Buchung, Antwortentwurf, Frist, Fakten, Reklamation, Kenntnis) → Zustand in JSON unter `artifacts/personal/sekretariat/` → Report nach Dropbox; Telegram nur „⚠️ Dringend“ — seit der Telegram-Diät (29.11.2026) nur bei Frist ≤ 3 Tage oder Betrag ≥ 5.000 € **mit** Frist, je Vorgang **genau einmal** (Merker `sekretariat/dringend-gemeldet.json`; erneut nur bei neuer, näherer Frist); Beträge > 100.000 € aus der Extraktion gelten als unplausibel (kein Dringend, Zuordnungsfrage „Betrag prüfen“). Die Vorschläge erscheinen gesammelt als „Zuordnungsfragen“ im Briefing.
@@ -248,7 +248,7 @@ Eine Datenbank für alle Rechtsträger; Dokumente bleiben Dateien, die Datenbank
 |---|---|
 | Start/Stop/Logs | `systemctl --user …`, `journalctl --user -u …` (Kapitel 3) |
 | Deploy / Rückfall | `scripts/deploy.sh <dienst>`; Rückfall automatisch auf LAST_GOOD; Revert per `git revert` + Deploy |
-| Push | nur Owner: `ssh -t vps 'set -e; cd ~/.openclaw/workspace/.openclaw/extensions/executive-agent && git push origin master; cd ~/.openclaw/workspace && git push origin main'` |
+| Push | grün: cc selbst nach Auftragsende (`git -C <repo> push`, Submodule zuerst, dann Workspace-Zeiger); rot: erst nach `/arm push` + Freigabeknopf in Telegram (`scripts/arm-vormerken.ts` meldet an). Report-Zeile `Push: erledigt (Commits …)` bzw. `Push: wartet auf /arm (roter Pfad: …)` |
 | cc-Sitzungen | tmux `bikosoc`, `admin`, `design`, `HDCC`; Start `~/bin/start-all-sessions.sh`; Aufträge nur über Inbox-Dateien; eigene Zustellung nur für Präfix `design-` (Sitzung design) und `prompt-admin-` (Sitzung admin), alles andere – auch `nk-` – geht an die Sitzung bikosoc |
 | Zugänge | Hauptdatei `~/.config/openclaw/env` (Telegram, M365, Dropbox, Yahoo, Gmail `GMAIL_USER`/`GMAIL_APP_PASSWORD` (App-Passwort, Owner trägt es selbst ein: `bash scripts/secret-setzen.sh <SCHLÜSSEL>` – Eingabe ohne Echo, Sicherung `env.bak-secret-*`, Rechte 600, Gateway-Neustart), Postgres, Borg, Banking, IBKR, Withings/Oura, Anthropic/OpenAI); 1Password-Service-Account für Timer-Token; Bank-PINs AES-256 in der DB. Inventar vollständig im Faktenreport §7. |
 | Ablaufdaten | Codex-Login (Agentenkern) **alle ~10 Tage** erneuern: `ssh -t vps 'bash -lc "codex login --device-auth"'` (zuletzt 28.11., erwartet bis ~08.12.); Claude-Code-Token bis 25.10.2027; TLS automatisch (certbot); Instagram-Token ≤ 60 Tage manuell; M365-Client-Secret-Ablauf unbekannt *(nicht verifiziert)* |
@@ -264,7 +264,7 @@ Kennzeichnung: **[T]** technisch erzwungen · **[A]** Arbeitsregel (nur durch Di
 
 | Regel | Inhalt | Stand |
 |---|---|---|
-| Rote Zone / `/arm` | Push, Migrationen, Hooks, Secrets nur nach `/arm` durch den gebundenen Owner (900 s, einmalig); harte Sperren für `rm -rf`, `DROP`, `TRUNCATE`, `git push --force` u. a. | **[T]** Hook `deny-destructive.sh` + `red-zone.conf` |
+| Rote Zone / `/arm` | Push roter Pfade, Migrationen, Hooks, Secrets nur nach `/arm` durch den gebundenen Owner (900 s, einmalig); harte Sperren für `rm -rf`, `DROP`, `TRUNCATE`, `git push --force` u. a. | **[T]** Hook `deny-destructive.sh` + `red-zone.conf` |
 | C2 DB-Schreiben | nur mit Freigabewort, vorher Dump, Rückweg im Report | **[A]**; im Dashboard-API zweistufiges Freigabe-Gate mit Tokens **[T]** |
 | Freigabewörter | `Freigabe Vorgang <Kurz>`, `Freigabe Mail …`, `go bikosoc <report>` – Chat gibt sie als Auftrag an cc | **[A]** |
 | Mails nie senden (§0g) | cc und Chat erzeugen nur Entwürfe; der Owner sendet | **[A]**; Stundenlauf und Briefing lesen technisch nur **[T]**; `/draftsend` im Gateway kann technisch senden – **Abweichung** |
@@ -317,6 +317,7 @@ Kennzeichnung: **[T]** technisch erzwungen · **[A]** Arbeitsregel (nur durch Di
 | 29.11.2026 | Bereich Familie: Volksbank-Fremdkonten getrennt mitgeführt (eigene Ablage statt `banking_transactions`, Konten bleiben archiviert mit `account_type 'familie'`), Reiter „Familie“, Monatszeile im Abendbriefing am 1., Hinweise als Sekretariat-Vorgänge | Owner-Auftrag 18:13; Auswertungen lesen `banking_transactions` teils ohne Kontofilter — getrennte Ablage schließt Vermischung konstruktiv aus |
 | 29.11.2026 | Banking-Reiter nach Kontoinhaber gruppiert (je Bank Zwischenüberschrift und Zwischensumme, Darlehen am Gruppenende und nicht in der Summe, unten eine Zeile je Inhaber über alle Banken). Inhaber = `banking_accounts.owner_name`; der Sidecar liefert ihn beim „Bank verbinden“ aus den UPD (HIUPD) und füllt **nur leere** Felder (Audit `account.owner_from_fints`), ohne Inhaber Gruppe „Zuordnung offen“ | Owner-Auftrag 19:36; Inhaber nie aus Bezeichnung raten — einzige Ableitung: Inhaber Jürgen Bickel + Mietkonto/Immobilien/Stromkonto → „Jürgen Bickel – Immobilien“ |
 | 29.11.2026 | Telegram-Diät: Dringend je Vorgang einmal (Merker) und nur echt; Abend = Delta; „Jetzt handeln“-Punkte ruhen nach 3 Briefings (Gedächtnis `briefing/telegram-diaet.json`); Zuordnungsfragen nur Zähler; Banking eine Zeile je Bank; Tageslicht-Karte des Dashboards als Telegram-Foto mit Briefing als Bildunterschrift (gleiche Komponente, headless) | Owner-Befund 29.11.: 16 Bot-Nachrichten an einem Tag (7 Dringend mit Wiederholungen und Fehlalarmen, 6 Banking à ~20 Zeilen, Morgen und Abend mit identischer Liste); Freigabe 22:05, Zielwert ≤ 4/Tag |
+| 01.12.2026 | cc pusht grüne Commits selbst (alle vier Repos); Rote Zone unverändert nur nach `/arm push` + Freigabeknopf; Report-Zeile „Push:“ statt Push-Anleitung an den Owner | Owner 09:16: „Grüne Commits kann er selbst pushen.“ — `/arm` war für grüne Commits ein Durchwink-Schritt; nicht gepushte Commits sind ungesichert (Risiko 5) |
 | 01.12.2026 | Global Snow Monitor als integriertes Modul `snow` (eigene Tabellen `snow_*`, eigener Timer, Reiter „Snow Monitor“) statt eigenständiger Anwendung; nur freie Quellen mit API (Open-Meteo ECMWF/GFS/ICON, ERA5, SNOTEL, SLF, JMA, EAWS, avalanche.org, Avalanche Canada, NOAA CPC), kein Auslesen von Webseiten; Bewertung deterministisch, KI nur optionale Einordnung; Snow Briefing standardmäßig als Zeile im Morgenbriefing, Powder Alerts als eigene Nachricht (max. 2/Tag) | Owner-Auftrag 30.11.2026; einfachste robuste Lösung ohne neue Infrastruktur und ohne laufende Kosten; Telegram-Diät |
 | 29.11.2026 | Abweichender Kontoinhaber laut Bank wird gemeldet statt überschrieben: `banking/inhaber.ts` vergleicht beim „Bank verbinden“ den Bankwert mit dem gespeicherten Inhaber (Schreibweise normalisiert, auch KSK „Nachname / Vorname“), Ablage `artifacts/personal/banking-inhaber/abweichungen.json`, Audit `account.owner_mismatch`, Abschnitt 8 im Banking-Wochencheck, je Abweichung einmal; PATCH Inhaber = bestätigt bzw. behoben | Owner-Freigabe 20:09 „go Inhaberabweichung melden“; kein Schema-Umbau |
 

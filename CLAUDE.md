@@ -173,6 +173,11 @@ cc committet lokal, schreibt Report, **STOPPT vor Push/Deploy/Restart**. Owner p
 
 ### Push-Regel (kanonisch — ersetzt alle früheren Push-Sätze)
 
+- **Grüne Commits pusht cc selbst (Owner-Entscheidung 01.12.2026 09:16: „Grüne Commits kann er selbst pushen.“):**
+  nach Abschluss eines Auftrags alle betroffenen Repos (executive-agent, executive-dashboard,
+  openclaw-banking-fints, danach Workspace-Zeiger) mit `git -C <absoluter Pfad> push`, ohne
+  Owner-Aktion. Grün = der pre-push-Hook findet keinen roten Pfad. Gilt für AUTO; REVIEW stoppt
+  weiterhin vor Push.
 - Nur tatsächlich geänderte Repos committen — nie pauschal alle drei
 - Push-Reihenfolge: Submodule zuerst → dann Parent-Pointer
 - **Red-Zone-Pfade** brauchen zusätzlich `/arm` im Chat Hans_Dampf — one-shot, Owner-only.
@@ -286,6 +291,8 @@ aller betroffenen Repos prüfen. DONE nur bei vollständigen Gates; sonst PARTIA
 - Als `sensitive` markierte Reports/Plans: Watcher lädt NICHT nach Dropbox hoch
 
 **Pflichtzeilen in jedem Report (ab 2026-10-10):**
+- `Push:` (ab 01.12.2026) — `erledigt (Commits <sha>, …)` oder `wartet auf /arm (roter Pfad: <pfad>)`.
+  Keine Push-Anleitung an den Owner; „/arm senden“ ist nur bei rotem Pfad eine Owner-Aktion.
 - `Rote Zone berührt: ja/nein (Pfade)` — bei `ja` die konkreten Pfade nennen und sagen,
   ob `/arm` nötig war oder noch ist. Bei `nein` genügt das Wort.
 - `Rückweg:` — der konkrete Befehl, mit dem die Änderung zurückgenommen wird

@@ -1151,6 +1151,8 @@ aufgerufen wird, wird von den roten Befehlen **nicht** erkannt. Deshalb sind die
 selbst rot (`scripts/migrate-*.ts`, `scripts/rollback-*.ts`): die Prüfung greift dann beim
 Push der Datei, nicht bei ihrem Aufruf.
 
+**Push (ab 01.12.2026):** grüne Commits pusht cc nach Auftragsende selbst; rote nur nach `/arm push`. Reportzeile `Push: erledigt (Commits …)` bzw. `Push: wartet auf /arm (roter Pfad: …)`.
+
 **Reportpflicht:** Jeder Report trägt die Zeile `Rote Zone berührt: ja/nein (Pfade)` und einen
 `Rückweg:` (CLAUDE.md §7).
 
