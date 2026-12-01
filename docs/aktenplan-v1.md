@@ -35,6 +35,10 @@ Ablage: SharePoint-Site „bikolino GmbH“ (`/sites/dms`), Bibliothek „Dokume
 
 Feste Kürzel des Owners: JB, MG24, L19, N24, ZZ5, S28, D4, D37, I83, YY. Vorschläge bis zur Bestätigung: MG22, MX, 911, SH, BuS, IHK, KSK, LKH.
 
+- **YY** = „keinem Projekt zuzuordnen“ (objektübergreifend oder privat ohne Projekt). Ablage unter `8_Jürgen Bickel privat`, Sachgruppe nach Inhalt. Ausnahme: Dateien im Monatsstapel einer Gesellschaft (`Scans/Austausch_SP/Buchhaltung …`) bleiben dort.
+- **D37** = Haus in Tuttlingen, das nicht dem Owner gehört; er verwaltet und unterstützt es. Wird als Projektkürzel geführt. Einen Ebene-1-Ordner gibt es nicht; er wird erst bei Bedarf nach Owner-Freigabe angelegt.
+- Quelle: Owner-Nachtrag 29.11.2026 00:00. Die Liste ist nicht abschließend.
+
 ## Kontexte (Owner-Angaben 01.12.2026)
 
 | Kontext | Bedeutung | Zuordnung |
