@@ -62,6 +62,12 @@ export interface Vorgang {
   kurz?: string;
   titel: string;
   objekt: string | null;
+  /**
+   * Gesellschaft/Owner ohne Objekt (z. B. „bikolino“; Owner 01.12.2026). Gesetzt nur per
+   * Korrektur: Dann bleibt `objekt` leer und wird nicht mehr automatisch gefüllt —
+   * die Objektzuordnung entscheidet die Buchhaltung.
+   */
+  mandant?: string;
   /** `wartet`: auf den Owner (z. B. Termin), Grund in `wartetAuf`; `erledigt`: Verweis in `verweis`. */
   status: 'offen' | 'wartet' | 'freigegeben' | 'erledigt' | 'abgelegt';
   wartetAuf?: string;
@@ -129,6 +135,9 @@ export interface LaufErgebnis {
   einzeln: ElementStand[];
   tokensEin: number;
   tokensAus: number;
+  /** Davon aus dem Prompt-Cache gelesen (in `tokensEin` enthalten). */
+  cacheLesen?: number;
+  cacheSchreiben?: number;
   kostenUsd: number;
   /** Lücke in der Statuskette oder KI-Fehler → Alarm. */
   alarm: string[];
@@ -163,7 +172,7 @@ export function vorgangsListe(s: Speicher, jetzt: Date): string[] {
   return s.vorgaenge.filter((v) => v.aktualisiert >= grenze && v.status !== 'abgelegt').map((v) => {
     const el = v.elemente.slice(-4).map((k) => s.elemente[k]).filter(Boolean)
       .map((e) => `${e.datum.slice(0, 10)} ${e.typ === 'mail' ? 'Mail' : 'Dok'} „${e.titel.slice(0, 60)}"`).join('; ');
-    return `${v.kennung} | ${v.kurz ?? '–'} | ${v.titel} | ${v.objekt ?? '–'} | ${el}`;
+    return `${v.kennung} | ${v.kurz ?? '–'} | ${v.titel} | ${v.objekt ?? (v.mandant ? `Mandant ${v.mandant}` : '–')} | ${el}`;
   });
 }
 
@@ -233,8 +242,11 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
   const log = d.log ?? (() => {});
   const s = ladeSpeicher(d.zustand);
   const z: Zaehler = { erfasst: 0, vorgefiltert: 0, bewertet: 0, abgelegtKi: 0, vorschlag: 0, netzEinzeln: 0, wartet: 0, fehler: 0 };
-  const ergebnis: LaufErgebnis = { zaehler: z, vorgaenge: [], einzeln: [], tokensEin: 0, tokensAus: 0, kostenUsd: 0, alarm: [], elemente: [] };
+  const ergebnis: LaufErgebnis = { zaehler: z, vorgaenge: [], einzeln: [], tokensEin: 0, tokensAus: 0, cacheLesen: 0, cacheSchreiben: 0, kostenUsd: 0, alarm: [], elemente: [] };
   const beruehrt = new Set<string>();
+  const laufKosten = () => kostenUsd(ergebnis.tokensEin, ergebnis.tokensAus, ergebnis.cacheLesen, ergebnis.cacheSchreiben);
+  /* Vorgänge vom Laufbeginn bleiben im Prompt gleich (Cache); Geändertes kommt als kleiner Nachtrag. */
+  const vorgaengeStart = vorgangsListe(s, jetzt);
   let aufrufe = 0;
   const schonAufrufe = d.deckelProStunde == null ? 0 : aufrufeLetzteStunde(d.zustand, jetzt);
   /* Mieter und andere persönliche Kontakte → Absender A (Owner 28.11.2026). */
@@ -286,7 +298,7 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
       continue;
     }
 
-    if (d.kostenDeckelUsd != null && kostenUsd(ergebnis.tokensEin, ergebnis.tokensAus) >= d.kostenDeckelUsd) {
+    if (d.kostenDeckelUsd != null && laufKosten() >= d.kostenDeckelUsd) {
       Object.assign(st, { status: 'wartet', begruendung: 'Kostendeckel des Laufs erreicht — nächster Lauf' });
       st.kette.wartet = zeit;
       z.wartet++;
@@ -298,7 +310,8 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
     /* Thread-Regel VOR der Relevanz: eine Antwort im Thread gehört zum Vorgang,
        auch wenn das Modell sie für sich allein unwichtig findet. */
     const perThread = e.typ === 'mail' ? vorgangPerThread(e, s) : null;
-    const kontext: Kontext = { ...d.kontext, vorgaenge: vorgangsListe(s, jetzt) };
+    const kontext: Kontext = { ...d.kontext, vorgaenge: vorgaengeStart,
+      vorgaengeNeu: vorgangsListe({ ...s, vorgaenge: s.vorgaenge.filter((v) => beruehrt.has(v.kennung)) }, jetzt) };
     let antwort;
     try {
       antwort = await bewerteMitKi(e, kontext, d.ki);
@@ -308,9 +321,13 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
     aufrufe += antwort.aufrufe;
     ergebnis.tokensEin += antwort.tokensEin;
     ergebnis.tokensAus += antwort.tokensAus;
+    const lesen = (antwort as { cacheLesen?: number }).cacheLesen ?? 0;
+    const schreiben = (antwort as { cacheSchreiben?: number }).cacheSchreiben ?? 0;
+    ergebnis.cacheLesen! += lesen; ergebnis.cacheSchreiben! += schreiben;
     /* Laufzeit statt Wanduhr: dieselbe Uhr wie der Deckel in aufrufeLetzteStunde. */
     haenge(d, 'kosten', { zeit, kennung: e.kennung, aufrufe: antwort.aufrufe, tokensEin: antwort.tokensEin,
-      tokensAus: antwort.tokensAus, kostenUsd: kostenUsd(antwort.tokensEin, antwort.tokensAus), modell: 'claude-sonnet-4-6', deckel: d.deckelProStunde });
+      tokensAus: antwort.tokensAus, cacheLesen: lesen, cacheSchreiben: schreiben,
+      kostenUsd: kostenUsd(antwort.tokensEin, antwort.tokensAus, lesen, schreiben), modell: 'claude-sonnet-4-6', deckel: d.deckelProStunde });
 
     if (!antwort.bewertung) {
       st.versuche = (st.versuche ?? 0) + 1;
@@ -382,7 +399,7 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
       v.absender = ab.kategorie; v.absenderGrund = ab.grund;
     }
     Object.assign(v, vorgangsFrist(v.elemente.map((k) => (k === e.kennung ? { ...st, bewertung: b } : s.elemente[k])), zeit, v.fristen));
-    if (!v.objekt && b.objekt) v.objekt = b.objekt;
+    if (!v.objekt && !v.mandant && b.objekt) v.objekt = b.objekt;
     Object.assign(st, { status: 'vorschlag', vorgang: v.kennung, wartend: undefined });
     st.kette.vorschlag = zeit;
     z.vorschlag++;
@@ -393,7 +410,7 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
 
   ergebnis.vorgaenge = s.vorgaenge.filter((v) => beruehrt.has(v.kennung));
   ergebnis.elemente = liste.map((e) => s.elemente[e.kennung]);
-  ergebnis.kostenUsd = kostenUsd(ergebnis.tokensEin, ergebnis.tokensAus);
+  ergebnis.kostenUsd = laufKosten();
 
   /* Statuskette: Jede erfasste Neuheit muss genau einen Ausgang haben. */
   const ausgang = z.vorgefiltert + z.abgelegtKi + z.vorschlag + z.netzEinzeln + z.wartet + z.fehler;
@@ -406,7 +423,7 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
   if (!d.probe) {
     sichere(d, s);
     fs.appendFileSync(P(d.zustand).laeufe, JSON.stringify({ zeit, ...z, aufrufe, tokensEin: ergebnis.tokensEin,
-      tokensAus: ergebnis.tokensAus, kostenUsd: ergebnis.kostenUsd, alarm: ergebnis.alarm }) + '\n');
+      tokensAus: ergebnis.tokensAus, cacheLesen: ergebnis.cacheLesen, kostenUsd: ergebnis.kostenUsd, alarm: ergebnis.alarm }) + '\n');
   }
   return ergebnis;
 }

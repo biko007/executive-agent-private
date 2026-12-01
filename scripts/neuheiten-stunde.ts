@@ -28,7 +28,7 @@ import { graphGet, graphToken } from '../src/shared/m365/index.js';
 import { ladeRegeln, regelnAnlegenFallsFehlend } from '../src/modules/mail-register/relevanz.js';
 import { mailLauf, mailZeile, MAIL_QUELLEN, QUELLE_ANZEIGE, POSTFACH, gmailKonfiguriert, regelnMitEigenenAdressen, type MailLaufErgebnis } from '../src/modules/neuheiten/mail-lauf.js';
 import {
-  stundenReport, sperre, tabelle, freigabeZeilen, zurFreigabe, KATALOG_ZEILE, zelle, type NeuheitZeile,
+  stundenReport, sperre, dropboxText, tabelle, freigabeZeilen, zurFreigabe, KATALOG_ZEILE, zelle, type NeuheitZeile,
 } from '../src/modules/neuheiten/bericht.js';
 import {
   graphQuelle, dropboxQuelle, verzeichnisQuelle, spiegelZustand, type DokQuelle, type SpiegelZustand,
@@ -339,7 +339,7 @@ async function lauf(): Promise<number> {
   let hochgeladen = false;
   if (app) {
     await app.adapter.uploadFile({
-      path: `${DROPBOX_REPORTS}/${name}`, body: Buffer.from(inhalt, 'utf-8'),
+      path: `${DROPBOX_REPORTS}/${name}`, body: dropboxText(inhalt),
       contentType: 'text/markdown; charset=utf-8',
     }).then(() => { hochgeladen = true; })
       .catch((e: any) => fehler.push(`Report-Upload fehlgeschlagen: ${e?.message ?? e}`));
@@ -681,7 +681,7 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
   fs.writeFileSync(path.join(STUNDEN, name), inhalt, 'utf-8');
   let hochgeladen = false;
   if (app) {
-    await app.adapter.uploadFile({ path: `${DROPBOX_REPORTS}/${name}`, body: Buffer.from(inhalt, 'utf-8'), contentType: 'text/markdown; charset=utf-8' })
+    await app.adapter.uploadFile({ path: `${DROPBOX_REPORTS}/${name}`, body: dropboxText(inhalt), contentType: 'text/markdown; charset=utf-8' })
       .then(() => { hochgeladen = true; }).catch((e: any) => hinweise.push(`Report-Upload fehlgeschlagen: ${e?.message ?? e}`));
   }
   /* STUMM SEIT 15.11.2026 (Owner-Rüge „Kanal überfrachtet"): keine Telegram-

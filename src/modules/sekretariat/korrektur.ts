@@ -26,6 +26,11 @@ export interface Korrektur {
   aenderung?: {
     vorgang: string;
     status?: 'offen' | 'wartet' | 'erledigt';
+    /** `null` leert das Objekt; zusammen mit `mandant` bleibt es leer (Owner 01.12.2026). */
+    objekt?: string | null;
+    mandant?: string;
+    frist?: string | null;
+    fristAbgelaufen?: string | null;
     /** Kurzbezeichnung umbenennen (Owner-Wunsch); Eindeutigkeit prüft das Korrekturskript. */
     kurz?: string;
     wartetAuf?: string;

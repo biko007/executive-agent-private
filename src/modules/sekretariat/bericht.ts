@@ -54,7 +54,7 @@ export function absenderVermerk(v: Pick<Vorgang, 'vorschlag' | 'absender' | 'abs
 export function vorgangsTabelle(z: Array<{ v: Vorgang; el: ElementStand[] }>): string[] {
   const t = ['| Vorgang | Objekt | Elemente | Begründung | Nächster Schritt | Frist |', '|---|---|---|---|---|---|'];
   for (const { v, el } of z) {
-    t.push(`| ${vorgangZelle(v)} | ${v.objekt ?? '–'} | ${el.map(elementKurz).join('<br>')} | ${zelle(v.begruendung)} `
+    t.push(`| ${vorgangZelle(v)} | ${v.objekt ?? (v.mandant ? `– (${v.mandant})` : "–")} | ${el.map(elementKurz).join('<br>')} | ${zelle(v.begruendung)} `
       + `| ${v.status === 'wartet' ? `⏸ wartet auf Owner${v.wartetAuf ? ` (${zelle(v.wartetAuf)})` : ''} — ` : ''}**${v.vorschlag})** ${absenderVermerk(v) ? `**${absenderVermerk(v)}** · ` : ''}${zelle(v.naechsterSchritt).slice(0, 400)} `
       + `| ${v.frist ? tag(v.frist) : v.fristAbgelaufen ? `abgelaufen ${tag(v.fristAbgelaufen)} – prüfen` : '–'} |`);
   }
@@ -91,7 +91,7 @@ export function stundenReportSekretariat(p: {
   }
   out.push('## Statuskette dieses Laufs', '',
     `erfasst ${z.erfasst} · vorgefiltert ${z.vorgefiltert} · KI bewertet ${z.bewertet} (nicht relevant ${z.abgelegtKi}, Vorschlag ${z.vorschlag}, Netz ${z.netzEinzeln}) · wartet ${z.wartet} · Fehler ${z.fehler}`,
-    '', `KI: ${p.ergebnis.tokensEin} Tokens ein / ${p.ergebnis.tokensAus} aus, ≈ ${p.ergebnis.kostenUsd.toFixed(3)} $ (claude-sonnet-4-6).`, '');
+    '', `KI: ${p.ergebnis.tokensEin} Tokens ein${p.ergebnis.cacheLesen ? ` (davon ${p.ergebnis.cacheLesen} aus dem Cache)` : ''} / ${p.ergebnis.tokensAus} aus, ≈ ${p.ergebnis.kostenUsd.toFixed(2).replace('.', ',')} $ (claude-sonnet-4-6).`, '');
   if (p.ergebnis.alarm.length || p.hinweise.length) out.push('## Hinweis', '', ...[...p.ergebnis.alarm, ...p.hinweise].map((h) => `- ${h}`), '');
   out.push('Freigabe in Stufe 1: `Freigabe Vorgang <Kurzbezeichnung>` im Chat (mehrere durch Leerzeichen; die Kennung geht weiterhin) — cc führt den Schritt als Auftrag aus (Entwurf, Buchungs- oder Fristvorschlag; nie senden, nie löschen).',
     'Nicht relevant Bewertetes liegt mit Begründung in `artifacts/personal/sekretariat/nicht-relevant.jsonl`.', '');

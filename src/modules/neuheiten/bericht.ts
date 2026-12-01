@@ -31,6 +31,15 @@ export const KATALOG_ZEILE = 'Katalog: a Beleg ablegen + Buchung · b Zählerst�
   + 'c Antwort/Antwortentwurf · d Frist/Termin · e Reklamation/Widerspruch · f nur zur Kenntnis. '
   + 'Ein anderer Buchstabe in der Freigabe ersetzt den Vorschlag.';
 
+/**
+ * Report-Text für den Dropbox-Upload: UTF-8 mit BOM. Ohne BOM rät Dropbox
+ * (Vorschau, Textauszug für Chats) die Kodierung und liest Reports mit Emojis
+ * als Latin-1 — „VorgÃ€nge“, „â¬“ (Befund 01.12.2026). Die lokale Datei bleibt ohne BOM.
+ */
+export const UTF8_BOM = Buffer.from([0xef, 0xbb, 0xbf]);
+export const dropboxText = (inhalt: string): Buffer =>
+  Buffer.concat([UTF8_BOM, Buffer.from(inhalt.replace(/^\uFEFF/, ''), 'utf-8')]);
+
 export const zelle = (s: string) => maskiere(String(s ?? '')).replace(/\|/g, '/').replace(/\s+/g, ' ').trim();
 export const datumKurz = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}. ${iso.slice(11, 16)}`;
 
