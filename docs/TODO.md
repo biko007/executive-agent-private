@@ -49,6 +49,13 @@ Aktuelle offene Punkte und Folgeaufträge. Erledigte Todos: docs/CHANGELOG.md.
 
 ## Folgeaufträge (REVIEW-pflichtig, nicht in laufendem Auftrag)
 
+- **Jahrespaket je Gesellschaft für die Kanzlei Heni (vorgemerkt 28.11.2026, nicht bauen):**
+  Owner-Nachtrag zum Pilot Buchhaltung: Heni erhält zum Jahresabschluss einen Datenträger
+  mit allen Daten aller Gesellschaften, erstellt die Abschlüsse und sendet sie nach
+  Besprechung mit dem Owner ans Finanzamt. Später könnte bikosoc dieses Paket je
+  Gesellschaft (bikolino, La Perla, Sängerheim) aus den Monatsstapeln zusammenstellen.
+  Heni ist nicht Teil des Pilots. Quelle: Inbox-Auftrag 20261128-2330.
+
 0. ~~**NK-Engine: `consumption` als Umlageschlüssel umsetzen:**~~ Erledigt 10.10.2026 (Paket 3,
    Teil 1a) — `allocateByConsumption()` mit Medientabelle, Hauptzähler verteilt nicht mit,
    ungemessener Rest bleibt beim Eigentümer; zwölf Tests. Ursprünglicher Befund:
