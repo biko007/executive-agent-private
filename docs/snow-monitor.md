@@ -13,7 +13,7 @@ Modul: `src/modules/snow` (Agent-Repo) · Reiter „Snow Monitor" im Dashboard �
 | Zuverlässigkeit | Erfassung läuft als eigenständiger Timer-Prozess (`bun scripts/snow-lauf.ts`), unabhängig vom Gateway; der Gateway liest nur (Dashboard-Routen, Briefingzeile) |
 | Abgrenzung | eigene Tabellen, eigene Datei `einstellungen.json`, Zugriff von außen nur über `src/modules/snow/index.ts` (ESLint `no-deep-module-import`) |
 | Wiederverwendung | Postgres, Boot-Migration (`runMigrations`), Telegram über `/api/internal/notify` (Rolle `operativ`), Dashboard über `proxyToCore`, Audit-Log, Lebenszeichen-Überwachung, Advisory-Lock-Muster |
-| KI-Unabhängigkeit | Erfassung, Prüfung, Bewertung, Alarme und Briefing sind deterministisch. KI nur als optionale „Einordnung" im Briefing (Anthropic, wie Sekretariat); fällt sie aus, fehlt nur dieser Absatz |
+| KI-Unabhängigkeit | Erfassung, Prüfung, Bewertung, Alarme und Briefing sind deterministisch. KI nur als optionale „Einordnung" im Briefing (Anthropic, wie Sekretariat), **Vorgabe aus**: im Test am 01.12.2026 nannte sie modellierte Schneehöhen „gemessen" und deutete den Anomalie-Score falsch. Einschaltbar unter Einstellungen; Ausgabe wird auf 600 Zeichen ohne Markdown begrenzt |
 | Anbieter-Unabhängigkeit | drei Modellzentren (ECMWF, NOAA, DWD) und drei Messnetze; Ausfall einer Quelle senkt nur die Datenqualität der betroffenen Gebiete |
 
 **Laufende Kosten:** keine. Alle Quellen sind frei und ohne Schlüssel. KI-Einordnung ≈ 2 Aufrufe/Woche à ~1.500 Token (Cent-Bereich, bestehender Anthropic-Zugang). Speicher: ~1 Mio. Prognosezeilen je Saison (≈ 150 MB), unkritisch.

@@ -171,29 +171,57 @@ export async function baueInhalt(e: SnowEinstellungen, jetzt: Date): Promise<Bri
   };
 }
 
-/** Optionale KI-Einordnung: nur aus den übergebenen Zahlen, keine neuen Fakten. */
+/**
+ * Optionale KI-Einordnung: nur aus den übergebenen Zahlen, keine neuen Fakten.
+ * Feldnamen sind ausgeschrieben, damit das Modell z. B. die Prognosesicherheit
+ * nicht als Lawinen- oder Geländesicherheit liest (Befund 01.12.2026).
+ */
 export async function kiEinordnung(i: BriefingInhalt): Promise<string | null> {
   const key = readAnthropicKey();
   if (!key) return null;
+  const z = (x: Zeile) => ({
+    gebiet: snowName(x.name), region: REGION_NAME[x.region] ?? x.region,
+    neuschnee_72h_cm_modelliert: x.n72, neuschnee_7tage_cm_modelliert: x.n7, prognose_7tage_cm: x.f7, trend_tage8bis14_cm: x.f8bis14,
+    schneehoehe_cm: x.schneehoehe, schneehoehe_art: x.schneehoeheArt,
+    ski_score: x.ski, travel_score: x.travel, anomalie_score_vs_mittel_der_region: x.anomalie,
+    lawinenwarnstufe_1bis5: x.lawine, uebereinstimmung_der_wettermodelle_0bis100: x.sicherheit,
+  });
   const daten = {
-    enso: i.enso?.status, oni: i.enso?.oni,
-    top: i.c.slice(0, 6).map((z) => ({ n: z.name, r: z.region, n72: z.n72, n7: z.n7, f7: z.f7, f8bis14: z.f8bis14, hs: z.schneehoehe, ski: z.ski, travel: z.travel, anomalie: z.anomalie, lawine: z.lawine, sicherheit: z.sicherheit })),
-    bevorstehend: i.a.bevorstehend.map((z) => ({ n: z.name, f7: z.f7, f8bis14: z.f8bis14, sicherheit: z.sicherheit })),
-    optionen: i.f.map((o) => ({ n: o.name, anreise: o.anreiseTag, bester: o.besterTag, dringlich: o.dringlichkeit, risiken: o.risiken.slice(0, 3) })),
+    enso: i.enso?.status ?? null,
+    top: i.c.slice(0, 6).map(z),
+    groesste_erwartete_schneefaelle: i.a.bevorstehend.map(z),
+    reiseoptionen: i.f.map((o) => ({ gebiet: o.name, anreise: o.anreiseTag, bester_tag: o.besterTag, dringlichkeit: o.dringlichkeit })),
   };
   const res = await fetchWithTimeout('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
     body: JSON.stringify({
-      model: ANTHROPIC_MODEL, max_tokens: 500,
-      system: 'Du ordnest für einen erfahrenen Skifahrer (Piste und Tiefschnee, Abflug Zürich) die weltweite Schneelage ein. Schreibe 3–5 Sätze Deutsch, sachlich, ohne Anglizismen. Verwende AUSSCHLIESSLICH die Zahlen aus den Daten; erfinde keine Orte, Mengen oder Ereignisse. Werte: cm Neuschnee (n72/n7 gefallen, f7 erwartet 7 Tage, f8bis14 Trend), Scores 0–100. Nenne Unsicherheiten. Wenn keine Option vorliegt, sage klar, dass sich eine Reise derzeit nicht aufdrängt. ENSO nur als Hintergrund erwähnen.',
+      model: ANTHROPIC_MODEL, max_tokens: 400,
+      system: [
+        'Du ordnest für einen erfahrenen Skifahrer (Piste und Tiefschnee, Abflug Zürich) die weltweite Schneelage ein.',
+        'Schreibe genau 3 bis 4 kurze Sätze Fließtext auf Deutsch, höchstens 550 Zeichen. Keine Überschrift, keine Aufzählung, kein Markdown, keine Anglizismen.',
+        'Verwende ausschließlich die Zahlen aus den Daten; erfinde keine Orte, Mengen, Ursachen oder Ereignisse. Runde auf ganze Zentimeter.',
+        '„uebereinstimmung_der_wettermodelle" beschreibt nur, wie einig sich die Prognosemodelle sind – nichts über Lawinen oder Gelände. Lawinen nur über „lawinenwarnstufe_1bis5".',
+        'Wenn keine Reiseoption vorliegt, sage klar, dass sich eine Reise derzeit nicht aufdrängt, und nenne höchstens, wo sich etwas entwickeln könnte. ENSO nur als Hintergrund in einem Halbsatz.',
+      ].join(' '),
       messages: [{ role: 'user', content: JSON.stringify(daten) }],
     }),
   }, 60_000);
   if (!res.ok) throw new Error(`Anthropic ${res.status}`);
   const d: any = await res.json();
-  const text = String(d?.content?.[0]?.text ?? '').trim();
-  return text || null;
+  return kiText(String(d?.content?.[0]?.text ?? ''));
+}
+
+const snowName = (n: string) => n.split(' (')[0];
+
+/** Markdown entfernen und auf ganze Sätze ≤ 600 Zeichen kürzen. */
+export function kiText(roh: string): string | null {
+  const t = roh.replace(/^#+\s.*$/gm, '').replace(/[*_`#>]/g, '').replace(/\s+/g, ' ').trim();
+  if (!t) return null;
+  if (t.length <= 600) return t;
+  const schnitt = t.slice(0, 600);
+  const ende = Math.max(schnitt.lastIndexOf('. '), schnitt.lastIndexOf('.'));
+  return ende > 100 ? schnitt.slice(0, ende + 1) : `${schnitt.trimEnd()} …`;
 }
 
 /** Kompakte Telegram-Fassung (≤ 3.800 Zeichen). */

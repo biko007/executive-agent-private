@@ -71,7 +71,11 @@ export const VORGABE: SnowEinstellungen = {
   },
   bevorzugt: [],
   ausgeschlossen: [],
-  ki: true,
+  /* Aus (Befund 01.12.2026): Die KI nannte modellierte Schneehöhen „gemessen" und
+     las den Anomalie-Score als Schneehöhen-Vergleich — trotz ausgeschriebener
+     Feldnamen. Zahlen und Empfehlungen kommen deterministisch; die Einordnung
+     bleibt als Option in den Einstellungen. */
+  ki: false,
   gewichte: {
     tiefschneeAnteil: 0.5,
     travel: { ski: 0.40, fenster: 0.15, groesse: 0.12, erreichbarkeit: 0.10, sicherheit: 0.10, besonderheit: 0.13 },

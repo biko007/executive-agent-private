@@ -165,3 +165,15 @@ describe('Stammdaten und Einstellungen', () => {
     expect(e.bevorzugt).toEqual(['niseko']);
   });
 });
+
+describe('KI-Einordnung: Nachbearbeitung', () => {
+  test('Überschrift und Markdown fallen weg, Kürzung auf ganze Sätze', async () => {
+    const { kiText } = await import('../briefing.js');
+    expect(kiText('## Titel\n**Fett** und gut.')).toBe('Fett und gut.');
+    const lang = 'Satz eins ist hier. '.repeat(40);
+    const k = kiText(lang)!;
+    expect(k.length).toBeLessThanOrEqual(600);
+    expect(k.endsWith('.')).toBe(true);
+    expect(kiText('   ')).toBeNull();
+  });
+});
