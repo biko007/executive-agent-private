@@ -34,6 +34,8 @@ import { registerLinksHttpRoutes } from "./src/modules/links/routes.js";
 import { registerSharePointHttpRoutes } from "./src/modules/sharepoint/routes.js";
 import { registerWikiHttpRoutes, registerWikiTools } from "./src/modules/wiki/index.js";
 import { registerFamilieHttpRoutes, ladeFamilienUebersicht, familieMonatszeilen, vormonat } from "./src/modules/familie/index.js";
+/* Global Snow Monitor (Owner-Auftrag 30.11.2026): Routen, Boot-Migration, Einschub im Morgenbriefing. */
+import { registerSnowHttpRoutes, offeneBriefingZeile as snowBriefingZeile, markiereImMorgenbriefing as snowImMorgenbriefing } from "./src/modules/snow/index.js";
 import { registerPECommands } from "./src/modules/pe/index.js";
 import { registerCalendarCommands, initCalendarCommands, createCalendarEventDirect } from "./src/modules/calendar/index.js";
 import {
@@ -1980,6 +1982,8 @@ export default function (api: any) {
   interface BriefingVersand {
     bild?: { kopf: string[]; jetztMin: number; zone: OrtsZeitzone | null };
     diaet?: DiaetStand;
+    /** Snow Briefing, das im Morgenbriefing stand — Vermerk erst nach Zustellung (Snow Monitor 30.11.2026) */
+    snowBriefingId?: number;
   }
 
   /** Voll: Ablage + Dashboard (unverändert). Kurz: nur für Telegram (Auftrag 15.11.2026). */
@@ -2379,6 +2383,9 @@ export default function (api: any) {
     const { aktiv, ruhend } = zombieAuswahl(fristenAlle, diaet);
     const vorbriefing = leseVorbriefing();
     const fragenKurz = (vorbriefing?.fragen ?? []).map(f => f.kurz);
+    /* Snow Monitor (30.11.2026): an Berichtstagen eine Zeile, wenn das Snow Briefing
+       der letzten 24 h noch in keinem Morgenbriefing stand. Fehler → ohne Zeile. */
+    const snow = await snowBriefingZeile().catch(() => null);
     const kurzZeilen = morgenKurzZeilen({
       datumKurz: datumKurzTag(kurzTag),
       zustellung: eintrag ? zustellText(eintrag) : undefined,
@@ -2401,6 +2408,7 @@ export default function (api: any) {
       // Trading nur bei Fehler oder fehlender Verbindung
       trading: tradingPausiert() ? null : !tradingStatus ? ausfallZeile('Trading-Agent') : tradingStatus.connected ? null : '📈 Trading (Paper): NICHT verbunden ⚠️',
       ccLogin: kurzCcLogin(heuteBerlin),
+      schnee: snow?.zeile ?? null,
     });
     api.logger.info(`[briefing] Kurzfassung Morgen: ${zeilenZahl(kurzZeilen)} Zeilen`);
     const diaetNeu: DiaetStand = {
@@ -2417,7 +2425,7 @@ export default function (api: any) {
          (mit Zone hängte die Karte „Berlin" an die Zustellzeit). */
       jetztMin: minutenVonUhrzeit(zustellZeit), zone: null,
     };
-    return { voll, kurz: alsTelegramHtml(kurzZeilen), bild, diaet: diaetNeu };
+    return { voll, kurz: alsTelegramHtml(kurzZeilen), bild, diaet: diaetNeu, snowBriefingId: snow?.id };
   }
 
   api.registerCommand({
@@ -3935,7 +3943,7 @@ export default function (api: any) {
           letzteBriefingZone = null;
           const morgen = await mitZeitlimit(morgenErzeugen(eintrag));
           ({ voll, kurz: text } = morgen);
-          versand = { bild: morgen.bild, diaet: morgen.diaet };
+          versand = { bild: morgen.bild, diaet: morgen.diaet, snowBriefingId: morgen.snowBriefingId };
           const zone = letzteBriefingZone as OrtsZeitzone | null;
           if (zone) {
             try { speichereZeitzone(art, datum, zone); }
@@ -3962,6 +3970,10 @@ export default function (api: any) {
       if (telegramOk && versand.diaet) {
         try { schreibeDiaet(versand.diaet); }
         catch (e: any) { api.logger.warn(`[briefing] Diät-Stand nicht gespeichert: ${e.message}`); }
+      }
+      if (telegramOk && versand.snowBriefingId) {
+        await snowImMorgenbriefing(versand.snowBriefingId)
+          .catch((e: any) => api.logger.warn(`[briefing] Snow-Vermerk nicht gesetzt: ${e.message}`));
       }
 
       const status = telegramOk ? 'gesendet' : (text ? 'erzeugt' : 'fehler');
@@ -5867,6 +5879,7 @@ export default function (api: any) {
   registerBriefingHttpRoutes(api);
   // Bereich Familie (Owner-Auftrag 29.11.2026): nur lesen, getrennt von den Zahlen des Owners
   registerFamilieHttpRoutes(api);
+  registerSnowHttpRoutes(api);
   registerWikiTools(api);
 
   // ── Instagram Inbox HTTP API (E2b) ──────────────────────────────────────
@@ -6069,6 +6082,14 @@ export default function (api: any) {
       if (briefingApplied > 0) api.logger.info(`[briefing] Applied ${briefingApplied} migration(s)`);
     } catch (e: any) {
       api.logger.error(`[briefing] Migration failed: ${e.message}`);
+    }
+
+    // ── Global Snow Monitor: eigene Tabellen snow_* (Owner-Auftrag 30.11.2026) ──
+    try {
+      const snowApplied = await runMigrations(path.join(__dirname, 'src/modules/snow/migrations'), 'snow');
+      if (snowApplied > 0) api.logger.info(`[snow] Applied ${snowApplied} migration(s)`);
+    } catch (e: any) {
+      api.logger.error(`[snow] Migration failed: ${e.message}`);
     }
 
     // ── Instagram Edit Queue Recovery (E4a) ────────────────────────────────

@@ -1,0 +1,16 @@
+[Unit]
+Description=bikosoc Global Snow Monitor zweimal täglich (05:15 und 17:15 Berliner Zeit)
+
+[Timer]
+# 05:15: frische Nachtläufe der Modelle (ECMWF/GFS 00 UTC) liegen vor; das Snow
+# Briefing an Berichtstagen steht damit vor dem Morgenbriefing um 07:00.
+# 17:15: Läufe von 12 UTC – zweite Chance für Powder Alerts am selben Tag.
+# Zeitzone ausdrücklich, weil der Server auf UTC läuft.
+OnCalendar=*-*-* 05:15:00 Europe/Berlin
+OnCalendar=*-*-* 17:15:00 Europe/Berlin
+AccuracySec=1min
+RandomizedDelaySec=60
+Persistent=true
+
+[Install]
+WantedBy=timers.target

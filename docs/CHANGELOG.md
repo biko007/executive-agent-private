@@ -4,6 +4,17 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 2026-12-01 — Global Snow Monitor (Owner-Auftrag 30.11.2026)
+
+Neues Modul `src/modules/snow` mit Timer `snow-lauf` (05:15/17:15 Berlin): weltweite Beobachtung von 99 Skigebieten
+(Europa, Nordamerika, Japan, Hidden Gems) aus freien Quellen (Open-Meteo ECMWF/GFS/ICON, ERA5-Klimatologie,
+SNOTEL, SLF IMIS, JMA AMeDAS, EAWS, avalanche.org, Avalanche Canada, NOAA CPC ENSO). Tabellen `snow_*`
+(Prognosen je Lauf unveränderlich), deterministische Scores (Snow & Ski, Travel Opportunity, Snow Anomaly) mit
+Begründung je Teilwert, Powder Alerts (Frühwarnung/Gelegenheit/Bestätigung/Änderung, Dublettenschutz,
+max. 2 Nachrichten/Tag), Snow Briefing Mo/Do (A–G) als Zeile im Morgenbriefing oder eigene Nachricht,
+Dashboard-Reiter „Snow Monitor“ (Karte, Ranglisten, Detailansicht, Saison, Briefings, Einstellungen,
+Datenstatus), Lebenszeichen „Snow Monitor“. Doku `docs/snow-monitor.md`.
+
 ## Stand 2026-11-29 — Telegram-Diät (Owner-Freigabe 22:05)
 
 Befund 29.11.: 16 Bot-Nachrichten an einem Tag. Zielwert ≤ 4 im Normalfall.

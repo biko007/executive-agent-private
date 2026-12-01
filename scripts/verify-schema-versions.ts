@@ -47,6 +47,7 @@ const MIGRATION_DIRS: Array<{ dir: string; module: string }> = [
   { dir: 'src/modules/wiki/migrations',         module: 'wiki' },
   { dir: 'src/modules/casameta/migrations',     module: 'casameta' },
   { dir: 'src/modules/briefing/migrations',     module: 'briefing' },
+  { dir: 'src/modules/snow/migrations',         module: 'snow' },
 ];
 
 // ── Helpers ─────────────────────────────────────────────────────────────────

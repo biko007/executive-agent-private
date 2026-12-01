@@ -1,4 +1,4 @@
-# Systemhandbuch bikosoc / OpenClaw – v1 (Stand 28.11.2026)
+# Systemhandbuch bikosoc / OpenClaw – v1 (Stand 01.12.2026)
 
 **Für wen:** Owner (Herr Bickel) und jeden Dritten, der das System verstehen, betreiben oder weiterentwickeln soll – ohne Vorkenntnis des Codes.
 **Grundlage:** Faktenreport `report-systemhandbuch-fakten-20261128.md` (cc, nur lesend aus dem laufenden System erhoben), Projektdokumente, Owner-Entscheidungen bis 28.11.2026.
@@ -86,7 +86,7 @@ flowchart LR
       pin["prompt-inbox / dropbox-inbox alle 10 s"]
       neu["neuheiten-stunde :07 – Sekretariat, Register"]
       vor["neuheiten-vorbriefing (15 min vor Briefing)"]
-      sonst["mail-eingang, mail-register 5 min · reise-import 10 min<br/>sharepoint-sync 02:40 UTC · docs-mirror 04:30 · banking-wochencheck Mo 13:45 · nk-obligations"]
+      sonst["mail-eingang, mail-register 5 min · reise-import 10 min<br/>sharepoint-sync 02:40 UTC · docs-mirror 04:30 · banking-wochencheck Mo 13:45 · nk-obligations<br/>snow-lauf 05:15/17:15 (Global Snow Monitor)"]
       bak["openclaw-backup daily/weekly/monthly"]
     end
     subgraph docker["Docker (n8n-docker)"]
@@ -136,6 +136,7 @@ Befehle: `systemctl --user status|restart <dienst>`, Logs `journalctl --user -u 
 | Morgen-/Abendbriefing (Gateway) | 07:00 / 21:00 **Ortszeit des Aufenthaltsorts** (aus Reiseflügen) | Kurzfassung Telegram, Vollfassung Dashboard |
 | Montagsabgleich (Gateway) | Mo 13:00 Berlin | FinTS KSK; Volksbank nur Erinnerung „Bank verbinden“ |
 | banking-wochencheck | Mo 13:45 Berlin | lesender Wochenreport |
+| snow-lauf | 05:15 und 17:15 Berlin | Global Snow Monitor: Wetter-/Schneedaten weltweit (Open-Meteo, SNOTEL, SLF, JMA, Lawinendienste, NOAA ENSO), Bewertung, Powder Alerts (eigene Nachricht, max. 2/Tag), Snow Briefing Mo/Do → Zeile im Morgenbriefing; Tabellen `snow_*`, Doku `docs/snow-monitor.md` |
 | Report-Ablage (Gateway) | täglich 03:00 Berlin | Dropbox-Reports > 7 Tage → `ALTE REPORTS/` |
 | sharepoint-sync | 02:40 UTC | SharePoint/OneDrive-Index aktualisieren |
 | openclaw-backup | 03:00 UTC tägl. / So 03:30 / 1. 04:00 | Borg → Storage Box |
@@ -191,6 +192,9 @@ Zeitplan aus den Reiseflügen (Flughafen → Zeitzone) → Vorlauf-Suche 15 min 
 - **Banking nach „Bank verbinden“:** eine Zeile je Bank („KSK verbunden ✓ · 7 Konten · 4 neue Umsätze · Saldenprobe ok“), Familie eine Zeile; Kontozeilen nur bei Abweichung (Saldenprobe/Lieferung, neues Konto, Inhaberabweichung, Fehler, weitere Freigabe). TAN-/SecureGo-Aufforderung unverändert eine je Bank und Dialog.
 - Regel vom 15.11. (Übersichten gehören ins Dashboard) und Familienzeile am 1. bleiben.
 
+### 4.3a Global Snow Monitor (seit 01.12.2026)
+Timer `snow-lauf` → `scripts/snow-lauf.ts` (Advisory Lock 49): Stammdaten `src/modules/snow/stammdaten.json` → automatische Zuordnung Messstation/Lawinenregion → Erfassung je Quelle (Ausfall einer Quelle stoppt nichts, steht in `snow_fehler`) → Prognosen unveränderlich je Lauf in `snow_prognose` → deterministische Bewertung (`snow_bewertung`) → Powder Alerts über `/api/internal/notify` (operativ) → an Berichtstagen Snow Briefing (`snow_briefings`), dessen Zeile das nächste Morgenbriefing einmal zeigt. Dashboard-Reiter „Snow Monitor“ (`?tab=snow`) liest `GET /api/snow/*`, Einstellungen per `PUT /api/snow/einstellungen` (CSRF, Audit). Lebenszeichen „Snow Monitor“ (Grenze 1 Tag). Details `docs/snow-monitor.md`.
+
 ### 4.4 Banking
 Montag 13:00 FinTS-Abgleich KSK (SCA-Budget 6/30 Tage, Circuit-Breaker); Volksbank nur über „Bank verbinden“ im Dashboard (App-Freigabe je Dialog). Danach Buchungsvorschläge, 13:45 Wochencheck-Report. Kein Nachholen, wenn das Gateway genau um 13:00 neu startet.
 
@@ -208,7 +212,7 @@ Borg auf Hetzner Storage Box: `pg_dump openclaw_core`, n8n-Dump, `artifacts/pers
 
 | Ort | Inhalt | Umfang |
 |---|---|---|
-| **Postgres `openclaw_core`** (bikosoc-DB) | Immobilien (Objekte, Einheiten, Mieter, Verträge, Mietsoll), Zähler/NK, Banking (16 aktive von 40 Konten, 10.777 Umsätze), Fuhrpark (9 Fahrzeuge inkl. Boot, Policen, Kosten, Dokumentlinks), Gesundheit, Briefings, Audit, Wiki, SharePoint-Index | 72 Tabellen |
+| **Postgres `openclaw_core`** (bikosoc-DB) | Immobilien (Objekte, Einheiten, Mieter, Verträge, Mietsoll), Zähler/NK, Banking (16 aktive von 40 Konten, 10.777 Umsätze), Fuhrpark (9 Fahrzeuge inkl. Boot, Policen, Kosten, Dokumentlinks), Gesundheit, Briefings, Audit, Wiki, SharePoint-Index; seit 01.12.2026 Global Snow Monitor (12 Tabellen `snow_*`, Migration `snow/001`) | 84 Tabellen |
 | **JSON-Dateien** `artifacts/personal/` | Sekretariat (188 Vorgänge, 1.958 Elemente), Mail-/Dokumentregister, Briefing-Zeitplan, Reisen, Trading | 5,4 GB (davon Wiki 4,9 GB) |
 | **SharePoint „bikolino GmbH / Dokumente“** | **Hauptarchiv**: 11.366 Dateien, 67 GB, gegliedert nach Nummern-Ordnern je Rechtsträger/Objekt (1-Sängerheim Holding, 2-bikolino, 3-La Perla, 4-B&S BauKult, 5-L19, 6-MG24, 7-Schloss Bronnen, N24, 8-privat, 9-Heubergweg 22, 10-TobaGrown, 11-S28, 12-I83, Scans, PRIVAT) | nur lesend indexiert |
 | **OneDrive** | FoTA, ScannerPro-Scans, Anlagen, Austausch | 944 Dateien, 29 GB |
@@ -313,6 +317,7 @@ Kennzeichnung: **[T]** technisch erzwungen · **[A]** Arbeitsregel (nur durch Di
 | 29.11.2026 | Bereich Familie: Volksbank-Fremdkonten getrennt mitgeführt (eigene Ablage statt `banking_transactions`, Konten bleiben archiviert mit `account_type 'familie'`), Reiter „Familie“, Monatszeile im Abendbriefing am 1., Hinweise als Sekretariat-Vorgänge | Owner-Auftrag 18:13; Auswertungen lesen `banking_transactions` teils ohne Kontofilter — getrennte Ablage schließt Vermischung konstruktiv aus |
 | 29.11.2026 | Banking-Reiter nach Kontoinhaber gruppiert (je Bank Zwischenüberschrift und Zwischensumme, Darlehen am Gruppenende und nicht in der Summe, unten eine Zeile je Inhaber über alle Banken). Inhaber = `banking_accounts.owner_name`; der Sidecar liefert ihn beim „Bank verbinden“ aus den UPD (HIUPD) und füllt **nur leere** Felder (Audit `account.owner_from_fints`), ohne Inhaber Gruppe „Zuordnung offen“ | Owner-Auftrag 19:36; Inhaber nie aus Bezeichnung raten — einzige Ableitung: Inhaber Jürgen Bickel + Mietkonto/Immobilien/Stromkonto → „Jürgen Bickel – Immobilien“ |
 | 29.11.2026 | Telegram-Diät: Dringend je Vorgang einmal (Merker) und nur echt; Abend = Delta; „Jetzt handeln“-Punkte ruhen nach 3 Briefings (Gedächtnis `briefing/telegram-diaet.json`); Zuordnungsfragen nur Zähler; Banking eine Zeile je Bank; Tageslicht-Karte des Dashboards als Telegram-Foto mit Briefing als Bildunterschrift (gleiche Komponente, headless) | Owner-Befund 29.11.: 16 Bot-Nachrichten an einem Tag (7 Dringend mit Wiederholungen und Fehlalarmen, 6 Banking à ~20 Zeilen, Morgen und Abend mit identischer Liste); Freigabe 22:05, Zielwert ≤ 4/Tag |
+| 01.12.2026 | Global Snow Monitor als integriertes Modul `snow` (eigene Tabellen `snow_*`, eigener Timer, Reiter „Snow Monitor“) statt eigenständiger Anwendung; nur freie Quellen mit API (Open-Meteo ECMWF/GFS/ICON, ERA5, SNOTEL, SLF, JMA, EAWS, avalanche.org, Avalanche Canada, NOAA CPC), kein Auslesen von Webseiten; Bewertung deterministisch, KI nur optionale Einordnung; Snow Briefing standardmäßig als Zeile im Morgenbriefing, Powder Alerts als eigene Nachricht (max. 2/Tag) | Owner-Auftrag 30.11.2026; einfachste robuste Lösung ohne neue Infrastruktur und ohne laufende Kosten; Telegram-Diät |
 | 29.11.2026 | Abweichender Kontoinhaber laut Bank wird gemeldet statt überschrieben: `banking/inhaber.ts` vergleicht beim „Bank verbinden“ den Bankwert mit dem gespeicherten Inhaber (Schreibweise normalisiert, auch KSK „Nachname / Vorname“), Ablage `artifacts/personal/banking-inhaber/abweichungen.json`, Audit `account.owner_mismatch`, Abschnitt 8 im Banking-Wochencheck, je Abweichung einmal; PATCH Inhaber = bestätigt bzw. behoben | Owner-Freigabe 20:09 „go Inhaberabweichung melden“; kein Schema-Umbau |
 
 ### 8.3 Glossar
@@ -332,6 +337,7 @@ Der Test `src/modules/docs-mirror/__tests__/systemhandbuch.test.ts` prüft bei j
 | Timer | `neuheiten-stunde`, `neuheiten-vorbriefing` | 3.2, 4.2 |
 | Timer | `banking-wochencheck` | 3.2, 4.4 |
 | Timer | `docs-mirror` | 3.2 |
+| Timer | `snow-lauf` | 3.2, 4.3a |
 | Timer | `openclaw-backup-daily`, `openclaw-backup-weekly`, `openclaw-backup-monthly` | 3.2, 4.6 |
 | Timer | `montagslauf-auswertung` | Altlast, einmalig 12.10.2026, deaktiviert |
 | Timer (nur auf dem VPS, nicht im Repo) | `openclaw-sharepoint-sync`, `openclaw-nk-obligations-daily`, `hdcc-prompt-inbox`, `hdcc-dropbox-inbox` | 3.2 bzw. HDCC |

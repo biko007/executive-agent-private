@@ -173,6 +173,8 @@ export interface MorgenKurzDaten {
   trading: string | null;
   /** fertige Zeile, nur bei Ablauf < 14 Tage oder Fehler */
   ccLogin: string | null;
+  /** Snow Monitor (30.11.2026): Einschub an Berichtstagen, sonst null/fehlt */
+  schnee?: string | null;
 }
 
 export interface AbendKurzDaten {
@@ -372,6 +374,7 @@ export function morgenKurzZeilen(d: MorgenKurzDaten): string[] {
   if (d.gesundheit) sonstiges.push(d.gesundheit);
   if (d.trading) sonstiges.push(d.trading);
   if (z.quellenZeile) sonstiges.push(z.quellenZeile);
+  if (d.schnee) sonstiges.push(d.schnee);
   if (sonstiges.length) zeilen.push('', ...sonstiges);
 
   zeilen.push(...fussZeilen(d.ccLogin));

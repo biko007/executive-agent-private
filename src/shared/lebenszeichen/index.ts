@@ -194,6 +194,17 @@ export const INTEGRATIONEN: IntegrationDef[] = [
     anleitung: 'Bei Google (myaccount.google.com/apppasswords) ein neues App-Passwort erzeugen und per ssh -t vps mit „bash scripts/secret-setzen.sh GMAIL_APP_PASSWORD“ eintragen.',
   },
   {
+    /* Global Snow Monitor (30.11.2026): Timer snow-lauf 05:15/17:15 Berlin. Grenze 1 Tag =
+       zwei ausgefallene Läufe. Kein Zugang nötig (freie Quellen) → nie Owner-Aktion, nur dev. */
+    name: 'Snow Monitor', maxTage: 1,
+    lebenszeichen: async (z) => {
+      const [r] = await z.query(`SELECT max(beendet_at) AS erfolg FROM snow_laeufe WHERE art = 'planlauf' AND status IN ('ok', 'teilweise')`);
+      const [f] = await z.query(`SELECT zusammenfassung FROM snow_laeufe WHERE art = 'planlauf' AND status = 'fehler' ORDER BY id DESC LIMIT 1`);
+      return { erfolg: isoVon(r?.erfolg), fehler: f?.zusammenfassung ?? null };
+    },
+    anleitung: 'Keine Owner-Aktion: cc prüft journalctl --user -u snow-lauf und den Reiter Snow Monitor → Datenstatus.',
+  },
+  {
     name: 'FinTS (Banking)', maxTage: 8,
     lebenszeichen: async (z) => {
       const [r] = await z.query(`SELECT max(finished_at) AS erfolg FROM banking_sync_runs WHERE status LIKE 'SUCCESS%'`);

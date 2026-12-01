@@ -67,6 +67,7 @@ describe('Integrationen', () => {
     health_withings_tokens: [{ last_sync: vorTagen(0.3), last_sync_error: null }],
     health_oura_tokens: [{ last_sync: vorTagen(0.3), last_sync_error: null }],
     "status LIKE 'SUCCESS%'": [{ erfolg: vorTagen(6) }],
+    "art = 'planlauf' AND status IN": [{ erfolg: vorTagen(0.4) }],
   };
   test('alles frisch → up; FinTS mit 6 Tagen noch up (Grenze 8)', async () => {
     const b = await pruefeIntegrationen(zugriff({}, frisch, zeilen));
