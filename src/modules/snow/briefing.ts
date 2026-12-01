@@ -141,7 +141,7 @@ export async function baueInhalt(e: SnowEinstellungen, jetzt: Date): Promise<Bri
   }
 
   const regional: Record<string, Zeile[]> = {};
-  for (const r of ['europa', 'nordamerika', 'japan', 'international']) regional[r] = nach(frisch.filter((z) => z.region === r && z.kategorie !== 'hidden_gem'), (z) => z.travel).slice(0, 5);
+  for (const r of ['europa', 'nordamerika', 'japan', 'international']) regional[r] = nach(frisch.filter((z) => z.region === r), (z) => z.travel).slice(0, 5);
   const gems = nach(frisch.filter((z) => z.kategorie !== 'kern' && ((z.anomalie ?? 0) >= 70 || z.travel >= 55)), (z) => (z.anomalie ?? 0) + z.travel).slice(0, 5);
 
   const empfehlung = f.length
