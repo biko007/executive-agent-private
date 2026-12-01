@@ -58,6 +58,8 @@ export async function uebersicht(jetzt = new Date()) {
   const gebiete = akt.map((x) => ({
     ...zeileAus(x, jetzt),
     lat: x.stammdaten.lat, lon: x.stammdaten.lon, bevorzugt: bevorzugt.has(x.gebiet),
+    /* Reisezeit (Stammdaten, gerundeter Richtwert) für die Kernaussage der Dashboard-Übersicht */
+    reiseStunden: x.stammdaten.reiseStunden ?? null,
     station: x.kennzahlen?.messung?.station?.name ?? null,
   }));
   const ph = enso ? phase(enso) : 'unbekannt';
