@@ -475,7 +475,7 @@ export default function (api) {
      * + Briefingtext als EINE Nachricht). Die Unterschrift darf höchstens 1024
      * sichtbare Zeichen haben — das prüft der Aufrufer.
      */
-    async function sendTelegramPhotoHtml(chatId, photoPath, captionHtml) {
+    async function sendTelegramPhotoHtml(chatId, photoPath, captionHtml, replyMarkup) {
         if (!telegramBotToken)
             return false;
         try {
@@ -484,9 +484,15 @@ export default function (api) {
             form.append('photo', new Blob([fs.readFileSync(photoPath)], { type: 'image/png' }), path.basename(photoPath));
             form.append('caption', captionHtml);
             form.append('parse_mode', 'HTML');
+            if (replyMarkup)
+                form.append('reply_markup', JSON.stringify(replyMarkup));
             const res = await fetchWithTimeout(`https://api.telegram.org/bot${telegramBotToken}/sendPhoto`, { method: 'POST', body: form }, 30000);
-            if (!res.ok)
+            if (!res.ok) {
                 api.logger.warn(`[briefing] sendPhoto HTTP ${res.status}: ${(await res.text().catch(() => '')).slice(0, 200)}`);
+                /* Lehnt Telegram die Knöpfe ab, zweiter Versuch ohne — das Briefing ist wichtiger als die Knöpfe. */
+                if (replyMarkup && res.status >= 400 && res.status < 500)
+                    return sendTelegramPhotoHtml(chatId, photoPath, captionHtml);
+            }
             return res.ok;
         }
         catch (e) {
@@ -3708,7 +3714,7 @@ export default function (api) {
                 text, bild,
                 ziel: path.join(os.homedir(), '.openclaw', 'workspace', 'artifacts', 'personal', 'briefing', `tageslicht-${art}-${datum}.png`),
                 render: (a) => rendereTageslicht({ ...a, log: (t) => api.logger.warn(t) }),
-                sendeFoto: (png, unterschrift) => sendTelegramPhotoHtml(chatId, png, unterschrift),
+                sendeFoto: (png, unterschrift, knoepfe) => sendTelegramPhotoHtml(chatId, png, unterschrift, knoepfe ?? undefined),
                 sendeText: async (html) => (await sendTelegramHtmlWithMarkup(chatId, html, undefined)).sent,
                 log: (t) => api.logger.info(`${t} (${ARTNAME[art]})`),
             });

@@ -13,6 +13,7 @@ import { kopfblockLesen } from '../report-telegram/index.js';
 import { ccEinordnung, VERALTET_TAGE } from './abschnitte.js';
 import type { CcLoginStand, CcReport, FristErledigt, KontoStand, NkFrist, ReiseKurz, TradingStatus, TradingTag, VorbriefingStand } from './abschnitte.js';
 import { reiseFluege, type ReiseFluege } from './zeitplan.js';
+import { BANKING_URL } from './kurz.js';
 import { AKTION_TAGE, berichtTag, entwurfStand, istSendeAktion, mailZiele, offeneAktionen } from './aktionen.js';
 import type { MailKurz, MailZiel, OffeneAktionen } from './aktionen.js';
 
@@ -399,7 +400,7 @@ export function bankingHandlungZeilen(
   const alter = jetzt.getTime() - Date.parse(String(stand?.letzterCheck || ''));
   const n = Number(stand?.unklar);
   if (Number.isFinite(n) && n > 0 && alter >= 0 && alter < UNKLAR_ANZEIGE_STUNDEN * 3600_000) {
-    zeilen.push(`🏦 ${n} unklare Buchung${n === 1 ? '' : 'en'} ab 25 € (Wochencheck) → Report Banking-Wochencheck`);
+    zeilen.push(`🏦 ${n} unklare Buchung${n === 1 ? '' : 'en'} ab 25 € (Wochencheck) → ${BANKING_URL}`);
   }
   return zeilen;
 }

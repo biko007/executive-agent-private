@@ -4,6 +4,12 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+
+## 01.12.2026 – Briefing-Links als Knöpfe
+
+- Owner-Befund 08:13: „→ öffnen“ in der Bildunterschrift des Briefing-Fotos auf Telegram iOS nicht antippbar, „Report Banking-Wochencheck“ gar nicht verlinkt.
+- Fix: Dashboard-Links werden aus der Bildunterschrift genommen und als Inline-Knöpfe (`reply_markup`) unter das Foto gesetzt (`briefing/kurz.ts` `linksAlsKnoepfe`/`knopfText`, max. 2 Reihen à 3, „Dashboard“ zuletzt, Zeile „Vollansicht“ entfällt); Morgen und Abend. Banking-Zeile verlinkt `?tab=banking` statt „→ Report Banking-Wochencheck“. `sendTelegramPhotoHtml` nimmt Knöpfe, zweiter Versuch ohne bei 4xx. Text-Rückfall unverändert mit sichtbaren Adressen.
+- Tests: `telegram-diaet-20261129.test.ts` (Knopfaufbau, Länge), `kurz.test.ts` (Banking-Zeile).
 ## 2026-12-01 — Global Snow Monitor (Owner-Auftrag 30.11.2026)
 
 Neues Modul `src/modules/snow` mit Timer `snow-lauf` (05:15/17:15 Berlin): weltweite Beobachtung von 107 Skigebieten

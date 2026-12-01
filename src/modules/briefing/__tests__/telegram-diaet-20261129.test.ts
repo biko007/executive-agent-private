@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   abendKurzZeilen, handelnSchluessel, zombieAuswahl, zaehleGezeigt, handelnGezeigt, ruhendeListe, zuordnungNeu,
-  morgenVon, leseDiaet, schreibeDiaet, ZOMBIE_MAX, grundstandDiaet, zuordnungGezeigtNeu, bildunterschrift, sichtbareLaenge, CAPTION_MAX,
+  morgenVon, leseDiaet, schreibeDiaet, ZOMBIE_MAX, grundstandDiaet, zuordnungGezeigtNeu, bildunterschrift, linksAlsKnoepfe, KNOEPFE_MAX, sichtbareLaenge, CAPTION_MAX,
   tageslichtKopf, tageslichtHtml, zustellenMitBild, sonneMondZeile, wetterMorgenZeile, FRISTEN_URL,
   handelnZeile, type HandelnFrist, type DiaetStand, type AbendKurzDaten,
 } from '../index.js';
@@ -178,10 +178,11 @@ describe('Gedächtnisdatei', () => {
 });
 
 describe('Bildunterschrift', () => {
-  test('Dashboard-Links werden antippbare Pfeile und zählen nicht', () => {
+  test('Dashboard-Links fallen aus dem Text (werden Knöpfe) und zählen nicht', () => {
     const html = `🧩 19 Zuordnungsfragen offen (3 neu) → ${FRISTEN_URL}`;
     const u = bildunterschrift(html);
-    expect(u).toBe(`🧩 19 Zuordnungsfragen offen (3 neu) <a href="${FRISTEN_URL}">→ öffnen</a>`);
+    expect(u).toBe('🧩 19 Zuordnungsfragen offen (3 neu)');
+    expect(u).not.toContain('<a ');
     expect(sichtbareLaenge(u)).toBeLessThan(sichtbareLaenge(html));
     expect(sichtbareLaenge('<b>a&amp;b</b>')).toBe(3);
     // UTF-16 wie Telegram: ein Emoji zählt 2 (Review 29.11.2026)
@@ -193,6 +194,52 @@ describe('Bildunterschrift', () => {
   });
   test('fremde Links bleiben Text', () => {
     expect(bildunterschrift('x → https://example.org/a')).toBe('x → https://example.org/a');
+  });
+});
+
+describe('Knöpfe statt Textlinks (Owner 01.12.2026)', () => {
+  const D = 'https://app.bikobickel.de/dashboard/';
+  const morgen = [
+    '<b>☀️ Morgenbriefing Mi 02.12.</b>',
+    '<b>⚡ Jetzt handeln</b>',
+    `+ 3 weitere → ${D}?tab=heute`,
+    `🏠 NK: 8 offen (8 überfällig) → ${D}?tab=heute`,
+    `💤 5 ruhend → ${D}?tab=heute`,
+    `🧩 188 Zuordnungsfragen offen → ${D}?tab=heute`,
+    `🏦 3 unklare Buchungen ab 25 € (Wochencheck) → ${D}?tab=banking`,
+    `❄️ Snow: Top Whistler (Travel 72) → ${D}?tab=snow`,
+    '',
+    `Vollansicht → ${D}`,
+  ].join('\n');
+
+  test('Aufbau: höchstens 2 Reihen à 3, Dashboard zuletzt, absolute https-Adressen', () => {
+    const { html, markup } = linksAlsKnoepfe(morgen);
+    const reihen = markup!.inline_keyboard;
+    expect(reihen.length).toBeLessThanOrEqual(2);
+    expect(reihen.every((r) => r.length <= 3)).toBe(true);
+    const alle = reihen.flat();
+    expect(alle.length).toBe(KNOEPFE_MAX);
+    expect(alle.at(-1)).toEqual({ text: 'Dashboard', url: D });
+    expect(alle.map((k) => k.text)).toEqual(['Heute', 'NK', 'Ruhend', 'Zuordnungsfragen', 'Banking', 'Dashboard']);
+    expect(alle.every((k) => /^https:\/\/app\.bikobickel\.de\/dashboard\//.test(k.url))).toBe(true);
+    expect(html).not.toContain('https://');
+    expect(html).not.toContain('Vollansicht');
+    expect(html).not.toContain('→ öffnen');
+    expect(html.endsWith('\n')).toBe(false);
+    expect(html).toContain('🏠 NK: 8 offen (8 überfällig)');
+  });
+  test('wenige Links → Snow bleibt erhalten, eine Reihe', () => {
+    const { markup } = linksAlsKnoepfe(`❄️ Snow: x → ${D}?tab=snow\n\nVollansicht → ${D}`);
+    expect(markup).toEqual({ inline_keyboard: [[{ text: 'Snow', url: `${D}?tab=snow` }, { text: 'Dashboard', url: D }]] });
+  });
+  test('ohne Dashboard-Links keine Knöpfe; Report-Verweis ist kein Text-Pfeil mehr', () => {
+    expect(linksAlsKnoepfe('nur Text').markup).toBeNull();
+    expect(morgen).not.toContain('Report Banking-Wochencheck');
+  });
+  test('Bildunterschrift eines vollen Morgenbriefings bleibt ≤ 1024', () => {
+    const lang = [morgen, ...Array.from({ length: 12 }, (_, i) => `• Frist ${i}: ${'y'.repeat(60)}`)].join('\n');
+    expect(sichtbareLaenge(linksAlsKnoepfe(lang).html)).toBeLessThan(sichtbareLaenge(lang));
+    expect(sichtbareLaenge(linksAlsKnoepfe(morgen).html)).toBeLessThanOrEqual(CAPTION_MAX);
   });
 });
 
@@ -226,13 +273,13 @@ describe('Tageslicht-Karte', () => {
 describe('Zustellung mit Bild (Attrappe)', () => {
   const bild = { kopf: ['k'], jetztMin: 420, zone: null };
   const attrappe = (o: { render?: string | null; foto?: boolean } = {}) => {
-    const log = { render: 0, foto: [] as string[], text: [] as string[] };
+    const log = { render: 0, foto: [] as string[], knoepfe: [] as unknown[], text: [] as string[] };
     return {
       log,
       deps: {
         ziel: '/tmp/x.png',
         render: async () => { log.render++; return o.render === undefined ? '/tmp/x.png' : o.render; },
-        sendeFoto: async (_png: string, u: string) => { log.foto.push(u); return o.foto ?? true; },
+        sendeFoto: async (_png: string, u: string, k: unknown) => { log.foto.push(u); log.knoepfe.push(k); return o.foto ?? true; },
         sendeText: async (t: string) => { log.text.push(t); return true; },
       },
     };
@@ -243,7 +290,8 @@ describe('Zustellung mit Bild (Attrappe)', () => {
     const r = await zustellenMitBild({ text: `<b>☀️ Morgenbriefing</b>\nVollansicht → ${FRISTEN_URL}`, bild, ...a.deps });
     expect(r).toEqual({ ok: true, weg: 'foto' });
     expect(a.log.foto).toHaveLength(1);
-    expect(a.log.foto[0]).toContain('<a href=');
+    expect(a.log.foto[0]).not.toContain('Vollansicht');
+    expect(a.log.knoepfe[0]).toEqual({ inline_keyboard: [[{ text: 'Dashboard', url: FRISTEN_URL }]] });
     expect(a.log.text).toEqual([]);
   });
   test('Rendern fällt aus → Text wie bisher, keine zweite Nachricht', async () => {
