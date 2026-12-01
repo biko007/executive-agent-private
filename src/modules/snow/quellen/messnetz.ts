@@ -67,9 +67,18 @@ export function plausibel(x: number | null, max: number): number | null {
 
 /* ── SNOTEL (USA) ─────────────────────────────────────────────────────── */
 
+/**
+ * Aktive SNOTEL-Stationen MIT laufendem Schneehöhensensor (SNWD). Manche
+ * SNOTEL-Stationen messen nur das Wasseräquivalent; sie wären als Zuordnung
+ * wertlos (festgestellt 01.12.2026: 5 Gebiete ohne Werte). Netz und Sensor
+ * werden hier geprüft, weil der Netzfilter der API nicht zuverlässig greift.
+ */
 export async function snotelStationen(): Promise<Station[]> {
-  const d = await json('https://wcc.sc.egov.usda.gov/awdbRestApi/services/v1/stations?networkCds=SNTL&activeOnly=true&returnForecastPointMetadata=false&returnReservoirMetadata=false&returnStationElements=false', 90_000);
-  return (Array.isArray(d) ? d : []).map((s: any) => ({
+  // `elements=SNWD` liefert nur Stationen mit diesem Sensor; Elementlisten selbst lehnt die API
+  // bei allen Stationen ab („number of station elements exceeds the amount allowed", 01.12.2026).
+  const d = await json('https://wcc.sc.egov.usda.gov/awdbRestApi/services/v1/stations?stationTriplets=*:*:SNTL&elements=SNWD&activeOnly=true&returnForecastPointMetadata=false&returnReservoirMetadata=false&returnStationElements=false', 120_000);
+  return (Array.isArray(d) ? d : []).filter((s: any) => s.networkCode === 'SNTL')
+    .map((s: any) => ({
     netz: 'snotel' as const, id: String(s.stationTriplet), name: String(s.name),
     lat: Number(s.latitude), lon: Number(s.longitude),
     hoehe: Math.round(Number(s.elevation) * 0.3048), // AWDB: Fuß

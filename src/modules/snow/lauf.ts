@@ -26,6 +26,8 @@ import { braucht, ordneZu, type Zuordnung } from './zuordnung.js';
 import * as store from './store.js';
 
 export const DASHBOARD_SNOW_URL = 'https://app.bikobickel.de/dashboard/?tab=snow';
+/** Höchstdauer des ERA5-Saisonschritts je Lauf */
+export const ERA5_BUDGET_MS = 4 * 60_000;
 
 export interface QuellenStatus { ok: number; fehler: number; letzteMeldung?: string; ausgelassen?: boolean }
 export interface LaufOptionen {
@@ -93,6 +95,8 @@ export async function planlauf(opt: LaufOptionen = {}): Promise<Ergebnis> {
   await store.syncGebiete(alleStamm, e.ausgeschlossen);
   let zeilen = await store.ladeGebiete(true);
   if (opt.nur?.length) zeilen = zeilen.filter((z) => opt.nur!.includes(z.id));
+  // Abgebrochene Läufe (Prozess beendet, Status blieb „läuft") sichtbar als Fehler abschließen
+  await store.schliesseVerwaisteLaeufe();
   const laufId = await store.starteLauf('planlauf');
   const fehler = async (quelle: string, gebiet: string | null, meldung: string) => {
     q(quelle).fehler++;
@@ -258,12 +262,21 @@ export async function planlauf(opt: LaufOptionen = {}): Promise<Ergebnis> {
     const saisonStand = await store.letzteSaison(saison);
     const era5Bis = tagMinus(heuteB, ERA5_VERZUG_TAGE);
     const saisonStart = `${saison.slice(0, 4)}-07-01`;
+    /* Zeitbudget: Die Saisonreihe ist ein langsames Hintergrundsignal. Antwortet das
+       ERA5-Archiv zäh (01.12.2026: HTTP 500 in Serie), holt der nächste Lauf den Rest —
+       der Lauf selbst bleibt kurz. Je Gebiet ein Versuch, nach 3 Fehlern in Folge Schluss. */
+    const era5Ende = Date.now() + ERA5_BUDGET_MS;
+    let era5FehlerFolge = 0;
     if (ausfall.has('era5')) { q('era5').ausgelassen = true; await fehler('era5', null, 'Simulierter Ausfall (Test)'); }
     else for (const [id, x] of gebiete) {
       const k = klima.get(id);
       if (!k || saisonStand.get(id)?.bis === era5Bis) continue;
+      if (Date.now() > era5Ende || era5FehlerFolge >= 3) {
+        q('era5').letzteMeldung = `Zeitbudget/Fehlerfolge erreicht – Rest im nächsten Lauf`;
+        break;
+      }
       try {
-        const reihe = await holeEra5(x.g.lat, x.g.lon, x.hoehe, saisonStart, era5Bis);
+        const reihe = await holeEra5(x.g.lat, x.g.lon, x.hoehe, saisonStart, era5Bis, 1);
         const werte = reihe.map((r) => r.schnee).filter((s): s is number => s !== null);
         if (werte.length < reihe.length * 0.9) { await fehler('era5', id, 'Saisonreihe lückenhaft'); continue; }
         const summe = Math.round(werte.reduce((a, b) => a + b, 0) * 10) / 10;
@@ -271,7 +284,8 @@ export async function planlauf(opt: LaufOptionen = {}): Promise<Ergebnis> {
         await store.speichereSaison(id, saison, era5Bis, summe, mittel);
         saisonStand.set(id, { bis: era5Bis, summe, mittel });
         q('era5').ok++;
-      } catch (err: any) { await fehler('era5', id, err?.message ?? String(err)); }
+        era5FehlerFolge = 0;
+      } catch (err: any) { era5FehlerFolge++; await fehler('era5', id, err?.message ?? String(err)); }
     }
 
     // 4. Bewertung

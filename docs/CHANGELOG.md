@@ -6,7 +6,7 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ## 2026-12-01 — Global Snow Monitor (Owner-Auftrag 30.11.2026)
 
-Neues Modul `src/modules/snow` mit Timer `snow-lauf` (05:15/17:15 Berlin): weltweite Beobachtung von 99 Skigebieten
+Neues Modul `src/modules/snow` mit Timer `snow-lauf` (05:15/17:15 Berlin): weltweite Beobachtung von 107 Skigebieten
 (Europa, Nordamerika, Japan, Hidden Gems) aus freien Quellen (Open-Meteo ECMWF/GFS/ICON, ERA5-Klimatologie,
 SNOTEL, SLF IMIS, JMA AMeDAS, EAWS, avalanche.org, Avalanche Canada, NOAA CPC ENSO). Tabellen `snow_*`
 (Prognosen je Lauf unveränderlich), deterministische Scores (Snow & Ski, Travel Opportunity, Snow Anomaly) mit

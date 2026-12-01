@@ -29,13 +29,13 @@ export interface KlimaDaten {
   saisons: number;
 }
 
-export async function holeEra5(lat: number, lon: number, hoehe: number, von: string, bis: string): Promise<Array<{ datum: string; schnee: number | null }>> {
+export async function holeEra5(lat: number, lon: number, hoehe: number, von: string, bis: string, versuche = 3): Promise<Array<{ datum: string; schnee: number | null }>> {
   const p = new URLSearchParams({
     latitude: lat.toFixed(4), longitude: lon.toFixed(4), elevation: String(hoehe),
     start_date: von, end_date: bis, daily: 'snowfall_sum', timezone: 'GMT',
   });
   let letzter = '';
-  for (let v = 1; v <= 3; v++) {
+  for (let v = 1; v <= versuche; v++) {
     try {
       const res = await fetchWithTimeout(`https://archive-api.open-meteo.com/v1/archive?${p}`, { headers: { 'User-Agent': 'bikosoc-snow-monitor/1.0' } }, 90_000);
       if (res.ok) {
@@ -49,7 +49,7 @@ export async function holeEra5(lat: number, lon: number, hoehe: number, von: str
     } catch (e: any) {
       letzter = e?.message ?? String(e);
     }
-    if (v < 3) await sleep(10_000 * v);
+    if (v < versuche) await sleep(10_000 * v);
   }
   throw new Error(`ERA5: ${letzter}`);
 }

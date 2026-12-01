@@ -29,8 +29,12 @@ export async function ordneZu(gebiete: Gebiet[], jetzt: Date): Promise<{ ergebni
   const ergebnis = new Map<string, Zuordnung>();
   const brauche = (pred: (g: Gebiet) => boolean) => gebiete.some(pred);
 
+  /* Fällt eine Stationsliste aus, bleibt die bisherige Zuordnung der betroffenen
+     Gebiete stehen (sie fehlen im Ergebnis) — sonst würde ein Netzfehler die
+     Station für 30 Tage löschen (Befund 01.12.2026). */
+  const ausgefallen = new Set<string>();
   const laden = async <T>(name: string, f: () => Promise<T>, leer: T): Promise<T> => {
-    try { return await f(); } catch (e: any) { fehler.push(`${name}: ${e?.message ?? e}`); return leer; }
+    try { return await f(); } catch (e: any) { fehler.push(`${name}: ${e?.message ?? e}`); ausgefallen.add(name); return leer; }
   };
   const snotel = brauche((g) => g.land === 'US') ? await laden('SNOTEL-Stationen', snotelStationen, [] as Station[]) : [];
   const slf = brauche((g) => ['CH', 'IT', 'AT', 'FR', 'DE'].includes(g.land)) ? await laden('SLF-Stationen', slfStationen, [] as Station[]) : [];
@@ -39,6 +43,8 @@ export async function ordneZu(gebiete: Gebiet[], jetzt: Date): Promise<{ ergebni
   fehler.push(...eaws.fehler.map((f) => `EAWS-Regionen ${f}`));
 
   for (const g of gebiete) {
+    const quelle = g.land === 'US' ? 'SNOTEL-Stationen' : g.land === 'JP' ? 'JMA-Stationen' : ['CH', 'IT', 'AT', 'FR', 'DE'].includes(g.land) ? 'SLF-Stationen' : null;
+    if ((quelle && ausgefallen.has(quelle)) || (EAWS_LAENDER.has(g.land) && eaws.fehler.length && !eaws.finde(g.lat, g.lon))) continue;
     const ort = { lat: g.lat, lon: g.lon, hoehe: bezugsHoehe(g) };
     let station: Zuordnung['station'] = null;
     if (g.land === 'US') station = naechsteStation(ort, snotel, 15, 900);

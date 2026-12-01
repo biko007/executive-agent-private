@@ -70,6 +70,14 @@ export async function beendeLauf(id: number, status: 'ok' | 'teilweise' | 'fehle
     [id, status, JSON.stringify(quellen), zusammenfassung.slice(0, 2000)]);
 }
 
+/** Läufe, die seit über einer Stunde „läuft" zeigen, wurden abgebrochen (Timeout, Neustart). */
+export async function schliesseVerwaisteLaeufe(): Promise<number> {
+  const r = await query(`UPDATE snow_laeufe SET status = 'fehler', beendet_at = NOW(),
+       zusammenfassung = COALESCE(zusammenfassung, '') || 'Abgebrochen (Prozess beendet, kein Abschluss)'
+     WHERE status = 'laeuft' AND gestartet_at < NOW() - INTERVAL '1 hour'`);
+  return r.rowCount ?? 0;
+}
+
 export async function protokolliereFehler(laufId: number | null, quelle: string, gebiet: string | null, meldung: string): Promise<void> {
   await query(`INSERT INTO snow_fehler (lauf_id, quelle, gebiet, meldung) VALUES ($1,$2,$3,$4)`, [laufId, quelle, gebiet, meldung.slice(0, 1000)]);
 }
