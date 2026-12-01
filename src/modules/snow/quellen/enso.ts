@@ -27,7 +27,7 @@ export function parseOni(text: string): { saison: string; wert: number } | null 
 /** Status („El Niño Advisory") und erster Satz der Synopsis aus der HTML-Seite. */
 export function parseDiskussion(html: string): { status: string | null; synopsis: string | null } {
   const text = html.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&')
-    .replace(/&ntilde;/g, 'ñ').replace(/\s+/g, ' ');
+    .replace(/&ntilde;/g, 'ñ').replace(/&#(\d+);/g, (_m, n) => String.fromCharCode(Number(n))).replace(/\s+/g, ' ');
   const s = text.match(/ENSO Alert System Status:\s*([^:]+?)\s+Synopsis:/i);
   const syn = text.match(/Synopsis:\s*(.+?\.)\s/i);
   return { status: s ? s[1].trim() : null, synopsis: syn ? syn[1].trim() : null };

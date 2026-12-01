@@ -133,10 +133,18 @@ export async function baueInhalt(e: SnowEinstellungen, jetzt: Date): Promise<Bri
       const min = z.fern ? e.alarm.travelMinFern : e.alarm.travelMin;
       if (z.travel >= min && a.travel < min) g.neu.push(`${z.name} (Travel ${z.travel})`);
     }
-    // Prognosen damals (7 T) gegen eingetretenen Neuschnee (Modellanalyse der letzten 7 Tage)
-    for (const z0 of (altInhalt?.a?.bevorstehend ?? []).slice(0, 5)) {
+    /* Prognose damals gegen Eingetretenes – nur über DASSELBE Zeitfenster: erst wenn
+       es abgelaufen ist (≥ 7 Tage: 7-Tage-Prognose gegen gefallene 7 Tage; ≥ 3 Tage:
+       72-h-Prognose gegen gefallene 72 h). Vorher wäre es ein Vergleich verschiedener
+       Zeiträume (Befund 01.12.2026). Näherung: Fenster beginnt beim Bericht. */
+    const tage = (jetzt.getTime() - Date.parse(letztes.erstellt_at)) / 86_400_000;
+    const paar = tage >= 7 ? { f: 'f7' as const, n: 'n7' as const, text: '7 Tage' } : tage >= 3 ? { f: 'f72' as const, n: 'n72' as const, text: '72 h' } : null;
+    if (!paar) g.prognosen.push(`Prognosefenster noch nicht abgelaufen (letzter Bericht vor ${Math.round(tage * 24)} h) – Vergleich ab 3 Tagen`);
+    else for (const z0 of [...(altInhalt?.a?.bevorstehend ?? []), ...(altInhalt?.c ?? [])].slice(0, 8)) {
       const jetztZ = frisch.find((z) => z.id === z0.id);
-      if (jetztZ && z0.f7 !== null) g.prognosen.push(`${z0.name}: erwartet ${cm(z0.f7)} cm, gefallen ${cm(jetztZ.n7)} cm (Modellanalyse 7 T)`);
+      if (jetztZ && z0[paar.f] !== null && !g.prognosen.some((x) => x.startsWith(z0.name))) {
+        g.prognosen.push(`${z0.name}: erwartet ${cm(z0[paar.f])} cm in ${paar.text}, gefallen ${cm(jetztZ[paar.n])} cm (Modellanalyse)`);
+      }
     }
   }
 
@@ -264,7 +272,10 @@ export async function erstelleUndZustellen(p: {
   const willTelegram = p.e.zustellung === 'telegram' || p.e.zustellung === 'beide' || p.art === 'test';
   const imMorgen = p.art === 'regulaer' && (p.e.zustellung === 'briefing' || p.e.zustellung === 'beide');
   const zustellung: Record<string, unknown> = { modus: p.e.zustellung, imMorgenbriefing: imMorgen, telegram: null as null | string };
-  const id = await store.speichereBriefing({ laufId: p.laufId, art: p.art, inhalt, telegramText: zeilen.join('\n'), briefingZeile: zeile, zustellung });
+  /* Ohne Lauf (Handaufruf --briefing) gilt der jüngste Lauf als Datenstand — sonst
+     fehlt dem nächsten Bericht die Bezugsbasis für „Veränderungen seit dem letzten Bericht". */
+  const laufId = p.laufId ?? (await store.letzterLauf())?.id ?? null;
+  const id = await store.speichereBriefing({ laufId, art: p.art, inhalt, telegramText: zeilen.join('\n'), briefingZeile: zeile, zustellung });
   if (willTelegram && !p.ohneVersand) {
     try {
       await sendeTelegram(`${p.art === 'test' ? 'TEST – ' : ''}${inhalt.titel}`, inhalt.f.some((o) => o.dringlichkeit === 'hoch') ? 'aktion' : 'hinweis',

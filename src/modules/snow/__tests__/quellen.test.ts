@@ -26,6 +26,7 @@ describe('ENSO', () => {
     expect(phase({ status: d.status, oniWert: 2.46 })).toBe('el_nino');
     expect(phase({ status: null, oniWert: -0.8 })).toBe('la_nina');
     expect(phase({ status: null, oniWert: null })).toBe('unbekannt');
+    expect(parseDiskussion('ENSO Alert System Status: El Niño Advisory Synopsis: chance (79&#37;). x').synopsis).toBe('chance (79%).');
   });
 });
 
