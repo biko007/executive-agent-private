@@ -50,3 +50,14 @@ Feste Kürzel des Owners: JB, MG24, L19, N24, ZZ5, S28, D4, D37, I83, YY. Vorsch
 4. Sekretariat schlägt Mandant/Kürzel/Sachgruppe vor; Ablage nach Freigabewort.
 5. Sicherung Variante A (Borg-Repo `sharepoint`, aktive Akte nächtlich, Historie einmalig) – ca. 1 Arbeitstag, unabhängig.
 6. Danach Umstellung auf `Sites.Selected` (Owner führt einen vorbereiteten Admin-Befehl aus).
+
+## Regel für Vorschläge und Schreibadapter (Owner 01.12.2026)
+
+- Vorschläge des Sekretariats nennen **keine Dropbox-Ablagepfade** mehr (`/Austausch/…`, `/transfer/…`).
+  Belege für die Buchhaltung: Monatsstapel `Scans/Austausch_SP/Buchhaltung JJJJ-MM <Mandant>`;
+  alles andere: „Ablage nach Aktenplan v1 (Mandant, Sachgruppe)“. Umgesetzt als Prompt-Regel und
+  Sperre (`sekretariat/ki.ts`, `ohneDropboxAblage`).
+- Ist der Mandant klar, das Objekt aber nicht, bleibt das Objekt leer (`Vorgang.mandant`); die
+  Objektzuordnung entscheidet die Buchhaltung.
+- Der Schreibadapter (Schritt 2) übernimmt diese Ziele und ersetzt den Platzhalter `JJJJ-MM <Mandant>`
+  durch den konkreten Ordner.
