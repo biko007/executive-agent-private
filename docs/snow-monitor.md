@@ -52,6 +52,7 @@ flowchart LR
 | Quelle | Grund |
 |---|---|
 | OpenSnow, Snow-Forecast, OnTheSnow, skiresort.de, Bergfex, SnowJapan | keine offene API; Nutzungsbedingungen verbieten automatisches Auslesen bzw. Seiten sperren Abrufe (skiresort.de: HTTP 403). Fragiles Auslesen von Webseiten wurde bewusst vermieden. Als Links nutzbar. |
+| Pistenplan (Owner 02.12.2026) | Die bemalten Panorama-Pläne sind urheberrechtlich geschützte Werke der Betreiber und werden **nur verlinkt**, nie eingebettet oder kopiert. Feld `pistenplan` in `stammdaten.json` = direkter, geprüfter Link auf die Pistenplan-Seite des Betreibers (Chip „Pistenplan“, Fuß der Karte „Offizieller Pistenplan ↗ (© Betreiber)“); fehlt er, verlinkt die Karte die Betreiber-Website, keine Websuche. Die eingebettete Karte ist OpenTopoMap (Relief, Höhenlinien; CC BY-SA) mit Pisten-Overlay OpenSnowMap (CC BY-SA), über den Kachel-Proxy des Dashboards. |
 | Betreiberangaben (Schneebericht, Lift-/Pistenstatus) | kein einheitliches maschinenlesbares Format; **Öffnungsgrad fehlt deshalb** und ist im Score als Saison-Schätzung ersetzt (ausgewiesen). Links in der Detailansicht. |
 | GeoSphere Austria, MeteoSchweiz, Météo-France, DWD, ECCC | Primärquellen der Modelle bzw. Stationsdaten mit eigenem Format je Land; Mehrwert gegenüber Open-Meteo + SLF/SNOTEL/JMA im ersten Ausbau zu gering. Erweiterung: neues Messnetz in `quellen/messnetz.ts`. |
 | Japan, Zentralasien, Kaukasus: Lawinenstufe | keine maschinenlesbare offizielle Warnstufe gefunden → „nicht verfügbar", Hinweis in Bewertung |

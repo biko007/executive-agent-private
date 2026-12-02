@@ -37,6 +37,8 @@ export interface Gebiet {
   reiseStunden: number;
   anreise: string;
   web: string;
+  /** direkter Link auf den offiziellen Pistenplan beim Betreiber (seit 02.12.2026; Plan bleibt © Betreiber, wird nur verlinkt) */
+  pistenplan?: string;
 }
 
 const REGIONEN = new Set<Region>(['europa', 'nordamerika', 'japan', 'international', 'suedhalbkugel']);
@@ -81,6 +83,7 @@ export function pruefeGebiet(g: any): string[] {
   if (!Array.isArray(g?.saison) || g.saison.length !== 2 || !g.saison.every((s: string) => MMTT.test(s))) f.push(`${id}: saison ungültig`);
   if (!(g?.reiseStunden > 0 && g.reiseStunden < 60)) f.push(`${id}: reiseStunden unplausibel`);
   if (!/^https:\/\//.test(String(g?.web ?? ''))) f.push(`${id}: web fehlt`);
+  if (g?.pistenplan !== undefined && !/^https:\/\//.test(String(g.pistenplan))) f.push(`${id}: pistenplan kein https-Link`);
   return f;
 }
 

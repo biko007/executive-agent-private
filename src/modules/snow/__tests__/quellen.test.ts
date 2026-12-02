@@ -10,7 +10,7 @@ import { punktInGeometrie, stufeOderNull } from '../quellen/lawine.js';
 import { berechneKlima, perzentilVon } from '../quellen/klima.js';
 import { parseOrt, baueUrl } from '../quellen/openmeteo.js';
 import { summe, modellKennzahlen, konsens, median, ortsStunde } from '../aggregation.js';
-import { ladeStammdaten, inSaison, saisonVon, saisonTag, bezugsHoehe } from '../stammdaten.js';
+import { ladeStammdaten, pruefeGebiet, inSaison, saisonVon, saisonTag, bezugsHoehe } from '../stammdaten.js';
 import { normiere } from '../einstellungen.js';
 import { zuwachs } from '../lauf.js';
 
@@ -147,6 +147,13 @@ describe('Stammdaten und Einstellungen', () => {
     expect(g.length).toBeGreaterThanOrEqual(90);
     for (const r of ['europa', 'nordamerika', 'japan', 'international']) expect(g.some((x) => x.region === r)).toBe(true);
     expect(g.filter((x) => x.kategorie === 'hidden_gem').length).toBeGreaterThanOrEqual(10);
+  });
+  test('Pistenplan: optional, aber nur als https-Link beim Betreiber', () => {
+    const basis = ladeStammdaten()[0];
+    expect(pruefeGebiet({ ...basis, pistenplan: undefined })).toEqual([]);
+    expect(pruefeGebiet({ ...basis, pistenplan: 'https://www.example.org/pistenplan' })).toEqual([]);
+    expect(pruefeGebiet({ ...basis, pistenplan: 'javascript:alert(1)' }).join()).toContain('pistenplan');
+    for (const g of ladeStammdaten()) if (g.pistenplan) expect(g.pistenplan).not.toMatch(/google\.|duckduckgo\.|bing\./);
   });
   test('Saison über den Jahreswechsel', () => {
     const g = { saison: ['11-28', '04-20'] as [string, string] };
