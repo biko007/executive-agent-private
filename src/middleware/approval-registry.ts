@@ -17,6 +17,9 @@ export interface ApprovalSpec {
  * Each endpoint that mutates data must be listed here.
  */
 export const APPROVAL_ENDPOINTS: Record<string, ApprovalSpec> = {
+  // Sekretariat (Owner-Entscheidung 03.12.2026): Antwortentwurf freigeben — einmalig, an Inhalt und Stand gebunden
+  'sekretariat.freigabe': { endpointKey: 'sekretariat.freigabe', method: 'POST', pathPattern: '/api/sekretariat/vorgaenge/:id/schritte/:schritt/freigeben', requiresApproval: true, idempotency: false, description: 'Sekretariat: Schritt freigeben (Auftrag an cc)' },
+
   // Properties
   'properties.update': { endpointKey: 'properties.update', method: 'PATCH', pathPattern: '/api/assets/properties/:id', requiresApproval: true, idempotency: false, description: 'Update property details' },
 

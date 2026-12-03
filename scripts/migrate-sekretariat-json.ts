@@ -35,6 +35,7 @@ import { canonicalHash } from '../src/util/canonical.js';
 import { sperre } from '../src/modules/neuheiten/bericht.js';
 import type { ElementStand, Vorgang } from '../src/modules/sekretariat/lauf.js';
 import { schreibeAlles, schreibeAbbild } from '../src/modules/sekretariat/speicher.js';
+import { freigabeInhalt } from '../src/modules/sekretariat/akte.js';
 
 const HIER = path.dirname(fileURLToPath(import.meta.url));
 const PERSONAL = path.join(os.homedir(), '.openclaw', 'workspace', 'artifacts', 'personal');
@@ -50,18 +51,6 @@ export function wirdRuhend(v: Vorgang, jetzt: Date): boolean {
   if (v.frist) return false;
   if ((v.fristen ?? []).some((f) => !f.erledigt)) return false;
   return Date.parse(v.aktualisiert) < jetzt.getTime() - RUHEND_TAGE * 86_400_000;
-}
-
-/** Was im Pilot freigegeben wird: genau dieser Inhalt wird gehasht und angezeigt. */
-export function freigabeInhalt(v: Vorgang) {
-  return {
-    vorgang: v.kennung,
-    kurz: v.kurz ?? null,
-    titel: v.titel,
-    vorschlag: v.vorschlag,
-    naechsterSchritt: v.naechsterSchritt,
-    absender: v.absender ?? null,
-  };
 }
 
 async function main(): Promise<number> {

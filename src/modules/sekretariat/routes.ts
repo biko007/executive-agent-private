@@ -1,0 +1,125 @@
+/**
+ * sekretariat/routes — Kern-Routen für den Dashboard-Reiter „Sekretariat“.
+ *
+ * Auth: Bearer CORE_SERVICE_TOKEN wie alle Core-Modulrouten. Das Dashboard
+ * ruft über proxyToCore hinter seiner Sitzungsprüfung (Änderungen zusätzlich
+ * hinter CSRF) und setzt X-Actor und X-Dashboard-Session-ID; nur damit lässt
+ * sich eine Freigabe-Kennung einlösen (Sitzung und Akteur müssen passen).
+ *
+ *   GET  /api/sekretariat/vorgaenge?ansicht=&objekt=&mandant=&vorschlag=&frist_bis=&wartetage=&q=
+ *   GET  /api/sekretariat/vorgaenge/<kurz|kennung>
+ *   POST /api/sekretariat/vorgaenge/<k>/ereignis              { art, text?, datum? }
+ *   POST /api/sekretariat/vorgaenge/<k>/schritte/<id>/vorschau
+ *   POST /api/sekretariat/vorgaenge/<k>/schritte/<id>/freigeben  Header X-Approval-Token, Body aus der Vorschau
+ *   POST /api/sekretariat/vorgaenge/<k>/schritte/<id>/ablehnen   { grund }
+ *
+ * Logik in akte.ts — dieselben Funktionen nutzt später das Sprachgespräch.
+ */
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { ANSICHTEN, AkteFehler, liste, detail, ereignis, vorschau, freigeben, ablehnen, standardUmgebung, type Ansicht } from './akte.js';
+import { aktiverSpeicher } from './speicher.js';
+import { rueckmeldungen, graphEntwurfSuche } from './rueckmeldung.js';
+import { graphGet } from '../../shared/m365/index.js';
+import os from 'node:os';
+import path from 'node:path';
+
+/* Rückmeldung auch beim Öffnen der Liste, höchstens alle 2 Minuten — so sieht der
+   Owner ein fertiges Ergebnis, ohne auf den Stundenlauf zu warten. */
+const RUECKMELDUNG_ABSTAND_MS = 120_000;
+let letzteRueckmeldung = 0;
+async function rueckmeldungAnstossen(zustand: string, log: (m: string) => void): Promise<void> {
+  if (Date.now() - letzteRueckmeldung < RUECKMELDUNG_ABSTAND_MS) return;
+  letzteRueckmeldung = Date.now();
+  const env = (k: string) => process.env[k] ?? '';
+  const graph = env('M365_TENANT_ID') && env('M365_CLIENT_ID') && env('M365_CLIENT_SECRET')
+    ? graphEntwurfSuche((u) => graphGet(env('M365_TENANT_ID'), env('M365_CLIENT_ID'), env('M365_CLIENT_SECRET'), u)) : null;
+  try {
+    await rueckmeldungen({ specDir: path.join(os.homedir(), 'bikosoc-spec'), zustand, entwurfSuche: graph, log });
+  } catch (e: any) { log(`[sekretariat] Rückmeldung: ${String(e?.message ?? e).slice(0, 200)}`); }
+}
+
+function json(res: ServerResponse, status: number, data: unknown) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(data));
+}
+
+async function leseKoerper(req: IncomingMessage, max = 20_000): Promise<any> {
+  const teile: Buffer[] = [];
+  let laenge = 0;
+  for await (const c of req) {
+    laenge += (c as Buffer).length;
+    if (laenge > max) throw new AkteFehler(413, 'ZU_GROSS', 'Anfrage zu groß');
+    teile.push(c as Buffer);
+  }
+  try { return JSON.parse(Buffer.concat(teile).toString('utf-8') || '{}'); } catch { throw new AkteFehler(400, 'JSON_UNGUELTIG', 'Kein gültiges JSON'); }
+}
+
+const SCHLUESSEL = '([A-Za-z0-9ÄÖÜäöüß_.-]{2,80})';
+
+export function registerSekretariatHttpRoutes(api: any) {
+  const coreServiceToken = process.env.CORE_SERVICE_TOKEN || '';
+
+  api.registerHttpRoute({
+    path: '/api/sekretariat',
+    auth: 'plugin',
+    match: 'prefix',
+    handler: async (req: IncomingMessage, res: ServerResponse): Promise<boolean> => {
+      const authHeader = req.headers?.authorization || '';
+      if (!coreServiceToken || authHeader !== `Bearer ${coreServiceToken}`) { json(res, 401, { error: 'Unauthorized' }); return true; }
+      const url = new URL(req.url ?? '/', 'http://localhost');
+      const pfad = decodeURIComponent(url.pathname.replace(/\/+$/, ''));
+      const methode = (req.method || 'GET').toUpperCase();
+      const actor = (req.headers['x-actor'] as string) || '';
+      const sessionId = (req.headers['x-dashboard-session-id'] as string) || '';
+      const u = standardUmgebung();
+      try {
+        /* Vor der Übernahme gibt es keine Akte in der Datenbank — klar sagen statt leerer Liste. */
+        if ((await aktiverSpeicher()) !== 'db') { json(res, 503, { error: 'Akte nicht verfügbar (Übernahme ausstehend oder Speicher=json)', code: 'AKTE_FEHLT' }); return true; }
+
+        if (methode === 'GET' && pfad === '/api/sekretariat/vorgaenge') {
+          await rueckmeldungAnstossen(u.zustand, (m) => api.logger?.info?.(m));
+          const q = url.searchParams;
+          const ansicht = (ANSICHTEN as readonly string[]).includes(q.get('ansicht') ?? '') ? q.get('ansicht') as Ansicht : 'fuer-sie';
+          json(res, 200, await liste({
+            ansicht, objekt: q.get('objekt') || undefined, mandant: q.get('mandant') || undefined, vorschlag: q.get('vorschlag') || undefined,
+            fristBis: /^\d{4}-\d{2}-\d{2}$/.test(q.get('frist_bis') ?? '') ? q.get('frist_bis')! : undefined,
+            minWartetage: Number(q.get('wartetage')) || undefined, suche: q.get('q')?.slice(0, 80) || undefined,
+          }));
+          return true;
+        }
+        const dm = pfad.match(new RegExp(`^/api/sekretariat/vorgaenge/${SCHLUESSEL}$`));
+        if (methode === 'GET' && dm) {
+          const d = await detail(dm[1]);
+          json(res, d ? 200 : 404, d ?? { error: 'Vorgang unbekannt' });
+          return true;
+        }
+        if (methode !== 'POST') return false;
+
+        /* Ab hier schreibend: Akteur und Sitzung kommen nur vom Dashboard-Proxy. */
+        if (!actor || !sessionId) { json(res, 403, { error: 'Dashboard-Sitzung fehlt', code: 'SITZUNG_FEHLT' }); return true; }
+        const em = pfad.match(new RegExp(`^/api/sekretariat/vorgaenge/${SCHLUESSEL}/ereignis$`));
+        if (em) { json(res, 200, await ereignis(em[1], await leseKoerper(req), actor, u)); return true; }
+        const sm = pfad.match(new RegExp(`^/api/sekretariat/vorgaenge/${SCHLUESSEL}/schritte/(\\d{1,9})/(vorschau|freigeben|ablehnen)$`));
+        if (sm) {
+          const [, k, id, aktion] = sm;
+          const s = { sessionId, actor };
+          if (aktion === 'vorschau') { json(res, 200, await vorschau(k, Number(id), s)); return true; }
+          const body = await leseKoerper(req);
+          if (aktion === 'freigeben') {
+            json(res, 200, await freigeben(k, Number(id), String(req.headers['x-approval-token'] || ''), body, s, u));
+            return true;
+          }
+          json(res, 200, await ablehnen(k, Number(id), body?.grund, s, u));
+          return true;
+        }
+        return false;
+      } catch (e: any) {
+        if (e instanceof AkteFehler) { json(res, e.status, { error: e.message, code: e.code }); return true; }
+        api.logger?.error?.(`[sekretariat] ${methode} ${pfad}: ${e?.message ?? e}`);
+        json(res, 500, { error: 'Interner Fehler' });
+        return true;
+      }
+    },
+  });
+  api.logger?.info?.('[sekretariat] HTTP routes registered');
+}

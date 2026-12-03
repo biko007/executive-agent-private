@@ -1,0 +1,452 @@
+/**
+ * sekretariat/akte — Vorgänge lesen, kommentieren, freigeben (Kern der Dashboard-Schnittstelle).
+ *
+ * Owner-Entscheidung 03.12.2026 (Zielbild Sekretariat, Pilot Antwortentwürfe):
+ *   * Eine Freigabe gilt einmal und nur für den gesehenen Stand. Umgesetzt mit
+ *     der vorhandenen Middleware approval.ts: Die Vorschau bindet den Inhalt
+ *     (inhalt_hash) und die Stände von Schritt und Vorgang (updated_at); ändert
+ *     sich davon etwas, wird die Freigabe abgewiesen (STALE_ENTITY/BODY_CHANGED).
+ *     Der Token ist einmalig; zusätzlich ist die Auftragsnummer eindeutig.
+ *   * Eine Freigabe erzeugt genau eine Auftragsdatei im Prompt-Eingang (~/inbox).
+ *     Inhalt fest (auftrag.ts): Entwurf anlegen, nie senden.
+ *   * Jede Handlung steht als Ereignis im Verlauf (sek_ereignisse, nur
+ *     anhängbar) und im Audit-Log.
+ *   * Keine Geldbewegung (C3): Diese Schnittstelle kennt keinen solchen Schritt.
+ *
+ * Die gleichen Funktionen soll später das Sprachgespräch nutzen (Kanal
+ * „gespraech“); deshalb liegt die Logik hier und nicht in routes.ts.
+ */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { query, getClient } from '../../shared/db/index.js';
+import { log as auditLog } from '../../shared/audit/index.js';
+import { getLinksForEntity } from '../../shared/links/index.js';
+import { canonicalHash } from '../../util/canonical.js';
+import { createApprovalPreview, validateApprovalToken } from '../../middleware/approval.js';
+import { VORSCHLAG_TEXT } from './schema.js';
+import { schreibeAbbild } from './speicher.js';
+import { auftragDateiname, auftragText } from './auftrag.js';
+import type { ElementStand, Vorgang } from './lauf.js';
+
+export const ENDPOINT_FREIGABE = 'sekretariat.freigabe';
+export const ANSICHTEN = ['fuer-sie', 'in-arbeit', 'kenntnis', 'ruhend', 'erledigt', 'alle'] as const;
+export type Ansicht = typeof ANSICHTEN[number];
+export const KANAELE = ['dashboard', 'telegram', 'gespraech', 'chat', 'agent', 'system'] as const;
+export type Kanal = typeof KANAELE[number];
+/** Beträge darüber gelten als Fehlextraktion (gleiche Grenze wie bericht.ts BETRAG_UNPLAUSIBEL). */
+const BETRAG_GRENZE = 100_000;
+
+export interface Umgebung {
+  zustand: string;
+  inboxDir: string;
+  jetzt?: Date;
+}
+
+export function standardUmgebung(): Umgebung {
+  const home = os.homedir();
+  return {
+    zustand: path.join(home, '.openclaw', 'workspace', 'artifacts', 'personal', 'sekretariat'),
+    inboxDir: process.env.SEKRETARIAT_INBOX || path.join(home, 'inbox'),
+  };
+}
+
+export class AkteFehler extends Error {
+  constructor(public status: number, public code: string, message: string) { super(message); }
+}
+
+/** Was im Pilot freigegeben wird: genau dieser Inhalt wird gehasht, angezeigt und beauftragt. */
+export function freigabeInhalt(v: Vorgang) {
+  return {
+    vorgang: v.kennung,
+    kurz: v.kurz ?? null,
+    titel: v.titel,
+    vorschlag: v.vorschlag,
+    naechsterSchritt: v.naechsterSchritt,
+    absender: v.absender ?? null,
+  };
+}
+
+async function findeVorgang(schluessel: string): Promise<{ v: Vorgang; updatedAt: string } | null> {
+  const { rows } = await query<{ daten: Vorgang; updated_at: Date }>(
+    'SELECT daten, updated_at FROM sek_vorgaenge WHERE id = $1 OR kurz = $1 LIMIT 1', [schluessel]);
+  return rows[0] ? { v: rows[0].daten, updatedAt: new Date(rows[0].updated_at).toISOString() } : null;
+}
+
+// ── Schritte bei Bedarf anlegen ─────────────────────────────────────────
+
+/**
+ * Jeder offene oder wartende Vorgang mit Vorschlag c braucht einen Schritt
+ * „freigabe“. Die Übernahme hat sie für den Bestand angelegt; neue Vorgänge
+ * aus dem Stundenlauf bekommen ihn hier. Nach einer Ablehnung erst wieder,
+ * wenn der Vorgang sich danach geändert hat (neue Post) — sonst wäre die
+ * Ablehnung sofort wieder aufgehoben.
+ */
+export async function stelleSchritteSicher(): Promise<number> {
+  const { rows } = await query<{ id: string; daten: Vorgang }>(
+    `SELECT v.id, v.daten FROM sek_vorgaenge v
+      WHERE v.status IN ('offen','wartet') AND v.vorschlag = 'c'
+        AND NOT EXISTS (SELECT 1 FROM sek_schritte s WHERE s.vorgang = v.id AND s.art = 'freigabe'
+                          AND (s.status IN ('offen','uebergeben','pruefen')
+                               OR (s.status = 'abgelehnt' AND s.updated_at >= v.updated_at)))`);
+  for (const r of rows) {
+    const inhalt = freigabeInhalt(r.daten);
+    await query(`INSERT INTO sek_schritte (vorgang, art, inhalt, inhalt_hash) VALUES ($1, 'freigabe', $2::jsonb, $3)`,
+      [r.id, JSON.stringify(inhalt), canonicalHash(inhalt)]);
+  }
+  return rows.length;
+}
+
+// ── Liste ───────────────────────────────────────────────────────────────
+
+export interface ListenFilter {
+  ansicht?: Ansicht;
+  objekt?: string;
+  mandant?: string;
+  vorschlag?: string;
+  fristBis?: string;
+  minWartetage?: number;
+  suche?: string;
+}
+
+export interface ListenZeile {
+  kennung: string; kurz: string | null; titel: string; objekt: string | null; mandant: string | null;
+  status: string; vorschlag: string; vorschlagText: string; naechsterSchritt: string;
+  frist: string | null; fristAbgelaufen: string | null; wartetage: number; betrag: number | null;
+  absender: string | null; schritt: { id: number; art: string; status: string } | null; ansicht: Ansicht;
+}
+
+/** In welche Ansicht gehört ein Vorgang? (Eine Zuordnung, damit Zähler und Listen übereinstimmen.) */
+export function ansichtVon(status: string, vorschlag: string, schrittStatus: string | null): Exclude<Ansicht, 'alle'> {
+  if (status === 'erledigt' || status === 'abgelegt') return 'erledigt';
+  if (status === 'ruhend') return 'ruhend';
+  if (schrittStatus === 'pruefen') return 'fuer-sie';               // Ergebnis prüfen ist Owner-Sache
+  if (status === 'freigegeben' || schrittStatus === 'uebergeben') return 'in-arbeit';
+  if (vorschlag === 'f') return 'kenntnis';
+  return 'fuer-sie';
+}
+
+export async function liste(f: ListenFilter = {}, jetzt = new Date()) {
+  await stelleSchritteSicher();
+  const [{ rows }, { rows: betraege }] = await Promise.all([
+    query<{ daten: Vorgang; schritt: any }>(
+      `SELECT v.daten,
+              (SELECT json_build_object('id', s.id, 'art', s.art, 'status', s.status) FROM sek_schritte s
+                WHERE s.vorgang = v.id AND s.status IN ('offen','uebergeben','pruefen')
+                ORDER BY s.id DESC LIMIT 1) AS schritt
+         FROM sek_vorgaenge v`),
+    query<{ vorgang: string; betrag: string }>(
+      `SELECT e.vorgang, max((b->>'betrag')::numeric)::text AS betrag
+         FROM sek_elemente e, jsonb_array_elements(coalesce(e.daten->'bewertung'->'fakten'->'betraege', '[]'::jsonb)) b
+        WHERE e.vorgang IS NOT NULL AND jsonb_typeof(b->'betrag') = 'number' AND (b->>'betrag')::numeric < $1
+        GROUP BY e.vorgang`, [BETRAG_GRENZE]),
+  ]);
+  const betragVon = new Map(betraege.map((b) => [b.vorgang, Number(b.betrag)]));
+  const heute = jetzt.getTime();
+  const alle: ListenZeile[] = rows.map(({ daten: v, schritt }) => ({
+    kennung: v.kennung, kurz: v.kurz ?? null, titel: v.titel, objekt: v.objekt ?? null, mandant: v.mandant ?? null,
+    status: v.status, vorschlag: v.vorschlag, vorschlagText: VORSCHLAG_TEXT[v.vorschlag] ?? v.vorschlag,
+    naechsterSchritt: v.naechsterSchritt, frist: v.frist ?? null, fristAbgelaufen: v.fristAbgelaufen ?? null,
+    wartetage: Math.max(0, Math.floor((heute - Date.parse(v.aktualisiert)) / 86_400_000)),
+    betrag: betragVon.get(v.kennung) ?? null, absender: v.absender ?? null, schritt: schritt ?? null,
+    ansicht: ansichtVon(v.status, v.vorschlag, schritt?.status ?? null),
+  }));
+  const zaehler: Record<string, number> = { 'fuer-sie': 0, 'in-arbeit': 0, kenntnis: 0, ruhend: 0, erledigt: 0, alle: alle.length };
+  for (const z of alle) zaehler[z.ansicht]++;
+
+  const ansicht = f.ansicht ?? 'fuer-sie';
+  const suche = f.suche?.trim().toLowerCase();
+  const gefiltert = alle.filter((z) =>
+    (ansicht === 'alle' || z.ansicht === ansicht)
+    && (!f.objekt || z.objekt === f.objekt)
+    && (!f.mandant || z.mandant === f.mandant)
+    && (!f.vorschlag || z.vorschlag === f.vorschlag)
+    && (!f.fristBis || (!!(z.frist ?? z.fristAbgelaufen) && (z.frist ?? z.fristAbgelaufen)! <= f.fristBis))
+    && (!f.minWartetage || z.wartetage >= f.minWartetage)
+    && (!suche || `${z.kurz ?? ''} ${z.titel} ${z.naechsterSchritt}`.toLowerCase().includes(suche)));
+  gefiltert.sort(dringlichkeit);
+  return {
+    ansicht, zaehler, vorgaenge: gefiltert,
+    filterwerte: {
+      objekte: [...new Set(alle.map((z) => z.objekt).filter(Boolean))].sort(),
+      mandanten: [...new Set(alle.map((z) => z.mandant).filter(Boolean))].sort(),
+      vorschlaege: Object.entries(VORSCHLAG_TEXT).map(([k, t]) => ({ wert: k, text: t })),
+    },
+  };
+}
+
+/** Dringlichkeit, berechnet statt gepflegt: abgelaufene Frist, nächste Frist, Betrag, Wartezeit. */
+export function dringlichkeit(a: ListenZeile, b: ListenZeile): number {
+  const rang = (z: ListenZeile) => (z.fristAbgelaufen && !z.frist ? 0 : z.frist ? 1 : 2);
+  if (rang(a) !== rang(b)) return rang(a) - rang(b);
+  const fa = a.frist ?? a.fristAbgelaufen ?? '';
+  const fb = b.frist ?? b.fristAbgelaufen ?? '';
+  if (fa !== fb) return fa < fb ? -1 : 1;
+  if ((b.betrag ?? 0) !== (a.betrag ?? 0)) return (b.betrag ?? 0) - (a.betrag ?? 0);
+  if (b.wartetage !== a.wartetage) return b.wartetage - a.wartetage;
+  return (a.kurz ?? a.kennung).localeCompare(b.kurz ?? b.kennung);   // stabile Reihenfolge bei Gleichstand
+}
+
+// ── Detail ──────────────────────────────────────────────────────────────
+
+export async function detail(schluessel: string) {
+  await stelleSchritteSicher();
+  const f = await findeVorgang(schluessel);
+  if (!f) return null;
+  const v = f.v;
+  const [el, sch, er] = await Promise.all([
+    query<{ daten: ElementStand }>('SELECT daten FROM sek_elemente WHERE id = ANY($1::text[])', [v.elemente]),
+    query('SELECT id, art, status, inhalt, inhalt_hash, erstellt_at, updated_at FROM sek_schritte WHERE vorgang = $1 ORDER BY id', [v.kennung]),
+    query('SELECT id, schritt, art, kanal, akteur, text, daten, auftrag_nr, zeit FROM sek_ereignisse WHERE vorgang = $1 ORDER BY zeit, id', [v.kennung]),
+  ]);
+  let dokumente: unknown[] = [];
+  try { dokumente = await getLinksForEntity('vorgang', v.kennung); } catch { /* entity_links fehlt (Test) — ohne Dokumente */ }
+  const zeitleiste = [
+    ...el.rows.map(({ daten: e }) => ({
+      zeit: e.datum, typ: 'element' as const, kennung: e.kennung, quelle: e.quelle, titel: e.titel, von: e.von,
+      art: e.bewertung?.art ?? null, vorschlag: e.bewertung?.vorschlag ?? null,
+      naechsterSchritt: e.bewertung?.naechsterSchritt ?? null, erwartet: e.bewertung?.erwartet ?? null, bis: e.bewertung?.bis ?? null,
+    })),
+    ...er.rows.map((x: any) => ({
+      zeit: new Date(x.zeit).toISOString(), typ: 'ereignis' as const, id: Number(x.id), schritt: x.schritt, art: x.art,
+      kanal: x.kanal, akteur: x.akteur, text: x.text, auftragNr: x.auftrag_nr,
+    })),
+  ].sort((a, b) => (a.zeit < b.zeit ? 1 : a.zeit > b.zeit ? -1 : 0));
+  return {
+    vorgang: { ...v, vorschlagText: VORSCHLAG_TEXT[v.vorschlag] ?? v.vorschlag, stand: f.updatedAt },
+    schritte: sch.rows.map((s: any) => ({ ...s, erstellt_at: new Date(s.erstellt_at).toISOString(), updated_at: new Date(s.updated_at).toISOString() })),
+    zeitleiste, dokumente,
+  };
+}
+
+// ── Ereignisse (Kommentar, Anweisung, Wiedervorlage, Statuswechsel) ────
+
+export const EREIGNIS_ARTEN = ['kommentar', 'anweisung', 'wiedervorlage', 'erledigt', 'ruhend', 'aufwecken'] as const;
+export type EreignisArt = typeof EREIGNIS_ARTEN[number];
+
+export interface EreignisEingabe { art: EreignisArt; text?: string; datum?: string; kanal?: Kanal }
+
+export async function ereignis(schluessel: string, e: EreignisEingabe, akteur: string, u: Umgebung) {
+  if (!EREIGNIS_ARTEN.includes(e.art)) throw new AkteFehler(400, 'ART_UNBEKANNT', `Art unbekannt: ${e.art}`);
+  const kanal: Kanal = KANAELE.includes(e.kanal as Kanal) ? e.kanal as Kanal : 'dashboard';
+  const text = String(e.text ?? '').trim().slice(0, 4000);
+  if ((e.art === 'kommentar' || e.art === 'anweisung') && !text) throw new AkteFehler(400, 'TEXT_FEHLT', 'Text fehlt');
+  if (e.art === 'wiedervorlage' && !/^\d{4}-\d{2}-\d{2}$/.test(String(e.datum ?? ''))) throw new AkteFehler(400, 'DATUM_FEHLT', 'Datum JJJJ-MM-TT fehlt');
+  const f = await findeVorgang(schluessel);
+  if (!f) throw new AkteFehler(404, 'VORGANG_UNBEKANNT', 'Vorgang unbekannt');
+  const v0 = f.v;
+  const zeit = (u.jetzt ?? new Date()).toISOString();
+
+  const c = await getClient();
+  let nachher: Vorgang = v0;
+  try {
+    await c.query('BEGIN');
+    const { rows } = await c.query('SELECT daten FROM sek_vorgaenge WHERE id = $1 FOR UPDATE', [v0.kennung]);
+    const v: Vorgang = rows[0].daten;
+    let dbArt = 'kommentar';
+    let neuerStatus: Vorgang['status'] | null = null;
+    if (e.art === 'anweisung') dbArt = 'anweisung';
+    if (e.art === 'wiedervorlage') {
+      dbArt = 'wiedervorlage';
+      /* Als eigene Frist: So erscheint die Wiedervorlage ohne weiteren Weg im Briefing. */
+      v.fristen = [...(v.fristen ?? []), { termin: e.datum!, was: `Wiedervorlage${text ? `: ${text}` : ''}`, angelegt: zeit } as any];
+      v.frist = [v.frist, e.datum!].filter((x): x is string => !!x && x >= zeit.slice(0, 10)).sort()[0] ?? v.frist;
+    }
+    if (e.art === 'erledigt') { dbArt = 'abschluss'; neuerStatus = 'erledigt'; v.verweis = `Dashboard ${zeit.slice(0, 10)}${text ? `: ${text}` : ''}`; }
+    if (e.art === 'ruhend') { dbArt = 'statuswechsel'; neuerStatus = 'ruhend'; }
+    if (e.art === 'aufwecken') { dbArt = 'statuswechsel'; neuerStatus = 'offen'; }
+    const vorher = v.status;
+    if (neuerStatus) v.status = neuerStatus;
+    if (e.art !== 'kommentar') v.aktualisiert = zeit;
+    await c.query(
+      `UPDATE sek_vorgaenge SET status = $2, frist = $3, daten = $4::jsonb, updated_at = now() WHERE id = $1`,
+      [v.kennung, v.status, v.frist && /^\d{4}-\d{2}-\d{2}/.test(v.frist) ? v.frist.slice(0, 10) : null, JSON.stringify(v)]);
+    await c.query(
+      `INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7)`,
+      [v.kennung, dbArt, kanal, akteur, text || null,
+        JSON.stringify({ eingabe: e.art, ...(e.datum ? { datum: e.datum } : {}), ...(neuerStatus ? { von: vorher, nach: neuerStatus } : {}) }), zeit]);
+    /* Erledigt/ruhend: offene Schritte erlöschen — es gibt nichts mehr freizugeben. */
+    if (neuerStatus === 'erledigt' || neuerStatus === 'ruhend') {
+      await c.query(`UPDATE sek_schritte SET status = 'erloschen', updated_at = now() WHERE vorgang = $1 AND status = 'offen'`, [v.kennung]);
+    }
+    /* Anweisung zu einem Antwortentwurf: neuer Freigabeschritt, falls keiner offen ist — die Anweisung geht in den Auftrag. */
+    if (e.art === 'anweisung' && v.vorschlag === 'c' && ['offen', 'wartet'].includes(v.status)) {
+      const { rows: offen } = await c.query(
+        `SELECT 1 FROM sek_schritte WHERE vorgang = $1 AND art = 'freigabe' AND status IN ('offen','uebergeben','pruefen')`, [v.kennung]);
+      if (!offen.length) {
+        const inhalt = freigabeInhalt(v);
+        await c.query(`INSERT INTO sek_schritte (vorgang, art, inhalt, inhalt_hash) VALUES ($1, 'freigabe', $2::jsonb, $3)`,
+          [v.kennung, JSON.stringify(inhalt), canonicalHash(inhalt)]);
+      }
+    }
+    await c.query('COMMIT');
+    nachher = v;
+  } catch (err) {
+    await c.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally { c.release(); }
+
+  await auditLog({ actor: akteur, module: 'sekretariat', action: `vorgang.${e.art}`, entityType: 'vorgang', entityId: v0.kennung,
+    before: { status: v0.status }, after: { status: nachher.status, kanal }, source: kanal });
+  if (e.art !== 'kommentar') await schreibeAbbild(u.zustand);
+  return { ok: true, status: nachher.status };
+}
+
+// ── Freigabe: Vorschau → Freigeben, Ablehnen ───────────────────────────
+
+async function ladeSchritt(c: { query: (s: string, p?: unknown[]) => Promise<{ rows: any[] }> }, kennung: string, schrittId: number, sperren: boolean) {
+  const { rows } = await c.query(
+    `SELECT id, vorgang, art, status, inhalt, inhalt_hash, updated_at FROM sek_schritte WHERE id = $1 AND vorgang = $2${sperren ? ' FOR UPDATE' : ''}`,
+    [schrittId, kennung]);
+  return rows[0] ?? null;
+}
+
+export interface Sitzung { sessionId: string; actor: string }
+
+/**
+ * Vorschau: bringt den Schritt auf den aktuellen Stand des Vorgangs, bindet
+ * eine Freigabe-Kennung an Inhalt und Stand und zeigt genau das, was
+ * freigegeben wird.
+ */
+export async function vorschau(schluessel: string, schrittId: number, s: Sitzung) {
+  const f = await findeVorgang(schluessel);
+  if (!f) throw new AkteFehler(404, 'VORGANG_UNBEKANNT', 'Vorgang unbekannt');
+  const kennung = f.v.kennung;
+  const c = await getClient();
+  let schritt: any;
+  let vorgangStand: string;
+  let v: Vorgang;
+  try {
+    await c.query('BEGIN');
+    schritt = await ladeSchritt(c, kennung, schrittId, true);
+    if (!schritt) throw new AkteFehler(404, 'SCHRITT_UNBEKANNT', 'Schritt unbekannt');
+    if (schritt.art !== 'freigabe' || schritt.status !== 'offen') throw new AkteFehler(409, 'SCHRITT_NICHT_OFFEN', `Schritt ist ${schritt.status}`);
+    const { rows } = await c.query('SELECT daten, updated_at FROM sek_vorgaenge WHERE id = $1 FOR UPDATE', [kennung]);
+    v = rows[0].daten;
+    vorgangStand = new Date(rows[0].updated_at).toISOString();
+    if (!['offen', 'wartet'].includes(v.status)) throw new AkteFehler(409, 'VORGANG_NICHT_OFFEN', `Vorgang ist ${v.status}`);
+    const inhalt = freigabeInhalt(v);
+    const hash = canonicalHash(inhalt);
+    if (hash !== schritt.inhalt_hash) {
+      const { rows: neu } = await c.query(
+        `UPDATE sek_schritte SET inhalt = $2::jsonb, inhalt_hash = $3, updated_at = now() WHERE id = $1 RETURNING inhalt, inhalt_hash, updated_at`,
+        [schrittId, JSON.stringify(inhalt), hash]);
+      schritt = { ...schritt, ...neu[0] };
+    }
+    await c.query('COMMIT');
+  } catch (err) {
+    await c.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally { c.release(); }
+
+  const body = { schritt: schrittId, inhalt_hash: schritt.inhalt_hash as string };
+  const p = await createApprovalPreview({
+    sessionId: s.sessionId, actor: s.actor, method: 'POST', endpointKey: ENDPOINT_FREIGABE, body,
+    entityVersions: {
+      [`sek_schritte:${schrittId}`]: new Date(schritt.updated_at).toISOString(),
+      [`sek_vorgaenge:${kennung}`]: vorgangStand,
+    },
+    diffSummary: { vorgang: kennung, inhalt: schritt.inhalt },
+  });
+  const auftragVorschau = auftragText({
+    auftragNr: '(wird bei Freigabe vergeben)', vorgang: v, freigegebenVon: s.actor, zeit: '(Zeitpunkt der Freigabe)',
+    ownerHinweise: await ownerHinweise(kennung),
+  });
+  return { token: p.token, expires_at: p.expires_at, body, inhalt: schritt.inhalt, auftrag: auftragVorschau };
+}
+
+async function ownerHinweise(kennung: string, c: { query: (s: string, p?: unknown[]) => Promise<{ rows: any[] }> } = { query }) {
+  const { rows } = await c.query(
+    `SELECT text FROM sek_ereignisse WHERE vorgang = $1 AND art IN ('kommentar','anweisung') AND text IS NOT NULL ORDER BY zeit, id`, [kennung]);
+  return rows.map((r) => String(r.text));
+}
+
+/**
+ * Freigeben: prüft die Kennung (einmalig, Inhalt und Stand unverändert),
+ * schreibt Freigabe und Übergabe in den Verlauf und legt GENAU EINE
+ * Auftragsdatei in den Prompt-Eingang. Alles in einer Transaktion; scheitert
+ * das Festschreiben, wird die Datei wieder entfernt.
+ */
+export async function freigeben(schluessel: string, schrittId: number, token: string, body: unknown, s: Sitzung, u: Umgebung) {
+  if (!token) throw new AkteFehler(403, 'APPROVAL_REQUIRED', 'Freigabe-Kennung fehlt — erst Vorschau');
+  const b = body as { schritt?: unknown; inhalt_hash?: unknown };
+  if (Number(b?.schritt) !== schrittId || typeof b?.inhalt_hash !== 'string') throw new AkteFehler(400, 'BODY_UNGUELTIG', 'schritt/inhalt_hash fehlen');
+  const f = await findeVorgang(schluessel);
+  if (!f) throw new AkteFehler(404, 'VORGANG_UNBEKANNT', 'Vorgang unbekannt');
+  const kennung = f.v.kennung;
+  const jetzt = u.jetzt ?? new Date();
+  const zeit = jetzt.toISOString();
+
+  const c = await getClient();
+  let datei: string | null = null;
+  let auftragNr = '';
+  let v: Vorgang;
+  try {
+    await c.query('BEGIN');
+    const pruefung = await validateApprovalToken(token, s.sessionId, s.actor, 'POST', ENDPOINT_FREIGABE, body, c);
+    if (!pruefung.valid) throw new AkteFehler(403, pruefung.code ?? 'INVALID_APPROVAL', pruefung.error ?? 'Freigabe ungültig');
+    const schritt = await ladeSchritt(c, kennung, schrittId, true);
+    if (!schritt || schritt.status !== 'offen') throw new AkteFehler(409, 'SCHRITT_NICHT_OFFEN', `Schritt ist ${schritt?.status ?? 'unbekannt'}`);
+    if (schritt.inhalt_hash !== b.inhalt_hash) throw new AkteFehler(409, 'BODY_CHANGED', 'Inhalt hat sich seit der Vorschau geändert');
+    const { rows } = await c.query('SELECT daten FROM sek_vorgaenge WHERE id = $1 FOR UPDATE', [kennung]);
+    v = rows[0].daten;
+
+    auftragNr = `${v.kurz || v.kennung}-s${schrittId}-${token.slice(0, 8)}`;
+    const hinweise = await ownerHinweise(kennung, c);
+    await c.query(
+      `INSERT INTO sek_ereignisse (vorgang, schritt, art, kanal, akteur, text, daten, zeit) VALUES ($1,$2,'freigabe','dashboard',$3,$4,$5::jsonb,$6)`,
+      [kennung, schrittId, s.actor, 'Antwortentwurf freigegeben', JSON.stringify({ inhalt: schritt.inhalt, inhalt_hash: schritt.inhalt_hash }), zeit]);
+    const name = auftragDateiname(jetzt, v.kurz || v.kennung);
+    await c.query(
+      `INSERT INTO sek_ereignisse (vorgang, schritt, art, kanal, akteur, text, daten, auftrag_nr, zeit) VALUES ($1,$2,'uebergabe','system','sekretariat',$3,$4::jsonb,$5,$6)`,
+      [kennung, schrittId, `Auftrag an cc: ${name}`, JSON.stringify({ datei: name }), auftragNr, zeit]);
+    const upd = await c.query(`UPDATE sek_schritte SET status = 'uebergeben', updated_at = now() WHERE id = $1 AND status = 'offen'`, [schrittId]);
+    if (upd.rowCount !== 1) throw new AkteFehler(409, 'SCHRITT_NICHT_OFFEN', 'Schritt wurde parallel bearbeitet');
+    v.status = 'freigegeben';
+    v.aktualisiert = zeit;
+    await c.query(`UPDATE sek_vorgaenge SET status = 'freigegeben', daten = $2::jsonb, updated_at = now() WHERE id = $1`, [kennung, JSON.stringify(v)]);
+
+    /* Datei zuletzt, atomar (tmp → .txt): Der Prompt-Eingang greift nur .txt. */
+    fs.mkdirSync(u.inboxDir, { recursive: true });
+    datei = path.join(u.inboxDir, name);
+    if (fs.existsSync(datei)) throw new AkteFehler(409, 'AUFTRAG_EXISTIERT', 'Auftragsdatei existiert schon');
+    const tmp = `${datei}.tmp`;
+    fs.writeFileSync(tmp, auftragText({ auftragNr, vorgang: v, freigegebenVon: s.actor, zeit, ownerHinweise: hinweise }), { flag: 'wx' });
+    fs.renameSync(tmp, datei);
+    await c.query('COMMIT');
+  } catch (err) {
+    await c.query('ROLLBACK').catch(() => {});
+    if (datei) { try { fs.unlinkSync(datei); } catch { /* nie geschrieben */ } }
+    throw err;
+  } finally { c.release(); }
+
+  await auditLog({ actor: s.actor, module: 'sekretariat', action: 'vorgang.freigabe', entityType: 'vorgang', entityId: kennung,
+    after: { schritt: schrittId, auftrag: auftragNr, datei: path.basename(datei!) }, source: 'dashboard' });
+  await schreibeAbbild(u.zustand);
+  return { ok: true, auftrag: auftragNr, datei: path.basename(datei!) };
+}
+
+export async function ablehnen(schluessel: string, schrittId: number, grund: string, s: Sitzung, u: Umgebung) {
+  const text = String(grund ?? '').trim().slice(0, 2000);
+  if (!text) throw new AkteFehler(400, 'GRUND_FEHLT', 'Begründung fehlt');
+  const f = await findeVorgang(schluessel);
+  if (!f) throw new AkteFehler(404, 'VORGANG_UNBEKANNT', 'Vorgang unbekannt');
+  const kennung = f.v.kennung;
+  const c = await getClient();
+  try {
+    await c.query('BEGIN');
+    const schritt = await ladeSchritt(c, kennung, schrittId, true);
+    if (!schritt || schritt.status !== 'offen') throw new AkteFehler(409, 'SCHRITT_NICHT_OFFEN', `Schritt ist ${schritt?.status ?? 'unbekannt'}`);
+    await c.query(`UPDATE sek_schritte SET status = 'abgelehnt', updated_at = now() WHERE id = $1`, [schrittId]);
+    await c.query(
+      `INSERT INTO sek_ereignisse (vorgang, schritt, art, kanal, akteur, text, zeit) VALUES ($1,$2,'ablehnung','dashboard',$3,$4,$5)`,
+      [kennung, schrittId, s.actor, text, (u.jetzt ?? new Date()).toISOString()]);
+    await c.query('COMMIT');
+  } catch (err) {
+    await c.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally { c.release(); }
+  await auditLog({ actor: s.actor, module: 'sekretariat', action: 'vorgang.ablehnung', entityType: 'vorgang', entityId: kennung,
+    after: { schritt: schrittId }, source: 'dashboard' });
+  return { ok: true };
+}

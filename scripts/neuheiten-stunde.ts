@@ -25,6 +25,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { dropboxZugang, dropboxVollzugang } from '../src/adapters/dropbox-zugang.js';
 import { graphGet, graphToken } from '../src/shared/m365/index.js';
+import { rueckmeldungen, graphEntwurfSuche } from '../src/modules/sekretariat/rueckmeldung.js';
+import { aktiverSpeicher } from '../src/modules/sekretariat/speicher.js';
 import { ladeRegeln, regelnAnlegenFallsFehlend } from '../src/modules/mail-register/relevanz.js';
 import { mailLauf, mailZeile, MAIL_QUELLEN, QUELLE_ANZEIGE, POSTFACH, gmailKonfiguriert, regelnMitEigenenAdressen, type MailLaufErgebnis } from '../src/modules/neuheiten/mail-lauf.js';
 import {
@@ -646,6 +648,16 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
         sekDatei: path.join(SEK_ZUSTAND, 'vorgaenge.json'), probe: probe || nachlaufModus, jetzt });
       log(`fristen-abgleich: ${ab.geprueft} geprüft, ${ab.erledigt.length} erledigt${ab.erledigt.map((e) => ` · ${e.frist.objekt} ${e.frist.schluessel}`).join('')}`);
     } catch (e: any) { warn(`neuheiten: Fristen-Abgleich nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }
+
+    /* Rückmeldung (Owner-Entscheidung 03.12.2026): cc-Reports zu Dashboard-Freigaben
+       → Ergebnis; Entwurf im Postfach → Abschluss mit Nachweis. Ein Fehler hält den Lauf nicht an. */
+    if (!probe && !nachlaufModus && (await aktiverSpeicher()) === 'db') {
+      try {
+        const r = await rueckmeldungen({ specDir: SPEC, zustand: SEK_ZUSTAND, log,
+          entwurfSuche: graphEntwurfSuche((u) => graphGet(env('M365_TENANT_ID'), env('M365_CLIENT_ID'), env('M365_CLIENT_SECRET'), u)) });
+        if (r.ergebnisse || r.abgeschlossen) log(`sekretariat-rueckmeldung: ${r.ergebnisse} Ergebnis(se), ${r.abgeschlossen} abgeschlossen`);
+      } catch (e: any) { warn(`neuheiten: Rückmeldung Sekretariat nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }
+    }
   } finally { await closePool(); }
   const stand = ladeSpeicher(SEK_ZUSTAND);
   if (vb) { vb.ergebnis = ergebnis; vb.textSicher = ohneMieter; }
