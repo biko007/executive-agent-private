@@ -91,6 +91,15 @@ describe('Liste und Ansichten', () => {
     expect(l.vorgaenge.find((v) => v.kurz === 'MG24-Termin-B')!.betrag).toBeNull();  // 250.000 € unplausibel
   });
 
+  test('„Für Sie“ nur mit offenem Freigabeschritt oder Ergebnis zum Prüfen; übrige offene unter „Weitere offen“ (Owner 03.12.2026)', () => {
+    expect(akte.ansichtVon('offen', 'c', 'offen')).toBe('fuer-sie');
+    expect(akte.ansichtVon('offen', 'c', 'pruefen')).toBe('fuer-sie');
+    expect(akte.ansichtVon('offen', 'a', null)).toBe('weitere');
+    expect(akte.ansichtVon('wartet', 'c', null)).toBe('weitere');
+    expect(akte.ansichtVon('offen', 'f', null)).toBe('kenntnis');
+    expect(akte.ansichtVon('freigegeben', 'c', 'uebergeben')).toBe('in-arbeit');
+  });
+
   test('Filter Objekt, Frist, Suche', async () => {
     expect((await akte.liste({ ansicht: 'alle', objekt: 'N24' })).vorgaenge.map((v) => v.kurz)).toEqual(['N24-Kenntnis-C']);
     expect((await akte.liste({ ansicht: 'alle', fristBis: '2026-12-31' })).vorgaenge.map((v) => v.kurz)).toEqual(['MG24-Termin-A']);

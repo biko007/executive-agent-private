@@ -30,7 +30,7 @@ import { auftragDateiname, auftragText } from './auftrag.js';
 import type { ElementStand, Vorgang } from './lauf.js';
 
 export const ENDPOINT_FREIGABE = 'sekretariat.freigabe';
-export const ANSICHTEN = ['fuer-sie', 'in-arbeit', 'kenntnis', 'ruhend', 'erledigt', 'alle'] as const;
+export const ANSICHTEN = ['fuer-sie', 'in-arbeit', 'weitere', 'kenntnis', 'ruhend', 'erledigt', 'alle'] as const;
 export type Ansicht = typeof ANSICHTEN[number];
 export const KANAELE = ['dashboard', 'telegram', 'gespraech', 'chat', 'agent', 'system'] as const;
 export type Kanal = typeof KANAELE[number];
@@ -123,7 +123,10 @@ export function ansichtVon(status: string, vorschlag: string, schrittStatus: str
   if (schrittStatus === 'pruefen') return 'fuer-sie';               // Ergebnis prüfen ist Owner-Sache
   if (status === 'freigegeben' || schrittStatus === 'uebergeben') return 'in-arbeit';
   if (vorschlag === 'f') return 'kenntnis';
-  return 'fuer-sie';
+  /* Owner 03.12.2026: „Für Sie“ nur, was jetzt freizugeben ist (Pilot: die Antwortentwürfe);
+     alle anderen offenen Vorgänge stehen unter „Weitere offen“. */
+  if (schrittStatus === 'offen') return 'fuer-sie';
+  return 'weitere';
 }
 
 export async function liste(f: ListenFilter = {}, jetzt = new Date()) {
@@ -151,7 +154,7 @@ export async function liste(f: ListenFilter = {}, jetzt = new Date()) {
     betrag: betragVon.get(v.kennung) ?? null, absender: v.absender ?? null, schritt: schritt ?? null,
     ansicht: ansichtVon(v.status, v.vorschlag, schritt?.status ?? null),
   }));
-  const zaehler: Record<string, number> = { 'fuer-sie': 0, 'in-arbeit': 0, kenntnis: 0, ruhend: 0, erledigt: 0, alle: alle.length };
+  const zaehler: Record<string, number> = { 'fuer-sie': 0, 'in-arbeit': 0, weitere: 0, kenntnis: 0, ruhend: 0, erledigt: 0, alle: alle.length };
   for (const z of alle) zaehler[z.ansicht]++;
 
   const ansicht = f.ansicht ?? 'fuer-sie';

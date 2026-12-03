@@ -708,8 +708,8 @@ alle fünf Entscheidungen Ja). Pilot: Antwortentwürfe (Vorschlag c) vollständi
   `scripts/rollback-sekretariat-001.ts` (schreibt erst das Abbild, entfernt dann die Tabellen).
   Ein ruhender Vorgang wird bei neuer Post wieder `offen` (`lauf.ts`).
 - **Kern-Schnittstelle** `/api/sekretariat/*` (`routes.ts`, Logik `akte.ts`, Bearer; schreibend nur mit
-  X-Actor/X-Dashboard-Session-ID vom Proxy): Liste mit Ansichten Für Sie / In Arbeit / Kenntnis / Ruhend /
-  Erledigt / Alle, Filter und berechneter Dringlichkeit (abgelaufene Frist, Frist, Betrag < 100.000 €,
+  X-Actor/X-Dashboard-Session-ID vom Proxy): Liste mit Ansichten Für Sie (nur offener Freigabeschritt oder
+  Ergebnis prüfen, Owner 03.12.2026) / In Arbeit / Weitere offen / Kenntnis / Ruhend / Erledigt / Alle, Filter und berechneter Dringlichkeit (abgelaufene Frist, Frist, Betrag < 100.000 €,
   Wartezeit); Detail mit Schritten, Zeitleiste und `entity_links` (`entity_type='vorgang'`); Ereignisse
   Kommentar, Anweisung (erzeugt bei c einen neuen Freigabeschritt und geht in den Auftrag), Wiedervorlage
   (als eigene Frist → Briefing), Erledigt, Ruhend, Aufwecken. Fehlende Freigabeschritte für neue c-Vorgänge
