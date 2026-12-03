@@ -51,7 +51,7 @@ export function auftragText(a: AuftragEingabe): string {
   const kurz = v.kurz || v.kennung;
   const absender = auftragAbsender(v.absender as 'A' | 'B' | undefined, a.ownerHinweise);
   const hinweise = a.ownerHinweise.length
-    ? ['', 'Hinweise des Owners zu diesem Vorgang (Owner-Text, gilt):', ...a.ownerHinweise.map((h) => `- ${h.replace(/\s+/g, ' ').slice(0, 500)}`)]
+    ? ['', 'Hinweise des Owners zu diesem Vorgang (Owner-Text, gilt; bei Widerspruch zum „Nächsten Schritt laut Akte“ gehen sie vor):', ...a.ownerHinweise.map((h) => `- ${h.replace(/\s+/g, ' ').slice(0, 500)}`)]
     : [];
   return [
     `Sekretariat-Auftrag ${a.auftragNr}`,
