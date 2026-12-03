@@ -736,6 +736,10 @@ alle fünf Entscheidungen Ja). Pilot: Antwortentwürfe (Vorschlag c) vollständi
   `ergebnis`, Schritt `pruefen` (Ansicht „Für Sie“); Entwurf mit dem `betreff:` im Entwurfsordner des
   Absenderpostfachs (Graph, lesend) → `abschluss` mit Mail-Kennung, Vorgang `erledigt`. Läuft im
   Stundenlauf und beim Öffnen der Liste (höchstens alle 2 min). Der Report-Watcher bleibt unberührt (C7).
+- **Aktualisieren** (`aktualisieren.ts`, Owner 03.12.2026): `POST /api/sekretariat/aktualisieren` startet
+  `neuheiten-stunde.service` sofort (`systemctl --user start --no-block`, Audit `neuheiten.aktualisieren`),
+  nicht wenn er läuft oder vor < 2 min gestartet wurde; `GET` liefert den Laufstatus. Banken nicht
+  (pushTAN) — „Konten abrufen →“ führt auf „Abgleich jetzt…“ im Reiter Banking.
 - **Dashboard** `public/js/sekretariat.js`, Reiter `?tab=sekretariat[&vorgang=<kurz>]`, Proxy
   `/api/sekretariat/*` (Sitzung, POST zusätzlich CSRF). Ohne Alpine, Fremdtext nur über `esc()`.
 - **Briefing**: Kurzfassung „📋 n Entscheidungen offen (m fällig, k neu) →“ auf den Reiter; Vollfassung je

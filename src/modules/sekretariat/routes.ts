@@ -18,6 +18,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { ANSICHTEN, AkteFehler, liste, detail, ereignis, vorschau, freigeben, ablehnen, standardUmgebung, type Ansicht } from './akte.js';
 import { aktiverSpeicher } from './speicher.js';
+import { aktualisieren, laufStatus } from './aktualisieren.js';
 import { rueckmeldungen, graphEntwurfSuche } from './rueckmeldung.js';
 import { graphGet } from '../../shared/m365/index.js';
 import os from 'node:os';
@@ -87,6 +88,8 @@ export function registerSekretariatHttpRoutes(api: any) {
           }));
           return true;
         }
+        /* Knopf „Aktualisieren“ (Owner 03.12.2026): Status des Stundenlaufs lesen. */
+        if (methode === 'GET' && pfad === '/api/sekretariat/aktualisieren') { json(res, 200, await laufStatus()); return true; }
         const dm = pfad.match(new RegExp(`^/api/sekretariat/vorgaenge/${SCHLUESSEL}$`));
         if (methode === 'GET' && dm) {
           const d = await detail(dm[1]);
@@ -97,6 +100,7 @@ export function registerSekretariatHttpRoutes(api: any) {
 
         /* Ab hier schreibend: Akteur und Sitzung kommen nur vom Dashboard-Proxy. */
         if (!actor || !sessionId) { json(res, 403, { error: 'Dashboard-Sitzung fehlt', code: 'SITZUNG_FEHLT' }); return true; }
+        if (pfad === '/api/sekretariat/aktualisieren') { json(res, 200, await aktualisieren(actor)); return true; }
         const em = pfad.match(new RegExp(`^/api/sekretariat/vorgaenge/${SCHLUESSEL}/ereignis$`));
         if (em) { json(res, 200, await ereignis(em[1], await leseKoerper(req), actor, u)); return true; }
         const sm = pfad.match(new RegExp(`^/api/sekretariat/vorgaenge/${SCHLUESSEL}/schritte/(\\d{1,9})/(vorschau|freigeben|ablehnen)$`));
