@@ -706,7 +706,8 @@ alle fünf Entscheidungen Ja). Pilot: Antwortentwürfe (Vorschlag c) vollständi
   offen/wartet, ohne Frist, > 30 Tage unverändert → `ruhend`, Ereignis mit Grund); Freigabeschritt je
   offenem c-Vorgang; Abgleich über Anzahl und kanonische Prüfsumme je Datensatz. Rückweg
   `scripts/rollback-sekretariat-001.ts` (schreibt erst das Abbild, entfernt dann die Tabellen).
-  Ein ruhender Vorgang wird bei neuer Post wieder `offen` (`lauf.ts`).
+  Ein ruhender Vorgang wird bei neuer Post wieder `offen`, ein erledigter bei neuer relevanter Post
+  ebenfalls (Owner 03.12.2026; Feld `wiedereroeffnet` mit Zeit, Element und früherem Verweis) (`lauf.ts`).
 - **Kern-Schnittstelle** `/api/sekretariat/*` (`routes.ts`, Logik `akte.ts`, Bearer; schreibend nur mit
   X-Actor/X-Dashboard-Session-ID vom Proxy): Liste mit Ansichten Für Sie (nur offener Freigabeschritt oder
   Ergebnis prüfen, Owner 03.12.2026) / In Arbeit / Weitere offen / Kenntnis / Ruhend / Erledigt / Alle, Filter und berechneter Dringlichkeit (abgelaufene Frist, Frist, Betrag < 100.000 €,

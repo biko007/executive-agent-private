@@ -1,3 +1,4 @@
+import { aendereVorgang } from '../speicher.js';
 import { describe, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -167,6 +168,19 @@ describe('Verarbeiten: Vorgänge, Netz, Ablage, Deckel, Statuskette', () => {
     /* Das jüngste Element (Mail 21.10.) bestimmt den Schritt, nicht das ältere Dokument. */
     expect(s.vorgaenge[0].vorschlag).toBe('c');
     expect(s.vorgaenge[0].frist).toBe('2026-11-30');
+  });
+
+  test('neue relevante Post öffnet einen erledigten Vorgang wieder, Kenntnisnahme landet unter Kenntnis (Owner 03.12.2026)', async () => {
+    const z = tmp();
+    await verarbeite([mail({ kennung: 'm-a' })], deps(z, fakeKi([bew()])));
+    const v = ladeSpeicher(z).vorgaenge[0].kennung;
+    await aendereVorgang(z, v, (x) => { x.status = 'erledigt'; x.verweis = 'Dashboard 2026-12-03'; });
+    await verarbeite([mail({ kennung: 'm-b', messageId: '<b@x>', datum: '2026-10-23T00:00:00Z' })],
+      deps(z, fakeKi([bew({ vorgang: { bestehend: v, titel: 'egal' }, vorschlag: 'f' })])));
+    const w = ladeSpeicher(z).vorgaenge[0];
+    expect(w.status).toBe('offen');
+    expect(w.vorschlag).toBe('f');   // Kenntnisnahme → Ansicht „Kenntnis“
+    expect(w.wiedereroeffnet).toMatchObject({ element: 'm-b', vorherVerweis: 'Dashboard 2026-12-03' });
   });
 
   test('gleicher Titel und Objekt ohne Kennung → derselbe Vorgang', async () => {

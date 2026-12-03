@@ -76,6 +76,8 @@ export interface Vorgang {
    * zum Vorgang weckt ihn (verarbeite).
    */
   status: 'offen' | 'wartet' | 'ruhend' | 'freigegeben' | 'erledigt' | 'abgelegt';
+  /** Zuletzt durch neue Post wieder geöffnet (Owner 03.12.2026). */
+  wiedereroeffnet?: { zeit: string; element: string; vorherVerweis: string | null };
   wartetAuf?: string;
   verweis?: string;
   erstellt: string;
@@ -403,6 +405,13 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
     v.aktualisiert = zeit;
     /* Neue Post weckt einen ruhenden Vorgang (Owner-Entscheidung 5, 03.12.2026). */
     if (v.status === 'ruhend') v.status = 'offen';
+    /* Neue relevante Post öffnet auch einen erledigten Vorgang wieder (Owner 03.12.2026, z. B.
+       Kündigungsbestätigung) — sonst läge sie still im erledigten Vorgang. Kenntnisnahmen landen
+       über den Vorschlag f in „Kenntnis“. Der frühere Abschluss bleibt in `wiedereroeffnet` sichtbar. */
+    if (v.status === 'erledigt' && b.relevant) {
+      v.wiedereroeffnet = { zeit, element: e.kennung, vorherVerweis: v.verweis ?? null };
+      v.status = 'offen';
+    }
     /* Das jüngste relevante Element bestimmt den nächsten Schritt; die früheste Frist gilt. */
     const juengstes = v.elemente.map((k) => s.elemente[k]?.datum ?? '').sort().slice(-1)[0] ?? '';
     if (b.relevant && e.datum >= juengstes) {
