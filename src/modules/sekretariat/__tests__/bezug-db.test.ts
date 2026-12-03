@@ -80,7 +80,7 @@ beforeAll(async () => {
       'e-v-0000000a': element('e-v-0000000a', 'v-0000000a', { von: 'service@maurer-schramberg.de' }),
       'e-v-0000000b': element('e-v-0000000b', 'v-0000000b', { titel: 'HU-Bericht TUT-ZZ 59E', von: 'rosenheim@dekra.com',
         bewertung: { art: 'information', vorschlag: 'f', naechsterSchritt: 'x', fakten: { betraege: [{ betrag: 115, bezeichnung: 'HU' }], nummern: [], fristen: [], zaehlerstaende: [] } } }),
-      'e-v-0000000c': element('e-v-0000000c', 'v-0000000c', { von: 'rechnung@vodafone.com', bewertung: {
+      'e-v-0000000c': element('e-v-0000000c', 'v-0000000c', { titel: 'Rechnung Kabelanschluss, Mieterin Erika Mustermieter', von: 'rechnung@vodafone.com', bewertung: {
         art: 'rechnung', vorschlag: 'a', naechsterSchritt: 'x', fakten: { betraege: [], nummern: ['402897201'], fristen: [], zaehlerstaende: [] },
         bezuege: [{ art: 'vertrag', titel: 'Vodafone Kabel L19', merkmal: '402897201' }, { art: 'person', titel: 'Erika Mustermieter', merkmal: null }] } }),
       'e-v-0000000d': element('e-v-0000000d', 'v-0000000d', { von: 'kunde@gmail.com' }),
@@ -164,5 +164,23 @@ describe('Abschlussvermerk und Chronik', () => {
     expect(md).not.toContain('Mustermieter');
     const vg = await ch.vorgeschichte('v-0000000a');
     expect(vg.some((z) => z.includes('K-v-0000000b') && z.includes('über Wasserschaden 2026'))).toBe(true);
+  });
+});
+
+describe('Hauptdomain', () => {
+  test('Subdomains und zweistufige Länderendungen', () => {
+    expect(bz.basisDomain('x@kundenservice.vodafone.com')).toBe('vodafone.com');
+    expect(bz.basisDomain('x@mail.firma.co.uk')).toBe('firma.co.uk');
+    expect(bz.basisDomain('x@dfb.de')).toBe('dfb.de');
+  });
+});
+
+describe('Beleg-Prüfung für KI-Bezüge (Befund Nachzug 03.12.2026)', () => {
+  test('verwechselter Bezug wird abgewiesen, belegter angenommen', () => {
+    const l19 = 'L19 Strom Jahresabrechnung 2025 SWT W3\nrechnung@swtenergie.de';
+    expect(bz.belegt('Kfz-Versicherung Gothaer TUT-ZZ 58E', ['36.703.718613'], l19)).toBe(false);
+    expect(bz.belegt('SWT Strom/Gas/Wasser', ['10707956'], l19)).toBe(true);                 // Wort „swt“? nein (3) — „strom“ ja
+    expect(bz.belegt('Vodafone Kabel', ['402897201'], 'Ihre Rechnung Kd-Nr. 402 897 201')).toBe(true);   // über die Nummer
+    expect(bz.belegt('Bestellung Rechnung', [], 'Bestellung 123, Rechnung')).toBe(false);    // nur Allerweltswörter
   });
 });

@@ -123,9 +123,25 @@ export async function stammAbgleich(q: Abfrage = q0): Promise<number> {
 
 // ── 2.–4. Erkennung ─────────────────────────────────────────────────────
 
+/** Text des Vorgangs: Titel, Kurzbezeichnung, Elementtitel, Nummern aus den Fakten, Absender. */
+export function vorgangText(v: Pick<Vorgang, 'titel' | 'kurz'>, elemente: ElementStand[]): string {
+  return [v.titel, v.kurz ?? '', ...elemente.flatMap((e) => [e.titel, e.von ?? '', ...(e.bewertung?.fakten?.nummern ?? [])])].join('\n');
+}
+
 export interface Erkannt { bezug: string; quelle: 'regel' | 'ki'; grund: string; neu?: Bezug }
 
-const domainVon = (adresse: string) => { const i = adresse.lastIndexOf('@'); return i < 0 ? '' : adresse.slice(i + 1).toLowerCase().trim(); };
+/**
+ * Hauptdomain der Absenderadresse: „kundenservice.vodafone.com“ → „vodafone.com“,
+ * „mail.firma.co.uk“ → „firma.co.uk“ — eine Firma, nicht je Abteilung ein Bezug.
+ */
+export function basisDomain(adresse: string): string {
+  const i = adresse.lastIndexOf('@');
+  const d = (i < 0 ? adresse : adresse.slice(i + 1)).toLowerCase().trim().replace(/[>\s]+$/, '');
+  const teile = d.split('.').filter(Boolean);
+  if (teile.length <= 2) return teile.join('.');
+  const zweistufig = /^(co|com|org|net|gov|ac|or|ne)$/.test(teile[teile.length - 2]) && teile[teile.length - 1].length === 2;
+  return teile.slice(zweistufig ? -3 : -2).join('.');
+}
 
 /**
  * Bezüge eines Vorgangs ermitteln — rein, ohne Datenbank: aus Objektfeld, Absender-Domains,
@@ -148,15 +164,13 @@ export function erkenne(v: Vorgang, elemente: ElementStand[], bekannt: Bezug[], 
     if (perId.has(id)) nimm({ bezug: id, quelle: 'regel', grund: `Objekt ${v.objekt}` });
   }
 
-  /* Text des Vorgangs: Titel, Kurzbezeichnung, Elementtitel, Nummern aus den Fakten, Absender. */
-  const text = [v.titel, v.kurz ?? '', ...elemente.flatMap((e) => [e.titel, e.von ?? '', ...(e.bewertung?.fakten?.nummern ?? [])])].join('\n');
+  const text = vorgangText(v, elemente);
 
   /* Einheit: Code (W1, G2 …) als eigenes Wort, nur innerhalb des eigenen Objekts. */
   if (v.objekt) {
     for (const b of bekannt) {
       if (b.art !== 'einheit' || b.oberbezug !== bezugId('objekt', v.objekt)) continue;
-      const code = String(b.daten?.code ?? b.titel.split(' ').slice(-1)[0]).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      if (new RegExp(`(?<![A-Za-z0-9])${code}(?![A-Za-z0-9])`).test(text)) nimm({ bezug: b.id, quelle: 'regel', grund: `Einheit ${b.titel} im Text` });
+      if (einheitImText(b, text)) nimm({ bezug: b.id, quelle: 'regel', grund: `Einheit ${b.titel} im Text` });
     }
   }
 
@@ -171,7 +185,7 @@ export function erkenne(v: Vorgang, elemente: ElementStand[], bekannt: Bezug[], 
   /* Gegenseite: Domain eingegangener Mails → Firma. */
   for (const e of elemente) {
     if (e.typ !== 'mail' || e.richtung === 'gesendet') continue;
-    const d = domainVon(e.von ?? '');
+    const d = basisDomain(e.von ?? '');
     if (!d || !d.includes('.') || OHNE_FIRMA.test(d)) continue;
     const id = bezugId('firma', d);
     nimm({ bezug: id, quelle: 'regel', grund: `Absender @${d}`,
@@ -181,32 +195,62 @@ export function erkenne(v: Vorgang, elemente: ElementStand[], bekannt: Bezug[], 
   /* KI-Vorschläge aus den Bewertungen der Elemente. */
   for (const e of elemente) {
     for (const p of (e.bewertung as any)?.bezuege ?? []) {
-      const r = vorschlagAufloesen(p as BezugVorschlag, perId, perKern, mieter);
+      const r = vorschlagAufloesen(p as BezugVorschlag, perId, perKern, mieter, text);
       if (r) nimm({ ...r, quelle: 'ki', grund: `KI: ${p.titel}` });
     }
   }
   return [...raus.values()];
 }
 
-/** Einen genannten Bezug auf einen bekannten abbilden oder als neuen anlegen. */
+/** Steht der Code der Einheit (W1, G2, W4+ …) als eigenes Wort im Text? */
+export function einheitImText(b: Pick<Bezug, 'titel' | 'daten'>, text: string): boolean {
+  const code = String(b.daten?.code ?? b.titel.split(' ').slice(-1)[0]).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?<![A-Za-z0-9])${code}(?![A-Za-z0-9])`).test(text);
+}
+
+/** Wörter, die in fast jedem Vorgang stehen und deshalb nichts belegen. */
+const ALLERWELT = new Set(['bestellung', 'vertrag', 'vertraege', 'rechnung', 'rechnungen', 'privat', 'abonnement', 'zahlung', 'konto',
+  'kunde', 'kundennummer', 'mitgliedschaft', 'beitrag', 'beitragsbescheinigung', 'abrechnung', 'jahresabrechnung', 'monatsabrechnung',
+  'service', 'angebot', 'auftrag', 'termin', 'gmbh', 'thema', 'projekt', 'verlaengerung', 'kuendigung', 'mahnung', 'tuttlingen']);
+
+/**
+ * Belegt der Vorgang den genannten Bezug? (Befund Nachzug 03.12.2026: Bei mehreren Vorgängen in
+ * einem Aufruf verwechselt die KI gelegentlich Einträge der Bezugsliste — „L19 Strom“ an einer
+ * Kfz-Versicherung.) Ein KI-Bezug zählt nur, wenn sein Merkmal oder mindestens ein kennzeichnendes
+ * Wort seines Titels (≥ 4 Zeichen, kein Allerweltswort) im Text des Vorgangs vorkommt.
+ */
+export function belegt(titel: string, merkmale: string[], text: string): boolean {
+  if (!text) return true;   // ohne Text (Owner-Eingabe) keine Prüfung
+  for (const m of merkmale) { const re = merkmalMuster(m); if (re && re.test(text)) return true; }
+  const umlaute = (s: string) => s.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss');
+  const t = umlaute(text);
+  const woerter = umlaute(titel).split(/[^a-z0-9]+/).filter((w) => w.length >= 4 && !ALLERWELT.has(w) && !/^\d+$/.test(w));
+  return woerter.some((w) => t.includes(w));
+}
+
+/** Einen genannten Bezug auf einen bekannten abbilden oder als neuen anlegen. `text` = Text des Vorgangs (Beleg-Prüfung). */
 export function vorschlagAufloesen(p: BezugVorschlag, perId: Map<string, Bezug>, perKern: Map<string, string>,
-  mieter: Map<string, string> = new Map()): { bezug: string; neu?: Bezug } | null {
+  mieter: Map<string, string> = new Map(), text = ''): { bezug: string; neu?: Bezug } | null {
   if (!p || !BEZUG_ARTEN.includes(p.art) || !String(p.titel ?? '').trim()) return null;
   const titel = String(p.titel).trim().slice(0, 80);
-  /* Mieter → Einheit (keine Mieternamen als Bezug). */
+  /* Mieter → Einheit (keine Mieternamen als Bezug) — nur, wenn der Name im Vorgang steht. */
   if (p.art === 'person') {
     const einheit = mieter.get(kern(titel));
-    if (einheit) return perId.has(einheit) ? { bezug: einheit } : null;
+    if (einheit) return perId.has(einheit) && belegt(titel, [], text) ? { bezug: einheit } : null;
   }
   if (p.art === 'objekt' || p.art === 'einheit') {
     const id = bezugId(p.art, p.art === 'einheit' ? titel.replace(/\s+/g, '-') : titel);
-    return perId.has(id) ? { bezug: id } : null;          // Objekte/Einheiten nur aus den Stammdaten
+    const b = perId.get(id);                                // Objekte/Einheiten nur aus den Stammdaten
+    if (!b) return null;
+    /* Einheit nur, wenn ihr Code (W1, G2 …) im Vorgang steht — sonst rät die KI (Befund Nachzug 03.12.2026). */
+    return p.art === 'objekt' || !text || einheitImText(b, text) ? { bezug: id } : null;
   }
   const merkmal = p.merkmal ? String(p.merkmal).trim().slice(0, 60) : '';
   const ueberMerkmal = merkmal && kern(merkmal).length >= 5 ? perKern.get(`*|${kern(merkmal)}`) : undefined;
-  if (ueberMerkmal) return { bezug: ueberMerkmal };
   const ueberTitel = perKern.get(`${p.art}|${kern(titel)}`);
-  if (ueberTitel) return { bezug: ueberTitel };
+  const bekannt = perId.get(ueberMerkmal ?? ueberTitel ?? '');
+  if (bekannt) return belegt(bekannt.titel, bekannt.merkmale, text) ? { bezug: bekannt.id } : null;
+  if (!belegt(titel, merkmal ? [merkmal] : [], text)) return null;
   if (p.art === 'fahrzeug') return null;                   // Fahrzeuge nur aus dem Fuhrpark
   const id = bezugId(p.art, merkmal && p.art === 'vertrag' ? `${titel}-${merkmal}` : titel);
   if (perId.has(id)) return { bezug: id };
@@ -373,7 +417,9 @@ export async function bezugListe(suche?: string) {
        LEFT JOIN sek_vorgang_bezuege vb ON vb.bezug = b.id AND vb.entfernt_at IS NULL
        LEFT JOIN sek_vorgaenge v ON v.id = vb.vorgang
       WHERE b.status = 'aktiv' AND ($1::text IS NULL OR lower(b.titel) LIKE $1 OR b.id LIKE $1)
-      GROUP BY b.id ORDER BY array_position(ARRAY['objekt','einheit','fahrzeug','vertrag','firma','person','thema'], b.art), b.titel`,
+      GROUP BY b.id
+      HAVING b.quelle <> 'auto' OR count(vb.vorgang) > 0          -- automatisch angelegt, aber nicht (mehr) belegt: ausblenden
+      ORDER BY array_position(ARRAY['objekt','einheit','fahrzeug','vertrag','firma','person','thema'], b.art), b.titel`,
     [s]);
   return rows;
 }
@@ -383,7 +429,7 @@ export async function bezugListe(suche?: string) {
  * Wie `bezuegeAbgleichen`: nur hinzufügen, vom Owner Entferntes bleibt weg.
  */
 export async function vorschlaegeEintragen(kennung: string, vorschlaege: BezugVorschlag[], quelle: 'ki' | 'nachzug',
-  bekannt: Bezug[], mieter: Map<string, string>): Promise<{ zuordnungen: number; neu: string[] }> {
+  bekannt: Bezug[], mieter: Map<string, string>, text = ''): Promise<{ zuordnungen: number; neu: string[] }> {
   const perId = new Map(bekannt.map((b) => [b.id, b]));
   const perKern = new Map<string, string>();
   for (const b of bekannt) {
@@ -393,7 +439,7 @@ export async function vorschlaegeEintragen(kennung: string, vorschlaege: BezugVo
   let zuordnungen = 0;
   const neu: string[] = [];
   for (const p of vorschlaege) {
-    const r = vorschlagAufloesen(p, perId, perKern, mieter);
+    const r = vorschlagAufloesen(p, perId, perKern, mieter, text);
     if (!r) continue;
     if (r.neu) {
       const ins = await query(`INSERT INTO sek_bezuege (id, art, titel, merkmale, quelle) VALUES ($1,$2,$3,$4,'auto') ON CONFLICT (id) DO NOTHING`,

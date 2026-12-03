@@ -11,6 +11,7 @@
  * Aufruf:  bun run scripts/sekretariat-gedaechtnis-nachzug.ts              (Probe: zählt nur)
  *          bun run scripts/sekretariat-gedaechtnis-nachzug.ts --schreiben  (schreibt)
  *          … --schreiben --ohne-ki                                         (nur Schritte 1–2)
+ *          … --schreiben --stapel 5,6,8                                 (nur diese KI-Stapel wiederholen)
  * Rückweg: DELETE FROM sek_vorgang_bezuege; DELETE FROM sek_bezuege;
  *          UPDATE sek_vorgaenge SET daten = daten - 'abschluss' WHERE daten->'abschluss'->>'quelle' = 'ki';
  *          (Ereignisse „vermerk“ bleiben im nur anhängbaren Verlauf stehen.)
@@ -19,7 +20,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { query, closePool } from '../src/shared/db/index.js';
 import { anthropicClient, kostenUsd } from '../src/modules/sekretariat/ki.js';
-import { stammAbgleich, bezuegeAbgleichen, ladeBezuege, ladeMieter, vorschlaegeEintragen, type BezugVorschlag } from '../src/modules/sekretariat/bezug.js';
+import { stammAbgleich, bezuegeAbgleichen, ladeBezuege, ladeMieter, vorschlaegeEintragen, vorgangText, type BezugVorschlag } from '../src/modules/sekretariat/bezug.js';
 import { erzeugeAbschluesse, offeneAbschluesse } from '../src/modules/sekretariat/abschluss.js';
 import { pruefeBewertung } from '../src/modules/sekretariat/schema.js';
 import type { ElementStand, Vorgang } from '../src/modules/sekretariat/lauf.js';
@@ -28,13 +29,33 @@ const schreiben = process.argv.includes('--schreiben');
 const ohneKi = process.argv.includes('--ohne-ki');
 const ZUSTAND = path.join(os.homedir(), '.openclaw', 'workspace', 'artifacts', 'personal', 'sekretariat');
 const JE_AUFRUF = 10;
+/* Nur bestimmte Stapel wiederholen (1-basiert), z. B. nach Lesefehlern: --stapel 5,6,8 */
+const nurStapel = (() => { const i = process.argv.indexOf('--stapel'); return i > 0 ? new Set(process.argv[i + 1].split(',').map(Number)) : null; })();
+
+/**
+ * Antwort der KI lesen: Manchmal kommt sie in Markdown-Codeblöcken, auch in mehreren —
+ * dann jeden Block einzeln lesen und zusammenführen.
+ */
+export function leseAntwort(text: string): Record<string, unknown> {
+  const bloecke = [...text.matchAll(/```(?:json)?\s*([\s\S]*?)```/g)].map((m) => m[1]);
+  const kandidaten = bloecke.length ? bloecke : [text];
+  const raus: Record<string, unknown> = {};
+  for (const k of kandidaten) {
+    const roh = k.slice(k.indexOf('{'), k.lastIndexOf('}') + 1);
+    if (roh) Object.assign(raus, JSON.parse(roh));
+  }
+  return raus;
+}
 
 const SYSTEM = [
   'Du ordnest Vorgänge aus der Akte von Jürgen Bickel (Owner) ihren Bezügen zu: alles, woran ein Vorgang hängt,',
   'außer dem Objekt und der Absenderfirma (die sind schon zugeordnet). Arten: einheit (Wohnung/Gewerbe eines Objekts, z. B. „MG24 W1“),',
   'fahrzeug, vertrag (Anbieter + Gegenstand, merkmal = Vertrags-/Kunden-/Policennummer), person (keine Mieter — dann einheit),',
   'thema (wiederkehrender Zusammenhang, z. B. „Steuererklärung 2025“, „Heizungstausch S28“, „DFB-Pokalfinale 2027“).',
-  'Bekannte Bezüge mit genau ihrem Titel aus der Liste. Lieber kein Bezug als ein geratener. Höchstens 4 je Vorgang.',
+  'Verträge immer nennen, wenn Anbieter und Gegenstand erkennbar sind (Telekom/Kabel, Strom/Gas/Wasser, Versicherung, Abo, Wartung,',
+  'Miete/Pacht, Darlehen, Leasing) — mit Kunden-/Vertragsnummer als merkmal, wenn sie in Titel oder Nummern steht.',
+  'Themen nennen, wenn ein Zusammenhang über mehrere Vorgänge trägt (gleiches Projekt, gleiche Abrechnungsperiode, gleiche Anschaffung).',
+  'Bekannte Bezüge mit genau ihrem Titel aus der Liste. Nichts erfinden, was nicht in Titeln/Nummern steht. Höchstens 5 je Vorgang.',
   'Antworte NUR mit JSON: {"v-xxxxxxxx": [{"art": "…", "titel": "…", "merkmal": "… | null"}], …}',
 ].join('\n');
 
@@ -59,6 +80,7 @@ async function main() {
   const elemente = new Map(el.map((r) => [r.daten.kennung, r.daten]));
   let zuordnungen = 0, neu = 0, kosten = 0, fehler = 0;
   for (let i = 0; i < vs.length; i += JE_AUFRUF) {
+    if (nurStapel && !nurStapel.has(i / JE_AUFRUF + 1)) continue;
     const stapel = vs.slice(i, i + JE_AUFRUF).map((r) => r.daten);
     const liste = bekannt.filter((b) => b.art !== 'objekt' && b.art !== 'firma').map((b) => `- ${b.art}: ${b.titel}${b.merkmale.length ? ` [${b.merkmale.join(', ')}]` : ''}`);
     const nutzer = [
@@ -73,12 +95,13 @@ async function main() {
     try {
       const a = await ki(SYSTEM, nutzer);
       kosten += kostenUsd(a.tokensEin, a.tokensAus, a.cacheLesen, a.cacheSchreiben);
-      const roh = JSON.parse(a.text.slice(a.text.indexOf('{'), a.text.lastIndexOf('}') + 1));
+      const roh = leseAntwort(a.text) as Record<string, any>;
       for (const v of stapel) {
         /* Gleiche Prüfung wie im Stundenlauf (schema.ts), über eine Hülle. */
         const p = pruefeBewertung({ relevant: false, begruendung: 'x', art: 'sonstiges', vorschlag: 'f', bezuege: roh[v.kennung] ?? [] });
         const vorschlaege = (p.ok ? p.wert.bezuege ?? [] : []) as BezugVorschlag[];
-        const r = await vorschlaegeEintragen(v.kennung, vorschlaege, 'nachzug', bekannt, mieter);
+        const r = await vorschlaegeEintragen(v.kennung, vorschlaege, 'nachzug', bekannt, mieter,
+          vorgangText(v, (v.elemente ?? []).map((k) => elemente.get(k)).filter((e): e is ElementStand => !!e)));
         zuordnungen += r.zuordnungen; neu += r.neu.length;
         for (const id of r.neu) console.log(`  neuer Bezug ${id} (${v.kurz ?? v.kennung})`);
       }

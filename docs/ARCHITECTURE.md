@@ -751,7 +751,12 @@ alle fünf Entscheidungen Ja). Pilot: Antwortentwürfe (Vorschlag c) vollständi
     Absender-Domain eingegangener Post → Firma (ohne eigene und Allerwelts-Domains), KI-Feld `bezuege` der
     Bewertung (Schema `schema.ts`; die KI kennt die bekannten Bezüge aus dem Kontext). Unbekanntes wird sofort
     angelegt (Quelle `auto`). Mieter werden nie Person, sondern Einheit. Objekte, Einheiten, Fahrzeuge nur aus
-    den Stammdaten.
+    den Stammdaten. Firma = Hauptdomain (`basisDomain`: `kundenservice.vodafone.com` → `vodafone.com`).
+  - **Beleg-Prüfung** (`belegt`, Befund Nachzug 03.12.2026: in Stapeln verwechselte die KI Listeneinträge, 97 von
+    181 Zuordnungen unbelegt): Ein KI-Bezug zählt nur, wenn sein Merkmal oder ein kennzeichnendes Titelwort im
+    Vorgang steht; eine KI-Einheit nur mit ihrem Code (W1 …) bzw. dem genannten Mieternamen im Text. Verworfene
+    Zuordnungen bleiben mit `entfernt_at` und Grund „verworfen (nicht belegt)“; automatisch angelegte Bezüge ohne
+    Vorgang blendet die Akten-Übersicht aus.
   - **Abschlussvermerk** (`abschluss.ts`): für erledigte Vorgänge ohne bzw. mit veraltetem KI-Vermerk, höchstens
     15 je Stundenlauf, Feld `abschluss` im Vorgang + Ereignis `vermerk`; Owner-Text wird nie überschrieben.
   - **Chronik** (`chronik.ts`): `GET /api/sekretariat/bezuege[?q=]`, `GET /api/sekretariat/bezuege/<id>[?format=md]`
