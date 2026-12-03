@@ -11,6 +11,7 @@ import { registerSharePointHttpRoutes } from "./src/modules/sharepoint/routes.js
 import { registerWikiHttpRoutes, registerWikiTools } from "./src/modules/wiki/index.js";
 import { registerFamilieHttpRoutes, ladeFamilienUebersicht, familieMonatszeilen, vormonat } from "./src/modules/familie/index.js";
 /* Global Snow Monitor (Owner-Auftrag 30.11.2026): Routen, Boot-Migration, Einschub im Morgenbriefing. */
+import { registerSekretariatHttpRoutes } from "./src/modules/sekretariat/routes.js";
 import { registerSnowHttpRoutes, offeneBriefingZeile as snowBriefingZeile, markiereImMorgenbriefing as snowImMorgenbriefing } from "./src/modules/snow/index.js";
 import { registerPECommands } from "./src/modules/pe/index.js";
 import { registerCalendarCommands, initCalendarCommands, createCalendarEventDirect } from "./src/modules/calendar/index.js";
@@ -42,7 +43,7 @@ import { sleep, fetchWithTimeout, berlinDate, targetsWithoutOrigin, } from "./sr
 import { loadSettings, getLocationSettings, setSetting, refreshSettingsCache, startSettingsCacheRefresh, ABEND_BRIEFING_STANDARD, } from "./src/shared/settings/index.js";
 import { ausfallZeile, alsTelegramHtml, ccAbschnittMorgen, nkAbschnitt, bankingAbschnitt, tradingZeilen, reisenAbschnitt, gewichtAlterZusatz, abendZeilen, ABEND_FRISTEN_TAGE, holeBriefing, speichereVersuch, markiereGesendet, markiereFehlerGemeldet, astroOrtszeit, ortszeitHinweis, speichereZeitzone, leseCcReports, leseNkFristen, leseKonten, leseTradingStatus, leseTradingTagesbuch, leseReisen, registerBriefingHttpRoutes, pruefeOffeneAktionen, leseSekretariatFristen, leseFristenErledigt, leseCcLoginStand, ccLoginZeile, yahooPostfachStand, postfaecherVereint, zuordnungsAbschnitt, leseVorbriefing, zonenOffsetMin, BERLIN as BRIEFING_BERLIN, leseZeitzonen, HANDELN_TAGE, morgenKurzZeilen, abendKurzZeilen, etappenAm, ccLoginKurz, zeilenZahl, leseReiseSegmente, leseBankingHandlung, leseReiseFluege, aktionNachVerspaetung, tagesplan, faelligerEintrag, schreibeZeitplan, zustellText, planZeile, ortsZoneVon, NACHHOL_FENSTER_MINUTEN, 
 /* Telegram-Diät (Owner-Freigabe 29.11.2026 22:05) */
-leseDiaet, schreibeDiaet, zombieAuswahl, handelnGezeigt, diaetVorhanden, grundstandDiaet, zuordnungGezeigtNeu, leseOffeneZuordnungen, zaehleGezeigt, zuordnungNeu, morgenVon, handelnSchluessel, handelnFaellig, leseVorgaengeErledigtSeit, tageslichtKopf, rendereTageslicht, minutenVonUhrzeit, zustellenMitBild, } from "./src/modules/briefing/index.js";
+leseDiaet, schreibeDiaet, zombieAuswahl, handelnGezeigt, diaetVorhanden, grundstandDiaet, zuordnungGezeigtNeu, leseOffeneZuordnungen, zaehleGezeigt, zuordnungNeu, leseFaelligeEntscheidungen, morgenVon, handelnSchluessel, handelnFaellig, leseVorgaengeErledigtSeit, tageslichtKopf, rendereTageslicht, minutenVonUhrzeit, zustellenMitBild, } from "./src/modules/briefing/index.js";
 import { ImapFlow } from "imapflow";
 import { graphGet, graphPost, graphDelete, } from "./src/shared/m365/index.js";
 import { istUnsererRueckruf, parseCallbackEvent } from './src/shared/telegram-callback/index.js';
@@ -1728,6 +1729,12 @@ export default function (api) {
                 }
                 catch {
                     return null;
+                } })(),
+                faellig: (() => { try {
+                    return leseFaelligeEntscheidungen();
+                }
+                catch {
+                    return null;
                 } })() },
             ccLogin: kurzCcLogin(heute),
             // Monatszeile Familie nur am 1. (Vormonat); Fehler hier dürfen das Briefing nicht stoppen
@@ -2194,6 +2201,12 @@ export default function (api) {
             fristAusfall: kf.ausfall,
             zuordnung: { stand: vorbriefing, neu: vorbriefing ? zuordnungNeu(fragenKurz, diaet) : null, offen: (() => { try {
                     return leseOffeneZuordnungen();
+                }
+                catch {
+                    return null;
+                } })(),
+                faellig: (() => { try {
+                    return leseFaelligeEntscheidungen();
                 }
                 catch {
                     return null;
@@ -5522,6 +5535,7 @@ export default function (api) {
     // Bereich Familie (Owner-Auftrag 29.11.2026): nur lesen, getrennt von den Zahlen des Owners
     registerFamilieHttpRoutes(api);
     registerSnowHttpRoutes(api);
+    registerSekretariatHttpRoutes(api); // Sekretariat-Akte, Dashboard-Reiter (Owner 03.12.2026)
     registerWikiTools(api);
     // ── Instagram Inbox HTTP API (E2b) ──────────────────────────────────────
     registerInboxHttpRoute(api);
@@ -5706,6 +5720,18 @@ export default function (api) {
         }
         catch (e) {
             api.logger.error(`[casameta] Migration failed: ${e.message}`);
+        }
+        // ── Sekretariat-Akte (Owner-Entscheidung 03.12.2026) ──────────────────
+        // Nur DDL. Die Daten übernimmt scripts/migrate-sekretariat-json.ts (rote
+        // Zone, /arm); bis dahin arbeitet speicher.ts weiter auf den JSON-Dateien.
+        try {
+            const sekMigrationsDir = path.join(__dirname, 'src/modules/sekretariat/migrations');
+            const sekApplied = await runMigrations(sekMigrationsDir, 'sekretariat');
+            if (sekApplied > 0)
+                api.logger.info(`[sekretariat] Applied ${sekApplied} migration(s)`);
+        }
+        catch (e) {
+            api.logger.error(`[sekretariat] Migration failed: ${e.message}`);
         }
         // ── Briefing-Ablage (Owner-Auftrag 26.10.2026) ────────────────────────
         try {
