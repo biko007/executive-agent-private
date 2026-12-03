@@ -740,7 +740,28 @@ alle fünf Entscheidungen Ja). Pilot: Antwortentwürfe (Vorschlag c) vollständi
   `neuheiten-stunde.service` sofort (`systemctl --user start --no-block`, Audit `neuheiten.aktualisieren`),
   nicht wenn er läuft oder vor < 2 min gestartet wurde; `GET` liefert den Laufstatus. Banken nicht
   (pushTAN) — „Konten abrufen →“ führt auf „Abgleich jetzt…“ im Reiter Banking.
-- **Dashboard** `public/js/sekretariat.js`, Reiter `?tab=sekretariat[&vorgang=<kurz>]`, Proxy
+- **Gedächtnis: Bezüge, Abschlussvermerk, Akten** (Owner-Auftrag 03.12.2026 „Gedächtnis a–c bauen“; Migration
+  `sekretariat/002_bezuege.sql`):
+  - `sek_bezuege` (Kennung `art:schluessel`; Arten objekt, einheit, fahrzeug, vertrag, firma, person, thema;
+    `merkmale` = Erkennungsmerkmale; `oberbezug` Einheit→Objekt, Versicherung→Fahrzeug; zusammengeführte bleiben
+    mit `ziel`) und `sek_vorgang_bezuege` (n:m; `entfernt_at` = vom Owner entfernt, die Automatik setzt nicht neu).
+  - **Entstehung automatisch** (`bezug.ts`), im Stundenlauf über alle Vorgänge, nur hinzufügend, ohne KI-Aufruf:
+    Stammdaten (`stammAbgleich`: properties, units, vehicles, vehicle_insurance_policies), Objektfeld, Einheitscode
+    im Text, Merkmale bekannter Bezüge (Kennzeichen, Vertrags-/Kundennummern auch gegliedert geschrieben, Domains),
+    Absender-Domain eingegangener Post → Firma (ohne eigene und Allerwelts-Domains), KI-Feld `bezuege` der
+    Bewertung (Schema `schema.ts`; die KI kennt die bekannten Bezüge aus dem Kontext). Unbekanntes wird sofort
+    angelegt (Quelle `auto`). Mieter werden nie Person, sondern Einheit. Objekte, Einheiten, Fahrzeuge nur aus
+    den Stammdaten.
+  - **Abschlussvermerk** (`abschluss.ts`): für erledigte Vorgänge ohne bzw. mit veraltetem KI-Vermerk, höchstens
+    15 je Stundenlauf, Feld `abschluss` im Vorgang + Ereignis `vermerk`; Owner-Text wird nie überschrieben.
+  - **Chronik** (`chronik.ts`): `GET /api/sekretariat/bezuege[?q=]`, `GET /api/sekretariat/bezuege/<id>[?format=md]`
+    — Vorgänge des Bezugs und seiner Unterbezüge mit Vermerk bzw. Stand, Fachdaten (Fahrzeug: HU, Service;
+    Objekt: Kosten je Jahr, offene Fristen), Textmappe. `vorgeschichte()` geht als Zitat in jeden
+    Sekretariat-Auftrag (ohne Objektbezug, zu breit).
+  - Owner: `POST …/vorgaenge/<k>/bezuege` (zuordnen/neu), `…/bezuege/entfernen`, `…/abschluss`,
+    `POST …/bezuege/<id>/umbenennen|zusammenfuehren` (Stammbezüge nicht zusammenführbar); Ereignis `bezug`, Audit.
+  - Bestand einmalig: `scripts/sekretariat-gedaechtnis-nachzug.ts [--schreiben] [--ohne-ki]`.
+- **Dashboard** `public/js/sekretariat.js`, Reiter `?tab=sekretariat[&vorgang=<kurz>|&akte=<bezug>|&akten]`, Proxy
   `/api/sekretariat/*` (Sitzung, POST zusätzlich CSRF). Ohne Alpine, Fremdtext nur über `esc()`.
 - **Briefing**: Kurzfassung „📋 n Entscheidungen offen (m fällig, k neu) →“ auf den Reiter; Vollfassung je
   Vorgang mit Link auf die Detailansicht.

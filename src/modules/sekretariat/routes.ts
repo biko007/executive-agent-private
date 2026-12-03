@@ -19,6 +19,10 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { ANSICHTEN, AkteFehler, liste, detail, ereignis, vorschau, freigeben, ablehnen, standardUmgebung, type Ansicht } from './akte.js';
 import { aktiverSpeicher } from './speicher.js';
 import { aktualisieren, laufStatus } from './aktualisieren.js';
+import { BezugFehler, bezugListe, bezugZuordnen, bezugEntfernen, bezugUmbenennen, bezugZusammenfuehren } from './bezug.js';
+import { chronik, chronikMarkdown } from './chronik.js';
+import { abschlussSetzen } from './abschluss.js';
+import { log as auditLog } from '../../shared/audit/index.js';
 import { rueckmeldungen, graphEntwurfSuche } from './rueckmeldung.js';
 import { graphGet } from '../../shared/m365/index.js';
 import os from 'node:os';
@@ -56,6 +60,8 @@ async function leseKoerper(req: IncomingMessage, max = 20_000): Promise<any> {
 }
 
 const SCHLUESSEL = '([A-Za-z0-9ÄÖÜäöüß_.-]{2,80})';
+/** Bezug-Kennung art:schluessel (bezug.ts bezugId). */
+const BEZUG = '([a-z]{4,10}:[a-z0-9-]{1,60})';
 
 export function registerSekretariatHttpRoutes(api: any) {
   const coreServiceToken = process.env.CORE_SERVICE_TOKEN || '';
@@ -90,6 +96,21 @@ export function registerSekretariatHttpRoutes(api: any) {
         }
         /* Knopf „Aktualisieren“ (Owner 03.12.2026): Status des Stundenlaufs lesen. */
         if (methode === 'GET' && pfad === '/api/sekretariat/aktualisieren') { json(res, 200, await laufStatus()); return true; }
+        /* Gedächtnis (Owner 03.12.2026): Akten je Bezug. */
+        if (methode === 'GET' && pfad === '/api/sekretariat/bezuege') { json(res, 200, { bezuege: await bezugListe(url.searchParams.get('q')?.slice(0, 80)) }); return true; }
+        const bm = pfad.match(new RegExp(`^/api/sekretariat/bezuege/${BEZUG}$`));
+        if (methode === 'GET' && bm) {
+          const c = await chronik(bm[1]);
+          if (!c) { json(res, 404, { error: 'Bezug unbekannt' }); return true; }
+          if (url.searchParams.get('format') === 'md') {
+            res.writeHead(200, { 'Content-Type': 'text/markdown; charset=utf-8', 'Cache-Control': 'no-store',
+              'Content-Disposition': `attachment; filename="akte-${bm[1].replace(':', '-')}.md"` });
+            res.end(chronikMarkdown(c));
+            return true;
+          }
+          json(res, 200, c);
+          return true;
+        }
         const dm = pfad.match(new RegExp(`^/api/sekretariat/vorgaenge/${SCHLUESSEL}$`));
         if (methode === 'GET' && dm) {
           const d = await detail(dm[1]);
@@ -101,6 +122,32 @@ export function registerSekretariatHttpRoutes(api: any) {
         /* Ab hier schreibend: Akteur und Sitzung kommen nur vom Dashboard-Proxy. */
         if (!actor || !sessionId) { json(res, 403, { error: 'Dashboard-Sitzung fehlt', code: 'SITZUNG_FEHLT' }); return true; }
         if (pfad === '/api/sekretariat/aktualisieren') { json(res, 200, await aktualisieren(actor)); return true; }
+        /* Bezüge und Abschlussvermerk (Gedächtnis) — schreibend, mit Audit. */
+        const vbm = pfad.match(new RegExp(`^/api/sekretariat/vorgaenge/${SCHLUESSEL}/bezuege(/entfernen)?$`));
+        if (vbm) {
+          const body = await leseKoerper(req);
+          const r = vbm[2] ? await bezugEntfernen(vbm[1], String(body?.bezug ?? ''), actor) : await bezugZuordnen(vbm[1], body ?? {}, actor);
+          await auditLog({ actor, module: 'sekretariat', action: vbm[2] ? 'bezug.entfernen' : 'bezug.zuordnen', entityType: 'vorgang', entityId: vbm[1],
+            after: { bezug: (r as any).bezug ?? body?.bezug ?? null }, source: 'dashboard' });
+          json(res, 200, r);
+          return true;
+        }
+        const am = pfad.match(new RegExp(`^/api/sekretariat/vorgaenge/${SCHLUESSEL}/abschluss$`));
+        if (am) {
+          const r = await abschlussSetzen(am[1], (await leseKoerper(req))?.text, actor, u.zustand);
+          await auditLog({ actor, module: 'sekretariat', action: 'vorgang.vermerk', entityType: 'vorgang', entityId: am[1], source: 'dashboard' });
+          json(res, 200, r);
+          return true;
+        }
+        const bam = pfad.match(new RegExp(`^/api/sekretariat/bezuege/${BEZUG}/(umbenennen|zusammenfuehren)$`));
+        if (bam) {
+          const body = await leseKoerper(req);
+          const r = bam[2] === 'umbenennen' ? await bezugUmbenennen(bam[1], body?.titel) : await bezugZusammenfuehren(bam[1], String(body?.ziel ?? ''));
+          await auditLog({ actor, module: 'sekretariat', action: `bezug.${bam[2]}`, entityType: 'bezug', entityId: bam[1],
+            after: bam[2] === 'umbenennen' ? { titel: body?.titel } : { ziel: body?.ziel }, source: 'dashboard' });
+          json(res, 200, r);
+          return true;
+        }
         const em = pfad.match(new RegExp(`^/api/sekretariat/vorgaenge/${SCHLUESSEL}/ereignis$`));
         if (em) { json(res, 200, await ereignis(em[1], await leseKoerper(req), actor, u)); return true; }
         const sm = pfad.match(new RegExp(`^/api/sekretariat/vorgaenge/${SCHLUESSEL}/schritte/(\\d{1,9})/(vorschau|freigeben|ablehnen)$`));
@@ -118,7 +165,7 @@ export function registerSekretariatHttpRoutes(api: any) {
         }
         return false;
       } catch (e: any) {
-        if (e instanceof AkteFehler) { json(res, e.status, { error: e.message, code: e.code }); return true; }
+        if (e instanceof AkteFehler || e instanceof BezugFehler || (e?.status && e?.code)) { json(res, e.status, { error: e.message, code: e.code }); return true; }
         api.logger?.error?.(`[sekretariat] ${methode} ${pfad}: ${e?.message ?? e}`);
         json(res, 500, { error: 'Interner Fehler' });
         return true;

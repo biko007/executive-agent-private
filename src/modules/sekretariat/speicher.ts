@@ -231,6 +231,8 @@ export async function sichereStand(zustand: string, s: Stand): Promise<{ geschri
  */
 export async function aendereVorgang(
   zustand: string, kennung: string, fn: (v: Vorgang) => boolean | void,
+  /** abbild=false: Abbild nicht je Vorgang neu schreiben — der Aufrufer schreibt es einmal am Ende (Sammelläufe). */
+  opt: { abbild?: boolean } = {},
 ): Promise<Vorgang | null> {
   if ((await aktiverSpeicher()) === 'json') {
     const p = datei(zustand);
@@ -257,7 +259,7 @@ export async function aendereVorgang(
   } finally {
     c.release();
   }
-  if (ergebnis) await schreibeAbbild(zustand);
+  if (ergebnis && opt.abbild !== false) await schreibeAbbild(zustand);
   return ergebnis;
 }
 

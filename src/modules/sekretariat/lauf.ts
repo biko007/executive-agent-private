@@ -81,6 +81,13 @@ export interface Vorgang {
   /** Zuletzt durch neue Post wieder geöffnet (Owner 03.12.2026). */
   wiedereroeffnet?: { zeit: string; element: string; vorherVerweis: string | null };
   wartetAuf?: string;
+  /**
+   * Abschlussvermerk (Gedächtnis, Owner 03.12.2026): zwei bis drei Sätze — was war, Ergebnis,
+   * Kosten, Folgetermin. Von der KI beim Erledigen erzeugt (`abschluss.ts`), vom Owner änderbar.
+   * `stand` = `aktualisiert` beim Erzeugen: Ändert sich der Vorgang danach, wird neu erzeugt
+   * (außer der Owner hat den Text geschrieben).
+   */
+  abschluss?: { text: string; zeit: string; quelle: 'ki' | 'owner'; stand: string };
   /** Owner hat selbst geantwortet (gesendet.ts); Vorgang wartet auf die Gegenseite. */
   eigeneAntwort?: { zeit: string; element: string; postfach: string; vorherSchritt: string };
   verweis?: string;

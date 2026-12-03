@@ -1,0 +1,410 @@
+/**
+ * sekretariat/bezug — Bezüge: woran ein Vorgang hängt (Objekt, Einheit, Fahrzeug, Vertrag, Firma, Person, Thema).
+ *
+ * Owner-Auftrag 03.12.2026 („Gedächtnis a–c bauen“): Aus den Vorgängen soll über Jahre eine
+ * Geschichte je Fahrzeug, je Objekt usw. entstehen. Ein Vorgang hat beliebig viele Bezüge.
+ *
+ * WIE NEUE BEZÜGE ENTSTEHEN (automatisch, Owner: „am besten auch automatisch“):
+ *   1. Stammdaten (`stammAbgleich`): jedes Objekt, jede Einheit, jedes Fahrzeug und jede
+ *      Kfz-Versicherung in bikosoc ist ein Bezug. Kommt ein Fahrzeug dazu, gibt es den Bezug
+ *      beim nächsten Stundenlauf.
+ *   2. Gegenseite: Die Mail-Domain eingegangener Post (ohne eigene und Allerwelts-Domains)
+ *      wird ein Bezug „Firma“ — beim ersten Vorkommen angelegt.
+ *   3. KI im Stundenlauf: Sie nennt je Neuheit die Bezüge über das Objekt hinaus (Vertrag mit
+ *      Nummer, Thema, Person, Fahrzeug). Bekannte werden über Titel oder Merkmal wiedererkannt,
+ *      unbekannte sofort angelegt (Quelle „auto“).
+ *   4. Merkmale: Kennzeichen, Vertrags-/Kundennummern, Domains eines Bezugs werden in Titel und
+ *      Fakten aller Vorgänge gesucht — ein Treffer ordnet zu, auch rückwirkend.
+ * Der Owner kann im Dashboard zuordnen, entfernen, umbenennen und zusammenführen. Eine vom Owner
+ * entfernte Zuordnung bleibt als Zeile stehen (entfernt_at), damit die Automatik sie nicht wieder anlegt.
+ *
+ * Mieternamen werden nie Titel eines Bezugs (Owner-Regel): Personen, die als Mieter bekannt sind,
+ * werden auf die Einheit abgebildet.
+ */
+import { query, getClient } from '../../shared/db/index.js';
+import type { ElementStand, Vorgang } from './lauf.js';
+
+export const BEZUG_ARTEN = ['objekt', 'einheit', 'fahrzeug', 'vertrag', 'firma', 'person', 'thema'] as const;
+export type BezugArt = typeof BEZUG_ARTEN[number];
+export const BEZUG_ART_TEXT: Record<BezugArt, string> = {
+  objekt: 'Objekt', einheit: 'Einheit', fahrzeug: 'Fahrzeug', vertrag: 'Vertrag', firma: 'Firma', person: 'Person', thema: 'Thema',
+};
+
+export interface Bezug {
+  id: string; art: BezugArt; titel: string; merkmale: string[]; quelle: 'stamm' | 'auto' | 'owner';
+  oberbezug: string | null; daten?: Record<string, unknown>;
+}
+/** Was die KI (oder der Owner) als Bezug nennt. */
+export interface BezugVorschlag { art: BezugArt; titel: string; merkmal?: string | null }
+
+type Abfrage = (sql: string, p?: unknown[]) => Promise<{ rows: any[]; rowCount?: number | null }>;
+const q0: Abfrage = (s, p) => query(s, p as any[]);
+
+/** Eigene Domain und Allerwelts-Domains: Absender dort sind keine „Firma“. */
+export const OHNE_FIRMA = /^(bikolino\.com|bikobickel\.de|gmail\.com|googlemail\.com|yahoo\.[a-z.]+|gmx\.[a-z.]+|web\.de|t-online\.de|outlook\.[a-z.]+|hotmail\.[a-z.]+|live\.[a-z.]+|icloud\.com|me\.com|mac\.com|aol\.com|proton(mail)?\.[a-z]+|pm\.me|mail\.de|freenet\.de|arcor\.de)$/i;
+
+/** Kennung eines Bezugs: art:schluessel, nur a-z 0-9 und Bindestrich. */
+export function bezugId(art: BezugArt, schluessel: string): string {
+  const s = schluessel.toLowerCase()
+    .replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
+    .normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
+  return `${art}:${s || 'unbenannt'}`;
+}
+
+/** Nur Buchstaben und Ziffern, klein — zum Vergleich von Merkmalen („TUT-ZZ 59E“ = „tutzz59e“). */
+export const kern = (s: string) => String(s ?? '').toLowerCase().replace(/[^a-z0-9äöüß]/g, '');
+
+/**
+ * Suchmuster für ein Merkmal im Fließtext: Teile mit beliebigen Trennern dazwischen, an den
+ * Rändern keine weiteren Buchstaben/Ziffern („TUT-ZZ 3“ trifft nicht „TUT-ZZ 38“).
+ * Merkmale unter 5 Zeichen Kern werden nicht gesucht — zu viele Zufallstreffer.
+ */
+export function merkmalMuster(merkmal: string): RegExp | null {
+  if (merkmal.startsWith('@')) {          // Domain: nur an Mailadressen
+    const d = merkmal.slice(1).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`@([a-z0-9-]+\\.)*${d}(?![a-z0-9.-])`, 'i');
+  }
+  if (kern(merkmal).length < 5) return null;
+  /* Reine Nummern werden oft gegliedert geschrieben („402 897 201“, „36.703.718613“): Trenner zwischen allen Ziffern zulassen. */
+  if (/^\d{6,}$/.test(kern(merkmal))) {
+    return new RegExp(`(?<![A-Za-z0-9])${kern(merkmal).split('').join('[\\s.\\-/]?')}(?![A-Za-z0-9])`);
+  }
+  const teile = merkmal.split(/[^A-Za-z0-9ÄÖÜäöüß]+/).filter(Boolean).map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  return new RegExp(`(?<![A-Za-z0-9])${teile.join('[\\s.\\-/]*')}(?![A-Za-z0-9])`, 'i');
+}
+
+// ── 1. Stammdaten ───────────────────────────────────────────────────────
+
+async function lege(q: Abfrage, b: Bezug): Promise<void> {
+  /* Stammdaten führen: Titel und Merkmale folgen bikosoc. Owner-Umbenennungen (quelle owner) bleiben. */
+  await q(`INSERT INTO sek_bezuege (id, art, titel, merkmale, quelle, oberbezug, daten) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb)
+           ON CONFLICT (id) DO UPDATE SET
+             titel = CASE WHEN sek_bezuege.quelle = 'owner' THEN sek_bezuege.titel ELSE EXCLUDED.titel END,
+             merkmale = coalesce((SELECT array_agg(DISTINCT m) FROM unnest(sek_bezuege.merkmale || EXCLUDED.merkmale) m), '{}'),
+             oberbezug = coalesce(EXCLUDED.oberbezug, sek_bezuege.oberbezug),
+             daten = sek_bezuege.daten || EXCLUDED.daten, updated_at = now()
+           WHERE sek_bezuege.titel IS DISTINCT FROM EXCLUDED.titel OR NOT (sek_bezuege.merkmale @> EXCLUDED.merkmale)
+              OR sek_bezuege.oberbezug IS DISTINCT FROM coalesce(EXCLUDED.oberbezug, sek_bezuege.oberbezug)`,
+  [b.id, b.art, b.titel, b.merkmale, b.quelle, b.oberbezug, JSON.stringify(b.daten ?? {})]);
+}
+
+/** Objekte, Einheiten, Fahrzeuge, Kfz-Versicherungen aus bikosoc als Bezüge. Idempotent. */
+export async function stammAbgleich(q: Abfrage = q0): Promise<number> {
+  const liste: Bezug[] = [];
+  const obj = (await q(`SELECT id, name, street, postal_code, city FROM properties WHERE active`)).rows;
+  for (const o of obj) {
+    liste.push({ id: bezugId('objekt', o.name), art: 'objekt', titel: o.name, merkmale: [], quelle: 'stamm', oberbezug: null,
+      daten: { tabelle: 'properties', id: o.id, adresse: `${o.street}, ${o.postal_code} ${o.city}` } });
+  }
+  const einh = (await q(`SELECT u.id, u.code, p.name obj FROM units u JOIN properties p ON p.id = u.property_id WHERE p.active`)).rows;
+  for (const u of einh) {
+    liste.push({ id: bezugId('einheit', `${u.obj}-${u.code}`), art: 'einheit', titel: `${u.obj} ${u.code}`, merkmale: [], quelle: 'stamm',
+      oberbezug: bezugId('objekt', u.obj), daten: { tabelle: 'units', id: u.id, code: u.code } });
+  }
+  const fz = (await q(`SELECT id, make, model, license_plate, vin FROM vehicles`)).rows;
+  for (const f of fz) {
+    liste.push({ id: bezugId('fahrzeug', String(f.id)), art: 'fahrzeug', titel: `${f.make} ${f.model}${f.license_plate ? ` (${f.license_plate})` : ''}`,
+      merkmale: [f.license_plate, f.vin].filter((m: string | null) => m && kern(m).length >= 5), quelle: 'stamm', oberbezug: null,
+      daten: { tabelle: 'vehicles', id: Number(f.id) } });
+  }
+  const vers = (await q(`SELECT p.id, p.company, p.policy_number, p.coverage_type, v.id vid, v.license_plate
+                           FROM vehicle_insurance_policies p JOIN vehicles v ON v.id = p.vehicle_id`)).rows;
+  for (const p of vers) {
+    liste.push({ id: bezugId('vertrag', `kfz-${p.company}-${p.policy_number || p.license_plate || p.vid}`), art: 'vertrag',
+      titel: `Kfz-Versicherung ${p.company}${p.license_plate ? ` ${p.license_plate}` : ''}`,
+      merkmale: p.policy_number && kern(p.policy_number).length >= 5 ? [p.policy_number] : [], quelle: 'stamm',
+      oberbezug: bezugId('fahrzeug', String(p.vid)), daten: { tabelle: 'vehicle_insurance_policies', id: p.id } });
+  }
+  /* Oberbezüge zuerst (Fremdschlüssel). */
+  for (const b of liste.filter((x) => !x.oberbezug)) await lege(q, b);
+  for (const b of liste.filter((x) => x.oberbezug)) await lege(q, b);
+  return liste.length;
+}
+
+// ── 2.–4. Erkennung ─────────────────────────────────────────────────────
+
+export interface Erkannt { bezug: string; quelle: 'regel' | 'ki'; grund: string; neu?: Bezug }
+
+const domainVon = (adresse: string) => { const i = adresse.lastIndexOf('@'); return i < 0 ? '' : adresse.slice(i + 1).toLowerCase().trim(); };
+
+/**
+ * Bezüge eines Vorgangs ermitteln — rein, ohne Datenbank: aus Objektfeld, Absender-Domains,
+ * Merkmalen bekannter Bezüge und den KI-Vorschlägen der Elemente. Unbekannte Bezüge kommen
+ * mit `neu` zurück und werden beim Schreiben angelegt.
+ */
+export function erkenne(v: Vorgang, elemente: ElementStand[], bekannt: Bezug[], mieter: Map<string, string> = new Map()): Erkannt[] {
+  const raus = new Map<string, Erkannt>();
+  const nimm = (e: Erkannt) => { if (!raus.has(e.bezug)) raus.set(e.bezug, e); };
+  const perId = new Map(bekannt.map((b) => [b.id, b]));
+  const perKern = new Map<string, string>();
+  for (const b of bekannt) {
+    perKern.set(`${b.art}|${kern(b.titel)}`, b.id);
+    for (const m of b.merkmale) perKern.set(`*|${kern(m)}`, b.id);
+  }
+
+  /* Objekt (vom Stundenlauf/Owner gesetzt). „privat“ ist kein Objekt. */
+  if (v.objekt && v.objekt.toLowerCase() !== 'privat') {
+    const id = bezugId('objekt', v.objekt);
+    if (perId.has(id)) nimm({ bezug: id, quelle: 'regel', grund: `Objekt ${v.objekt}` });
+  }
+
+  /* Text des Vorgangs: Titel, Kurzbezeichnung, Elementtitel, Nummern aus den Fakten, Absender. */
+  const text = [v.titel, v.kurz ?? '', ...elemente.flatMap((e) => [e.titel, e.von ?? '', ...(e.bewertung?.fakten?.nummern ?? [])])].join('\n');
+
+  /* Einheit: Code (W1, G2 …) als eigenes Wort, nur innerhalb des eigenen Objekts. */
+  if (v.objekt) {
+    for (const b of bekannt) {
+      if (b.art !== 'einheit' || b.oberbezug !== bezugId('objekt', v.objekt)) continue;
+      const code = String(b.daten?.code ?? b.titel.split(' ').slice(-1)[0]).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (new RegExp(`(?<![A-Za-z0-9])${code}(?![A-Za-z0-9])`).test(text)) nimm({ bezug: b.id, quelle: 'regel', grund: `Einheit ${b.titel} im Text` });
+    }
+  }
+
+  /* Merkmale bekannter Bezüge (Kennzeichen, Vertragsnummern, Domains). */
+  for (const b of bekannt) {
+    for (const m of b.merkmale) {
+      const re = merkmalMuster(m);
+      if (re && re.test(text)) { nimm({ bezug: b.id, quelle: 'regel', grund: `Merkmal ${m}` }); break; }
+    }
+  }
+
+  /* Gegenseite: Domain eingegangener Mails → Firma. */
+  for (const e of elemente) {
+    if (e.typ !== 'mail' || e.richtung === 'gesendet') continue;
+    const d = domainVon(e.von ?? '');
+    if (!d || !d.includes('.') || OHNE_FIRMA.test(d)) continue;
+    const id = bezugId('firma', d);
+    nimm({ bezug: id, quelle: 'regel', grund: `Absender @${d}`,
+      ...(perId.has(id) ? {} : { neu: { id, art: 'firma', titel: d, merkmale: [`@${d}`], quelle: 'auto', oberbezug: null } }) });
+  }
+
+  /* KI-Vorschläge aus den Bewertungen der Elemente. */
+  for (const e of elemente) {
+    for (const p of (e.bewertung as any)?.bezuege ?? []) {
+      const r = vorschlagAufloesen(p as BezugVorschlag, perId, perKern, mieter);
+      if (r) nimm({ ...r, quelle: 'ki', grund: `KI: ${p.titel}` });
+    }
+  }
+  return [...raus.values()];
+}
+
+/** Einen genannten Bezug auf einen bekannten abbilden oder als neuen anlegen. */
+export function vorschlagAufloesen(p: BezugVorschlag, perId: Map<string, Bezug>, perKern: Map<string, string>,
+  mieter: Map<string, string> = new Map()): { bezug: string; neu?: Bezug } | null {
+  if (!p || !BEZUG_ARTEN.includes(p.art) || !String(p.titel ?? '').trim()) return null;
+  const titel = String(p.titel).trim().slice(0, 80);
+  /* Mieter → Einheit (keine Mieternamen als Bezug). */
+  if (p.art === 'person') {
+    const einheit = mieter.get(kern(titel));
+    if (einheit) return perId.has(einheit) ? { bezug: einheit } : null;
+  }
+  if (p.art === 'objekt' || p.art === 'einheit') {
+    const id = bezugId(p.art, p.art === 'einheit' ? titel.replace(/\s+/g, '-') : titel);
+    return perId.has(id) ? { bezug: id } : null;          // Objekte/Einheiten nur aus den Stammdaten
+  }
+  const merkmal = p.merkmal ? String(p.merkmal).trim().slice(0, 60) : '';
+  const ueberMerkmal = merkmal && kern(merkmal).length >= 5 ? perKern.get(`*|${kern(merkmal)}`) : undefined;
+  if (ueberMerkmal) return { bezug: ueberMerkmal };
+  const ueberTitel = perKern.get(`${p.art}|${kern(titel)}`);
+  if (ueberTitel) return { bezug: ueberTitel };
+  if (p.art === 'fahrzeug') return null;                   // Fahrzeuge nur aus dem Fuhrpark
+  const id = bezugId(p.art, merkmal && p.art === 'vertrag' ? `${titel}-${merkmal}` : titel);
+  if (perId.has(id)) return { bezug: id };
+  return { bezug: id, neu: { id, art: p.art, titel, merkmale: merkmal && kern(merkmal).length >= 5 ? [merkmal] : [], quelle: 'auto', oberbezug: null } };
+}
+
+// ── Schreiben ───────────────────────────────────────────────────────────
+
+export async function ladeBezuege(q: Abfrage = q0): Promise<Bezug[]> {
+  const { rows } = await q(`SELECT id, art, titel, merkmale, quelle, oberbezug, daten FROM sek_bezuege WHERE status = 'aktiv'`);
+  return rows as Bezug[];
+}
+
+/** Mieter (Vor- und Nachname, Firma) → Einheit, nur zum Abbilden; nie ausgegeben. */
+export async function ladeMieter(q: Abfrage = q0): Promise<Map<string, string>> {
+  const m = new Map<string, string>();
+  try {
+    const { rows } = await q(`SELECT p.name obj, u.code, t.first_name, t.last_name, t.company_name
+      FROM leases l JOIN units u ON u.id = l.unit_id JOIN properties p ON p.id = u.property_id
+      JOIN lease_tenants lt ON lt.lease_id = l.id JOIN tenants t ON t.id = lt.tenant_id`);
+    for (const r of rows) {
+      const ziel = bezugId('einheit', `${r.obj}-${r.code}`);
+      for (const n of [r.company_name, `${r.first_name ?? ''} ${r.last_name ?? ''}`.trim(), r.last_name]) {
+        if (n && kern(n).length >= 4 && !/bickel/i.test(n)) m.set(kern(n), ziel);
+      }
+    }
+  } catch { /* ohne Mietertabellen (Test) */ }
+  return m;
+}
+
+/**
+ * Bezüge für Vorgänge erkennen und eintragen (nur hinzufügen, nie entfernen). Läuft im
+ * Stundenlauf über alle Vorgänge — billig (keine KI), idempotent; vom Owner Entferntes bleibt weg.
+ */
+export async function bezuegeAbgleichen(opt: { quelle?: 'regel' | 'nachzug'; nur?: string[]; log?: (s: string) => void } = {}):
+  Promise<{ vorgaenge: number; zuordnungen: number; neueBezuege: number }> {
+  const bekannt = await ladeBezuege();
+  const mieter = await ladeMieter();
+  const { rows: vs } = await query<{ daten: Vorgang }>(
+    `SELECT daten FROM sek_vorgaenge${opt.nur ? ' WHERE id = ANY($1::text[])' : ''}`, opt.nur ? [opt.nur] : []);
+  const ids = [...new Set(vs.flatMap((r) => r.daten.elemente ?? []))];
+  const { rows: el } = await query<{ daten: ElementStand }>('SELECT daten FROM sek_elemente WHERE id = ANY($1::text[])', [ids]);
+  const elemente = new Map(el.map((r) => [r.daten.kennung, r.daten]));
+  let zuordnungen = 0;
+  let neueBezuege = 0;
+  for (const { daten: v } of vs) {
+    const treffer = erkenne(v, (v.elemente ?? []).map((k) => elemente.get(k)).filter((e): e is ElementStand => !!e), bekannt, mieter);
+    for (const t of treffer) {
+      if (t.neu) {
+        const r = await query(`INSERT INTO sek_bezuege (id, art, titel, merkmale, quelle) VALUES ($1,$2,$3,$4,'auto') ON CONFLICT (id) DO NOTHING`,
+          [t.neu.id, t.neu.art, t.neu.titel, t.neu.merkmale]);
+        if (r.rowCount) { neueBezuege++; bekannt.push(t.neu); opt.log?.(`[sekretariat] neuer Bezug ${t.neu.id} (${t.grund})`); }
+      }
+      const z = await query(
+        `INSERT INTO sek_vorgang_bezuege (vorgang, bezug, quelle, grund)
+         SELECT $1, coalesce(b.ziel, b.id), $3, $4 FROM sek_bezuege b WHERE b.id = $2
+         ON CONFLICT (vorgang, bezug) DO NOTHING`,
+        [v.kennung, t.bezug, opt.quelle === 'nachzug' ? 'nachzug' : t.quelle, t.grund.slice(0, 200)]);
+      zuordnungen += z.rowCount ?? 0;
+    }
+  }
+  return { vorgaenge: vs.length, zuordnungen, neueBezuege };
+}
+
+// ── Owner-Handlungen ────────────────────────────────────────────────────
+
+export class BezugFehler extends Error { constructor(public status: number, public code: string, m: string) { super(m); } }
+
+async function ereignisBezug(c: { query: Abfrage }, vorgang: string, akteur: string, text: string, daten: unknown) {
+  await c.query(`INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten) VALUES ($1,'bezug','dashboard',$2,$3,$4::jsonb)`,
+    [vorgang, akteur, text, JSON.stringify(daten)]);
+}
+
+/** Owner ordnet zu: vorhandenen Bezug (id) oder neuen (art + titel). */
+export async function bezugZuordnen(vorgang: string, e: { bezug?: string; art?: string; titel?: string }, akteur: string) {
+  let id = String(e.bezug ?? '').trim();
+  const c = await getClient();
+  try {
+    await c.query('BEGIN');
+    if (!id) {
+      const art = e.art as BezugArt;
+      const titel = String(e.titel ?? '').trim().slice(0, 80);
+      if (!BEZUG_ARTEN.includes(art) || !titel) throw new BezugFehler(400, 'BEZUG_UNGUELTIG', 'Art und Titel nötig');
+      if (art === 'objekt' || art === 'einheit' || art === 'fahrzeug') throw new BezugFehler(400, 'NUR_STAMMDATEN', `${BEZUG_ART_TEXT[art]} nur aus den Stammdaten wählen`);
+      id = bezugId(art, titel);
+      await c.query(`INSERT INTO sek_bezuege (id, art, titel, quelle) VALUES ($1,$2,$3,'owner') ON CONFLICT (id) DO NOTHING`, [id, art, titel]);
+    }
+    const { rows } = await c.query(`SELECT coalesce(ziel, id) id, titel FROM sek_bezuege WHERE id = $1`, [id]);
+    if (!rows[0]) throw new BezugFehler(404, 'BEZUG_UNBEKANNT', 'Bezug unbekannt');
+    const { rows: vr } = await c.query('SELECT id FROM sek_vorgaenge WHERE id = $1 OR kurz = $1', [vorgang]);
+    if (!vr[0]) throw new BezugFehler(404, 'VORGANG_UNBEKANNT', 'Vorgang unbekannt');
+    await c.query(`INSERT INTO sek_vorgang_bezuege (vorgang, bezug, quelle, grund) VALUES ($1,$2,'owner','Owner')
+                   ON CONFLICT (vorgang, bezug) DO UPDATE SET entfernt_at = NULL, quelle = 'owner', grund = 'Owner'`, [vr[0].id, rows[0].id]);
+    await ereignisBezug(c as any, vr[0].id, akteur, `Bezug zugeordnet: ${rows[0].titel}`, { bezug: rows[0].id, aktion: 'zuordnen' });
+    await c.query('COMMIT');
+    return { ok: true, bezug: rows[0].id };
+  } catch (err) { await c.query('ROLLBACK').catch(() => {}); throw err; } finally { c.release(); }
+}
+
+/** Owner entfernt eine Zuordnung — bleibt als Zeile, damit die Automatik sie nicht wieder setzt. */
+export async function bezugEntfernen(vorgang: string, bezug: string, akteur: string) {
+  const c = await getClient();
+  try {
+    await c.query('BEGIN');
+    const { rows: vr } = await c.query('SELECT id FROM sek_vorgaenge WHERE id = $1 OR kurz = $1', [vorgang]);
+    if (!vr[0]) throw new BezugFehler(404, 'VORGANG_UNBEKANNT', 'Vorgang unbekannt');
+    const r = await c.query(`UPDATE sek_vorgang_bezuege SET entfernt_at = now() WHERE vorgang = $1 AND bezug = $2 AND entfernt_at IS NULL`, [vr[0].id, bezug]);
+    if (!r.rowCount) throw new BezugFehler(404, 'ZUORDNUNG_UNBEKANNT', 'Zuordnung besteht nicht');
+    await ereignisBezug(c as any, vr[0].id, akteur, `Bezug entfernt: ${bezug}`, { bezug, aktion: 'entfernen' });
+    await c.query('COMMIT');
+    return { ok: true };
+  } catch (err) { await c.query('ROLLBACK').catch(() => {}); throw err; } finally { c.release(); }
+}
+
+export async function bezugUmbenennen(id: string, titel: string) {
+  const t = String(titel ?? '').trim().slice(0, 80);
+  if (!t) throw new BezugFehler(400, 'TITEL_FEHLT', 'Titel fehlt');
+  const r = await query(`UPDATE sek_bezuege SET titel = $2, quelle = CASE WHEN quelle = 'stamm' THEN 'stamm' ELSE 'owner' END, updated_at = now()
+                          WHERE id = $1 AND status = 'aktiv'`, [id, t]);
+  if (!r.rowCount) throw new BezugFehler(404, 'BEZUG_UNBEKANNT', 'Bezug unbekannt');
+  return { ok: true };
+}
+
+/** Zusammenführen: alle Zuordnungen und Merkmale gehen auf das Ziel; der alte Bezug verweist darauf. */
+export async function bezugZusammenfuehren(id: string, ziel: string) {
+  if (id === ziel) throw new BezugFehler(400, 'GLEICH', 'Bezug und Ziel sind gleich');
+  const c = await getClient();
+  try {
+    await c.query('BEGIN');
+    const { rows } = await c.query(`SELECT id, art, quelle, merkmale FROM sek_bezuege WHERE id = ANY($1::text[]) AND status = 'aktiv' FOR UPDATE`, [[id, ziel]]);
+    const alt = rows.find((r: any) => r.id === id);
+    if (!alt || !rows.find((r: any) => r.id === ziel)) throw new BezugFehler(404, 'BEZUG_UNBEKANNT', 'Bezug oder Ziel unbekannt');
+    if (alt.quelle === 'stamm') throw new BezugFehler(409, 'STAMMDATEN', 'Bezüge aus den Stammdaten werden dort gepflegt');
+    await c.query(`INSERT INTO sek_vorgang_bezuege (vorgang, bezug, quelle, grund, erstellt_at, entfernt_at)
+                   SELECT vorgang, $2, quelle, grund, erstellt_at, entfernt_at FROM sek_vorgang_bezuege WHERE bezug = $1
+                   ON CONFLICT (vorgang, bezug) DO NOTHING`, [id, ziel]);
+    await c.query(`UPDATE sek_vorgang_bezuege SET entfernt_at = coalesce(entfernt_at, now()), grund = 'zusammengeführt → ' || $2 WHERE bezug = $1`, [id, ziel]);
+    await c.query(`UPDATE sek_bezuege SET merkmale = coalesce((SELECT array_agg(DISTINCT m) FROM unnest(merkmale || $2::text[]) m), '{}'), updated_at = now() WHERE id = $1`, [ziel, alt.merkmale]);
+    await c.query(`UPDATE sek_bezuege SET status = 'zusammengefuehrt', ziel = $2, updated_at = now() WHERE id = $1`, [id, ziel]);
+    await c.query(`UPDATE sek_bezuege SET ziel = $2 WHERE ziel = $1`, [id, ziel]);
+    await c.query('COMMIT');
+    return { ok: true };
+  } catch (err) { await c.query('ROLLBACK').catch(() => {}); throw err; } finally { c.release(); }
+}
+
+// ── Lesen ───────────────────────────────────────────────────────────────
+
+/** Bezüge eines Vorgangs (für die Detailansicht und den Auftrag). */
+export async function bezuegeVon(vorgang: string): Promise<Array<{ id: string; art: BezugArt; titel: string; quelle: string; grund: string | null }>> {
+  const { rows } = await query(
+    `SELECT b.id, b.art, b.titel, vb.quelle, vb.grund FROM sek_vorgang_bezuege vb JOIN sek_bezuege b ON b.id = vb.bezug
+      WHERE vb.vorgang = $1 AND vb.entfernt_at IS NULL ORDER BY array_position(ARRAY['objekt','einheit','fahrzeug','vertrag','firma','person','thema'], b.art), b.titel`,
+    [vorgang]);
+  return rows as any;
+}
+
+/** Alle Bezüge mit Anzahl Vorgänge und letzter Bewegung (Übersicht „Akten“). */
+export async function bezugListe(suche?: string) {
+  const s = suche?.trim() ? `%${suche.trim().toLowerCase()}%` : null;
+  const { rows } = await query(
+    `SELECT b.id, b.art, b.titel, b.quelle, b.oberbezug, count(vb.vorgang)::int AS anzahl,
+            max((v.daten->>'aktualisiert'))::text AS letzte
+       FROM sek_bezuege b
+       LEFT JOIN sek_vorgang_bezuege vb ON vb.bezug = b.id AND vb.entfernt_at IS NULL
+       LEFT JOIN sek_vorgaenge v ON v.id = vb.vorgang
+      WHERE b.status = 'aktiv' AND ($1::text IS NULL OR lower(b.titel) LIKE $1 OR b.id LIKE $1)
+      GROUP BY b.id ORDER BY array_position(ARRAY['objekt','einheit','fahrzeug','vertrag','firma','person','thema'], b.art), b.titel`,
+    [s]);
+  return rows;
+}
+
+/**
+ * Genannte Bezüge (KI-Nachzug für den Bestand) einem Vorgang zuordnen; unbekannte anlegen.
+ * Wie `bezuegeAbgleichen`: nur hinzufügen, vom Owner Entferntes bleibt weg.
+ */
+export async function vorschlaegeEintragen(kennung: string, vorschlaege: BezugVorschlag[], quelle: 'ki' | 'nachzug',
+  bekannt: Bezug[], mieter: Map<string, string>): Promise<{ zuordnungen: number; neu: string[] }> {
+  const perId = new Map(bekannt.map((b) => [b.id, b]));
+  const perKern = new Map<string, string>();
+  for (const b of bekannt) {
+    perKern.set(`${b.art}|${kern(b.titel)}`, b.id);
+    for (const m of b.merkmale) perKern.set(`*|${kern(m)}`, b.id);
+  }
+  let zuordnungen = 0;
+  const neu: string[] = [];
+  for (const p of vorschlaege) {
+    const r = vorschlagAufloesen(p, perId, perKern, mieter);
+    if (!r) continue;
+    if (r.neu) {
+      const ins = await query(`INSERT INTO sek_bezuege (id, art, titel, merkmale, quelle) VALUES ($1,$2,$3,$4,'auto') ON CONFLICT (id) DO NOTHING`,
+        [r.neu.id, r.neu.art, r.neu.titel, r.neu.merkmale]);
+      if (ins.rowCount) { neu.push(r.neu.id); bekannt.push(r.neu); perId.set(r.neu.id, r.neu); perKern.set(`${r.neu.art}|${kern(r.neu.titel)}`, r.neu.id); }
+    }
+    const z = await query(
+      `INSERT INTO sek_vorgang_bezuege (vorgang, bezug, quelle, grund)
+       SELECT $1, coalesce(b.ziel, b.id), $3, $4 FROM sek_bezuege b WHERE b.id = $2 ON CONFLICT (vorgang, bezug) DO NOTHING`,
+      [kennung, r.bezug, quelle, `KI: ${String(p.titel).slice(0, 120)}`]);
+    zuordnungen += z.rowCount ?? 0;
+  }
+  return { zuordnungen, neu };
+}

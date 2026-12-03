@@ -53,6 +53,8 @@ import {
 } from '../src/modules/sekretariat/index.js';
 import { fristAbgleich, type GesendeteMail } from '../src/modules/sekretariat/fristabgleich.js';
 import { eigeneAntworten } from '../src/modules/sekretariat/gesendet.js';
+import { stammAbgleich, bezuegeAbgleichen } from '../src/modules/sekretariat/bezug.js';
+import { erzeugeAbschluesse } from '../src/modules/sekretariat/abschluss.js';
 import { zuordnungsFragen, vorgaengeSeitVorlauf, VORBRIEFING_DECKEL_USD } from '../src/modules/sekretariat/index.js';
 import { leseZeitplan, tagesplan, faelligerVorlauf, ZEITPLAN_ALT_STUNDEN } from '../src/modules/briefing/index.js';
 import type { VorbriefingStand } from '../src/modules/briefing/index.js';
@@ -695,6 +697,20 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
           entwurfSuche: graphEntwurfSuche((u) => graphGet(env('M365_TENANT_ID'), env('M365_CLIENT_ID'), env('M365_CLIENT_SECRET'), u)) });
         if (r.ergebnisse || r.abgeschlossen) log(`sekretariat-rueckmeldung: ${r.ergebnisse} Ergebnis(se), ${r.abgeschlossen} abgeschlossen`);
       } catch (e: any) { warn(`neuheiten: Rückmeldung Sekretariat nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }
+
+      /* Gedächtnis (Owner 03.12.2026): Bezüge aus Stammdaten, Absendern, Merkmalen und KI-Vorschlägen
+         nachtragen (nur hinzufügen, ohne KI-Aufruf); Abschlussvermerke für frisch erledigte Vorgänge. */
+      try {
+        const n = await stammAbgleich();
+        const bz = await bezuegeAbgleichen({ log });
+        log(`sekretariat-bezuege: ${n} Stammbezüge, ${bz.zuordnungen} neue Zuordnung(en), ${bz.neueBezuege} neue Bezüge`);
+      } catch (e: any) { warn(`neuheiten: Bezüge nicht abgleichbar: ${String(e?.message ?? e).slice(0, 200)}`); }
+      if (sekEinstellungen().modus === 'ki' && env('ANTHROPIC_API_KEY')) {
+        try {
+          const ab = await erzeugeAbschluesse({ ki: anthropicClient(env('ANTHROPIC_API_KEY')), zustand: SEK_ZUSTAND, jetzt, log });
+          if (ab.erzeugt || ab.fehler) log(`sekretariat-abschluss: ${ab.erzeugt} Vermerk(e), ${ab.fehler} Fehler, ≈ ${ab.kostenUsd} $`);
+        } catch (e: any) { warn(`neuheiten: Abschlussvermerke nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }
+      }
     }
   } finally { await closePool(); }
   const stand = ladeSpeicher(SEK_ZUSTAND);

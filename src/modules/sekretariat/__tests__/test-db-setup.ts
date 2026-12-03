@@ -9,7 +9,7 @@
  * laufen, weil der gemeinsame Pool die URL beim ersten Zugriff festhält.
  */
 import pg from 'pg';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { assertSafeDbUrl } from '../../../core/db-guard.js';
@@ -44,8 +44,11 @@ export async function setupTestDb(): Promise<{ testDbName: string; cleanup: () =
       applied_at TIMESTAMPTZ DEFAULT NOW(), PRIMARY KEY (module, version)
     )
   `);
-  const migrationPath = join(import.meta.dir, '../migrations/001_sekretariat.sql');
-  await testPool.query(readFileSync(migrationPath, 'utf-8'));
+  /* Alle Modulmigrationen in Reihenfolge (001 Akte, 002 Bezüge …). */
+  const dir = join(import.meta.dir, '../migrations');
+  for (const f of readdirSync(dir).filter((x) => x.endsWith('.sql')).sort()) {
+    await testPool.query(readFileSync(join(dir, f), 'utf-8'));
+  }
   await testPool.end();
 
   process.env.POSTGRES_URL = testUrl;

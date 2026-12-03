@@ -27,6 +27,8 @@ import { createApprovalPreview, validateApprovalToken } from '../../middleware/a
 import { VORSCHLAG_TEXT } from './schema.js';
 import { schreibeAbbild } from './speicher.js';
 import { auftragAbsender, auftragDateiname, auftragText } from './auftrag.js';
+import { bezuegeVon } from './bezug.js';
+import { vorgeschichte } from './chronik.js';
 import type { ElementStand, Vorgang } from './lauf.js';
 
 export const ENDPOINT_FREIGABE = 'sekretariat.freigabe';
@@ -205,6 +207,8 @@ export async function detail(schluessel: string) {
   ]);
   let dokumente: unknown[] = [];
   try { dokumente = await getLinksForEntity('vorgang', v.kennung); } catch { /* entity_links fehlt (Test) — ohne Dokumente */ }
+  let bezuege: unknown[] = [];
+  try { bezuege = await bezuegeVon(v.kennung); } catch { /* sek_bezuege fehlt (vor Migration 002) */ }
   const zeitleiste = [
     ...el.rows.map(({ daten: e }) => ({
       zeit: e.datum, typ: 'element' as const, kennung: e.kennung, quelle: e.quelle, titel: e.titel, von: e.von,
@@ -219,7 +223,7 @@ export async function detail(schluessel: string) {
   return {
     vorgang: { ...v, vorschlagText: VORSCHLAG_TEXT[v.vorschlag] ?? v.vorschlag, stand: f.updatedAt },
     schritte: sch.rows.map((s: any) => ({ ...s, erstellt_at: new Date(s.erstellt_at).toISOString(), updated_at: new Date(s.updated_at).toISOString() })),
-    zeitleiste, dokumente,
+    zeitleiste, dokumente, bezuege,
   };
 }
 
@@ -355,7 +359,7 @@ export async function vorschau(schluessel: string, schrittId: number, s: Sitzung
   const hinweise = await ownerHinweise(kennung);
   const auftragVorschau = auftragText({
     auftragNr: '(wird bei Freigabe vergeben)', vorgang: v, freigegebenVon: s.actor, zeit: '(Zeitpunkt der Freigabe)',
-    ownerHinweise: hinweise,
+    ownerHinweise: hinweise, vorgeschichte: await vorgeschichte(kennung),
   });
   return { token: p.token, expires_at: p.expires_at, body, inhalt: schritt.inhalt, auftrag: auftragVorschau,
     hinweise, absender: auftragAbsender(v.absender as 'A' | 'B' | undefined, hinweise) };
@@ -383,6 +387,7 @@ export async function freigeben(schluessel: string, schrittId: number, token: st
   const jetzt = u.jetzt ?? new Date();
   const zeit = jetzt.toISOString();
 
+  const frueher = await vorgeschichte(kennung);
   const c = await getClient();
   let datei: string | null = null;
   let auftragNr = '';
@@ -417,7 +422,7 @@ export async function freigeben(schluessel: string, schrittId: number, token: st
     datei = path.join(u.inboxDir, name);
     if (fs.existsSync(datei)) throw new AkteFehler(409, 'AUFTRAG_EXISTIERT', 'Auftragsdatei existiert schon');
     const tmp = `${datei}.tmp`;
-    fs.writeFileSync(tmp, auftragText({ auftragNr, vorgang: v, freigegebenVon: s.actor, zeit, ownerHinweise: hinweise }), { flag: 'wx' });
+    fs.writeFileSync(tmp, auftragText({ auftragNr, vorgang: v, freigegebenVon: s.actor, zeit, ownerHinweise: hinweise, vorgeschichte: frueher }), { flag: 'wx' });
     fs.renameSync(tmp, datei);
     await c.query('COMMIT');
   } catch (err) {

@@ -28,6 +28,8 @@ export interface Kontext {
   vorgaengeNeu?: string[];
   /** Owner-Vorgaben, die die KI kennen muss (Privatkäufe, Vereine, Eltern …). */
   vorgaben: string[];
+  /** Bekannte Bezüge „art: Titel“ (Gedächtnis, bezug.ts) — ohne Firmen, die kommen aus der Absender-Domain. */
+  bezuege?: string[];
 }
 
 export interface KiAntwort {
@@ -111,6 +113,9 @@ export function systemBloecke(k: Kontext): string[] {
     '',
     '## Owner-Vorgaben',
     ...k.vorgaben.map((v) => `- ${v}`),
+    '',
+    '## Bekannte Bezüge (Feld „bezuege“: alles, woran der Vorgang hängt, außer Objekt und Absenderfirma — Fahrzeug, Vertrag, Einheit, Person, Thema; bekannte mit genau diesem Titel, sonst neu; Mieter nie als Person, sondern als Einheit)',
+    ...(k.bezuege?.length ? k.bezuege.slice(0, 400).map((b) => `- ${b}`) : ['- noch keine']),
   ].join('\n');
   const vorgaenge = [
     '## Offene Vorgänge (letzte 90 Tage) — Kennung | Kurzbezeichnung | Titel | Objekt | Elemente',
@@ -196,6 +201,7 @@ export function maskiereBewertung(b: Bewertung): Bewertung {
     fakten: { ...b.fakten, nummern: b.fakten.nummern.map(maskiere), betraege: b.fakten.betraege.map((x) => ({ ...x, bezeichnung: maskiere(x.bezeichnung) })) },
     erwartet: b.erwartet ? maskiere(b.erwartet) : null,
     naechsterSchritt: ohneDropboxAblage(maskiere(b.naechsterSchritt)),
+    ...(b.bezuege ? { bezuege: b.bezuege.map((x) => ({ ...x, titel: maskiere(x.titel), merkmal: x.merkmal ? maskiere(x.merkmal) : null })) } : {}),
   };
 }
 

@@ -48,7 +48,14 @@ export async function ladeKontext(q: Abfrage, regeln: Regelwerk, vorgaenge: stri
     /* Nur Name und Einheit — keine Mailadresse (Review 27.10.2026: Datensparsamkeit). */
     if (name) mieterZeilen.push(`${name} — Mieter ${m.obj} ${m.einheit}`);
   }
+  /* Bekannte Bezüge (Gedächtnis): ohne Firmen (Absender-Domain) und ohne Objekte (eigener Abschnitt). */
+  let bezuege: string[] = [];
+  try {
+    bezuege = (await q(`SELECT art, titel FROM sek_bezuege WHERE status = 'aktiv' AND art NOT IN ('objekt','firma') ORDER BY art, titel`)).rows
+      .map((r: any) => `${r.art}: ${r.titel}`);
+  } catch { /* vor Migration sekretariat/002 */ }
   return {
+    bezuege,
     objekte,
     /* Mieter vor den Lieferanten, damit eine Kürzung sie nicht zufällig trifft. */
     kontakte: [...kontakte.slice(0, regeln.kontakte.length), ...new Set(mieterZeilen), ...kontakte.slice(regeln.kontakte.length)],

@@ -57,7 +57,14 @@ export interface Bewertung {
   naechsterSchritt: string;
   /** Absender eines Entwurfs (Owner 28.11.2026): A Jürgen Bickel, B Hans Dampf; optional, fehlt → Regeln. */
   absender?: 'A' | 'B' | null;
+  /**
+   * Bezüge über das Objekt hinaus (Gedächtnis, Owner 03.12.2026): Fahrzeug, Vertrag (mit Nummer),
+   * Person, Thema, Einheit. Optional; unbekannte legt bezug.ts als neuen Bezug an.
+   */
+  bezuege?: Array<{ art: 'einheit' | 'fahrzeug' | 'vertrag' | 'firma' | 'person' | 'thema'; titel: string; merkmal: string | null }>;
 }
+
+const BEZUG_ARTEN_KI = ['einheit', 'fahrzeug', 'vertrag', 'firma', 'person', 'thema'] as const;
 
 const istDatum = (s: unknown) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
 const text = (s: unknown, max = 2000) => typeof s === 'string' ? s.trim().slice(0, max) : '';
@@ -111,6 +118,9 @@ export function pruefeBewertung(roh: unknown): { ok: true; wert: Bewertung } | {
       vorschlag: o.vorschlag,
       naechsterSchritt: text(o.naechsterSchritt, 1500),
       absender: o.absender === 'A' || o.absender === 'B' ? o.absender : null,
+      /* Ungültige Einträge fallen still weg — Bezüge sind Zusatz, kein Pflichtteil der Bewertung. */
+      bezuege: liste(o.bezuege).filter((x: any) => BEZUG_ARTEN_KI.includes(x?.art) && text(x?.titel))
+        .slice(0, 6).map((x: any) => ({ art: x.art, titel: text(x.titel, 80), merkmal: text(x.merkmal, 60) || null })),
     },
   };
 }
@@ -132,5 +142,6 @@ export const SCHEMA_TEXT = `{
   "bis": "YYYY-MM-DD | null",
   "vorschlag": "a | b | c | d | e | f",
   "naechsterSchritt": "konkret: bei c der Antworttext in Stichpunkten, bei a Objekt/Kostenart/Betrag, bei d Datum und Quelle",
+  "bezuege": [ { "art": "einheit | fahrzeug | vertrag | firma | person | thema", "titel": "bekannter Bezug: genau der Titel aus der Bezugsliste; neu: kurz, z. B. „Vodafone Kabel L19“, „Steuererklärung 2025“, „DFB-Pokalfinale 2027“", "merkmal": "Kennzeichen, Vertrags-/Kunden-/Policennummer | null" } ],
   "absender": "nur bei c/e: A (Jürgen Bickel: Behörde, Vertrag/Kündigung, Anwalt, Bank, Vermögen, Familie, persönliche Beziehung, Mieter) | B (Hans Dampf, Agent: Routine – Belege nachfordern, Termine, Rückfragen bei Dienstleistern/Shops, Erinnerungen an Mitarbeiter, Statusabfragen) | null"
 }`;
