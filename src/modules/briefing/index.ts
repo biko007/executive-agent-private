@@ -45,7 +45,7 @@ export {
   REPORT_ABLAGEN,
   ERLEDIGT_DATEI, ladeErledigt, vermerkeErledigt, leseOffeneCcReports, pruefeOffeneAktionen,
   yahooPostfachStand, postfaecherVereint, leseVorbriefing, VORBRIEFING_DATEI,
-  leseSekretariatFristen, leseVorgaengeErledigtSeit, leseOffeneZuordnungen, SEKRETARIAT_VORGAENGE, SEKRETARIAT_VORLAUF_TAGE, leseFristenErledigt,
+  leseSekretariatFristen, leseVorgaengeErledigtSeit, leseOffeneZuordnungen, leseFaelligeEntscheidungen, SEKRETARIAT_VORGAENGE, SEKRETARIAT_VORLAUF_TAGE, leseFristenErledigt,
   leseCcLoginStand, leseReiseSegmente, leseReiseFluege, leseBankingHandlung, bankingHandlungZeilen, WOCHENCHECK_STAND, UNKLAR_ANZEIGE_STUNDEN,
 } from './quellen.js';
 export type { ErledigtEintrag, PostfachStand, ImapLesend } from './quellen.js';
@@ -57,7 +57,7 @@ export type { MailZiel, MailKurz, EntwurfStand, OffeneAktionen } from './aktione
 
 export {
   HANDELN_TAGE, HANDELN_ZEILEN_MAX, ZUORDNUNG_KURZ_MAX, TERMINE_KURZ_MAX, CC_LOGIN_WARN_TAGE,
-  MORGEN_ZEILEN_ZIEL, ABEND_ZEILEN_ZIEL, DASHBOARD_URL, FRISTEN_URL, BANKING_URL,
+  MORGEN_ZEILEN_ZIEL, ABEND_ZEILEN_ZIEL, DASHBOARD_URL, FRISTEN_URL, SEKRETARIAT_URL, BANKING_URL,
   handelnZeile, handelnAbschnitt, zuordnungKurz, morgenKurzZeilen, abendKurzZeilen, ccHeuteZeilen,
   zeilenZahl, etappenAm, ccLoginKurz, istNkFrist, istInfoFrist, istCcFrist, NK_OBJEKTE,
   handelnSchluessel, handelnFaellig, sonneMondZeile, wetterMorgenZeile, bildunterschrift, sichtbareLaenge, CAPTION_MAX,

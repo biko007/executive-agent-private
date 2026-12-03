@@ -115,7 +115,7 @@ import {
   NACHHOL_FENSTER_MINUTEN, type PlanEintrag,
   type KurzTermin, type KurzEtappe, type HandelnFrist, type KurzAstro, type AstroDaten,
   /* Telegram-Diät (Owner-Freigabe 29.11.2026 22:05) */
-  leseDiaet, schreibeDiaet, zombieAuswahl, handelnGezeigt, diaetVorhanden, grundstandDiaet, zuordnungGezeigtNeu, leseOffeneZuordnungen, zaehleGezeigt, zuordnungNeu, morgenVon,
+  leseDiaet, schreibeDiaet, zombieAuswahl, handelnGezeigt, diaetVorhanden, grundstandDiaet, zuordnungGezeigtNeu, leseOffeneZuordnungen, zaehleGezeigt, zuordnungNeu, leseFaelligeEntscheidungen, morgenVon,
   handelnSchluessel, handelnFaellig, leseVorgaengeErledigtSeit, type DiaetStand,
   tageslichtKopf, rendereTageslicht, minutenVonUhrzeit, zustellenMitBild,
 } from "./src/modules/briefing/index.js";
@@ -1929,7 +1929,8 @@ export default function (api: any) {
       ccReports: rCcMorgen.status === 'fulfilled' ? rCcMorgen.value : null,
       ccSeitMorgen: !!seitMorgen,
       // Neue Vorgänge seit dem Morgen: nur als Zähler, nur wenn neu (Telegram-Diät)
-      zuordnung: { stand: vorbriefing, neu: vorbriefing ? zuordnungNeu(fragenKurz, diaet) : null, offen: (() => { try { return leseOffeneZuordnungen(); } catch { return null; } })() },
+      zuordnung: { stand: vorbriefing, neu: vorbriefing ? zuordnungNeu(fragenKurz, diaet) : null, offen: (() => { try { return leseOffeneZuordnungen(); } catch { return null; } })(),
+        faellig: (() => { try { return leseFaelligeEntscheidungen(); } catch { return null; } })() },
       ccLogin: kurzCcLogin(heute),
       // Monatszeile Familie nur am 1. (Vormonat); Fehler hier dürfen das Briefing nicht stoppen
       familie: heute.endsWith('-01')
@@ -2403,7 +2404,8 @@ export default function (api: any) {
       fristen: aktiv,
       ruhend: ruhend.length,
       fristAusfall: kf.ausfall,
-      zuordnung: { stand: vorbriefing, neu: vorbriefing ? zuordnungNeu(fragenKurz, diaet) : null, offen: (() => { try { return leseOffeneZuordnungen(); } catch { return null; } })() },
+      zuordnung: { stand: vorbriefing, neu: vorbriefing ? zuordnungNeu(fragenKurz, diaet) : null, offen: (() => { try { return leseOffeneZuordnungen(); } catch { return null; } })(),
+        faellig: (() => { try { return leseFaelligeEntscheidungen(); } catch { return null; } })() },
       banking: kBanking.status === 'fulfilled' ? kBanking.value : [ausfallZeile('Banking')],
       gesundheit: gesundheitKurz,
       // Trading nur bei Fehler oder fehlender Verbindung

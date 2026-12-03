@@ -31,6 +31,8 @@ export const ABEND_ZEILEN_ZIEL = 12;
 export const DASHBOARD_URL = 'https://app.bikobickel.de/dashboard/';
 /** Fristen- und Aufgabenliste: die Tagesübersicht (Prioritäten mit allen Fristen). Einen eigenen Bereich „fristen" gibt es nicht. */
 export const FRISTEN_URL = `${DASHBOARD_URL}?tab=heute`;
+/** Reiter „Sekretariat“ (Owner-Entscheidung 03.12.2026): dort werden Entscheidungen bearbeitet und freigegeben. */
+export const SEKRETARIAT_URL = `${DASHBOARD_URL}?tab=sekretariat`;
 export const BANKING_URL = `${DASHBOARD_URL}?tab=banking`;
 
 /* ── Daten ───────────────────────────────────────────────────────────────── */
@@ -143,6 +145,8 @@ export interface ZuordnungZaehler {
   neu: number | null;
   /** Bestand: alle offenen Vorgänge, die eine Freigabe brauchen (Review 29.11.2026); fehlt er, zählt das Vorlauf-Fenster */
   offen?: number | null;
+  /** davon fällig: Frist ≤ 2 Tage oder abgelaufen (Owner 03.12.2026) */
+  faellig?: number | null;
 }
 
 export interface MorgenKurzDaten {
@@ -305,9 +309,9 @@ function tagAbschnitt(titel: string, termine: KurzTermin[] | null, etappen: Kurz
 }
 
 /**
- * Zuordnungsfragen nur als Zähler (Telegram-Diät 29.11.2026): „🧩 19
- * Zuordnungsfragen offen (3 neu) →". Keine Einzelliste, keine Dropbox-Pfade;
- * die Liste steht im Dashboard. Ausgefallene Quellen als eine Zeile.
+ * Zuordnungsfragen nur als Zähler (Telegram-Diät 29.11.2026), seit 03.12.2026
+ * als „📋 19 Entscheidungen offen (2 fällig, 3 neu) →“ mit Link auf den Reiter
+ * Sekretariat. Keine Einzelliste, keine Dropbox-Pfade; die Liste steht im Dashboard. Ausgefallene Quellen als eine Zeile.
  * `nurNeu` (abends): Zeile nur, wenn es neue gibt.
  */
 export function zuordnungKurz(z: ZuordnungZaehler, nurNeu = false): { zeile: string | null; quellenZeile: string | null } {
@@ -319,10 +323,14 @@ export function zuordnungKurz(z: ZuordnungZaehler, nurNeu = false): { zeile: str
   const n = Math.max(z.offen ?? 0, (st.fragen ?? []).length);
   const neu = z.neu ?? 0;
   if (!n || (nurNeu && !neu)) return { zeile: null, quellenZeile };
-  const wort = (k: number) => `Zuordnungsfrage${k === 1 ? '' : 'n'}`;
+  /* Seit 03.12.2026 „Entscheidungen“ mit Link auf den Reiter Sekretariat — dort
+     werden sie bearbeitet und freigegeben (Owner-Entscheidung 2: Telegram nur mit Link). */
+  const wort = (k: number) => `Entscheidung${k === 1 ? '' : 'en'}`;
+  const faellig = z.faellig ?? 0;
+  const zusatz = [faellig ? `${faellig} fällig` : '', neu ? `${neu} neu` : ''].filter(Boolean).join(', ');
   const zeile = nurNeu
-    ? `🧩 ${neu} neue ${wort(neu)} seit dem Morgen (${n} offen) → ${FRISTEN_URL}`
-    : `🧩 ${n} ${wort(n)} offen${neu ? ` (${neu} neu)` : ''} → ${FRISTEN_URL}`;
+    ? `📋 ${neu} neue ${wort(neu)} seit dem Morgen (${n} offen) → ${SEKRETARIAT_URL}`
+    : `📋 ${n} ${wort(n)} offen${zusatz ? ` (${zusatz})` : ''} → ${SEKRETARIAT_URL}`;
   return { zeile, quellenZeile };
 }
 

@@ -259,6 +259,18 @@ export function leseOffeneZuordnungen(datei = SEKRETARIAT_VORGAENGE): number {
 }
 
 /**
+ * Davon fällig (Owner-Entscheidung 03.12.2026, Briefing-Zeile „📋 Entscheidungen“):
+ * Frist in höchstens zwei Tagen oder nur noch abgelaufene Frist.
+ */
+export function leseFaelligeEntscheidungen(heute = new Date().toISOString().slice(0, 10), datei = SEKRETARIAT_VORGAENGE): number {
+  if (!fs.existsSync(datei)) return 0;
+  const d = JSON.parse(fs.readFileSync(datei, 'utf-8'));
+  const grenze = new Date(Date.parse(`${heute}T00:00:00Z`) + 2 * 86_400_000).toISOString().slice(0, 10);
+  return (Array.isArray(d?.vorgaenge) ? d.vorgaenge : []).filter((v: any) => v?.status === 'offen' && v?.vorschlag !== 'f'
+    && ((typeof v.frist === 'string' && v.frist.slice(0, 10) <= grenze) || (!v.frist && !!v.fristAbgelaufen))).length;
+}
+
+/**
  * Sekretariat-Vorgänge, die seit `seitIso` erledigt oder freigegeben wurden
  * (Abendbriefing „seit dem Morgen erledigt", Telegram-Diät 29.11.2026).
  * Maßgeblich ist `aktualisiert` des Vorgangs.

@@ -585,9 +585,9 @@ describe('4a: Zuordnungsfragen im Briefing', () => {
     const z = zuordnungsAbschnitt({ ...basis, fragen: [1, 2, 3, 4, 5, 6, 7].map(frage) }, jetzt);
     expect(z[1]).toContain('Zuordnungsfragen');
     expect(z.filter(x => x.startsWith('• K')).length).toBe(7);
-    expect(z).toContain('• K1: Frage 1 → Freigabe Vorgang K1');
+    expect(z).toContain('• K1: Frage 1 → Freigabe Vorgang K1 · https://app.bikobickel.de/dashboard/?tab=sekretariat&vorgang=K1');
     const viele = zuordnungsAbschnitt({ ...basis, fragen: Array.from({ length: 52 }, (_, i) => frage(i)) }, jetzt);
-    expect(viele).toContain('• … und 2 weitere im Stundenreport');
+    expect(viele).toContain('• … und 2 weitere im Reiter Sekretariat');
   });
   test('ohne Fragen: Hinweis statt Leerstelle', () => {
     expect(zuordnungsAbschnitt(basis, jetzt)).toContain('• keine offenen Zuordnungsfragen');

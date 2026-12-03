@@ -11,7 +11,7 @@ import {
   RUBRIK, alsTelegramHtml, abendZeilen,
   morgenKurzZeilen, abendKurzZeilen, handelnAbschnitt, zuordnungKurz, ccHeuteZeilen,
   zeilenZahl, etappenAm, ccLoginKurz, bankingHandlungZeilen, istNkFrist, istInfoFrist, istCcFrist,
-  HANDELN_ZEILEN_MAX, FRISTEN_URL, DASHBOARD_URL, MORGEN_ZEILEN_ZIEL, ABEND_ZEILEN_ZIEL,
+  HANDELN_ZEILEN_MAX, FRISTEN_URL, SEKRETARIAT_URL, DASHBOARD_URL, MORGEN_ZEILEN_ZIEL, ABEND_ZEILEN_ZIEL,
 } from '../index.js';
 import type { HandelnFrist, MorgenKurzDaten, AbendKurzDaten, CcReport, NkFrist, VorbriefingStand } from '../index.js';
 
@@ -173,7 +173,7 @@ describe('Kurzfassung Morgen', () => {
     expect(h[h.length - 1]).toBe(`+ 3 weitere → ${FRISTEN_URL}`);
   });
   test('Zuordnungsfragen nur als Zähler, keine Einzelliste (Telegram-Diät 29.11.2026); Quellenausfall eine Zeile', () => {
-    expect(text).toContain(`🧩 1 Zuordnungsfrage offen (1 neu) → ${FRISTEN_URL}`);
+    expect(text).toContain(`📋 1 Entscheidung offen (1 neu) → ${SEKRETARIAT_URL}`);
     expect(text).not.toContain('I83-Kaution-Doris');
     expect(text.match(/iCloud-Spiegel/g)?.length).toBe(1);
     expect(text).toContain('⚠️ Quellen nicht abrufbar: iCloud-Spiegel');
@@ -181,9 +181,10 @@ describe('Kurzfassung Morgen', () => {
   test('ohne Zuordnungsfragen keine Zeile; Zähler mit „neu"', () => {
     expect(zuordnungKurz({ stand: { ...VORBRIEFING, fragen: [] }, neu: 0 }).zeile).toBeNull();
     const viele = { ...VORBRIEFING, fragen: Array.from({ length: 19 }, (_, i) => ({ kurz: `K${i}`, frage: 'x', freigabe: 'y' })) };
-    expect(zuordnungKurz({ stand: viele, neu: 3 }).zeile).toBe(`🧩 19 Zuordnungsfragen offen (3 neu) → ${FRISTEN_URL}`);
+    expect(zuordnungKurz({ stand: viele, neu: 3 }).zeile).toBe(`📋 19 Entscheidungen offen (3 neu) → ${SEKRETARIAT_URL}`);
+    expect(zuordnungKurz({ stand: viele, neu: 3, faellig: 2 }).zeile).toBe(`📋 19 Entscheidungen offen (2 fällig, 3 neu) → ${SEKRETARIAT_URL}`);
     expect(zuordnungKurz({ stand: viele, neu: 0 }, true).zeile).toBeNull();
-    expect(zuordnungKurz({ stand: viele, neu: 2 }, true).zeile).toBe(`🧩 2 neue Zuordnungsfragen seit dem Morgen (19 offen) → ${FRISTEN_URL}`);
+    expect(zuordnungKurz({ stand: viele, neu: 2 }, true).zeile).toBe(`📋 2 neue Entscheidungen seit dem Morgen (19 offen) → ${SEKRETARIAT_URL}`);
   });
   test('ruhende Punkte nur als Zähler', () => {
     expect(morgenKurzZeilen(morgenDaten({ ruhend: 5 })).join('\n')).toContain(`💤 5 ruhend → ${FRISTEN_URL}`);
@@ -249,6 +250,7 @@ describe('Kurzfassung Abend', () => {
     expect(text).not.toContain('Fristen (14 Tage)');
     expect(text).not.toContain('Wartung Heizung');
     expect(text).not.toContain('Zuordnungsfragen');
+    expect(text).not.toContain('Entscheidung');
     expect(text).not.toContain('iCloud');
   });
   test('cc-Zeile ohne Reportablage', () => {

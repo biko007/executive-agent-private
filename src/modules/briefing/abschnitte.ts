@@ -382,6 +382,9 @@ export interface VorbriefingStand {
 
 /* Vollfassung (Dashboard): seit der Telegram-Diät 29.11.2026 die ganze Liste — Telegram zeigt nur den Zähler. */
 export const ZUORDNUNG_MAX = 50;
+/** Detailansicht eines Vorgangs im Dashboard (gleiche Basis wie kurz.ts DASHBOARD_URL; dort nicht importierbar, kurz.ts importiert diese Datei). */
+const SEKRETARIAT_DETAIL = 'https://app.bikobickel.de/dashboard/?tab=sekretariat&vorgang=';
+
 /** Älter als das, und der Stand gilt nicht als Vorlauf DIESES Briefings. */
 export const VORBRIEFING_ALT_MIN = 60;
 
@@ -401,9 +404,11 @@ export function zuordnungsAbschnitt(st: VorbriefingStand | null, jetzt: Date): s
   if (st.abbruch) zeilen.push(`⚠️ Vorlauf-Suche vorzeitig beendet: ${st.abbruch}`);
   for (const q of st.quellen ?? []) if (!q.ok) zeilen.push(`⚠️ Quelle ${q.name} nicht abrufbar`);
   const fragen = (st.fragen ?? []).slice(0, ZUORDNUNG_MAX);
-  for (const f of fragen) zeilen.push(`• ${f.kurz}: ${f.frage} → ${f.freigabe}`);
+  /* Seit 03.12.2026 je Vorgang der Link auf seine Detailansicht im Reiter Sekretariat
+     (dort freigeben); das Freigabewort bleibt als zweiter Weg stehen. */
+  for (const f of fragen) zeilen.push(`• ${f.kurz}: ${f.frage} → ${f.freigabe} · ${SEKRETARIAT_DETAIL}${encodeURIComponent(f.kurz)}`);
   const mehr = (st.fragen ?? []).length - fragen.length;
-  if (mehr > 0) zeilen.push(`• … und ${mehr} weitere im Stundenreport`);
+  if (mehr > 0) zeilen.push(`• … und ${mehr} weitere im Reiter Sekretariat`);
   if (!fragen.length) zeilen.push('• keine offenen Zuordnungsfragen');
   return [...kopf, ...zeilen];
 }

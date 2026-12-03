@@ -11,7 +11,7 @@ import path from 'node:path';
 import {
   abendKurzZeilen, handelnSchluessel, zombieAuswahl, zaehleGezeigt, handelnGezeigt, ruhendeListe, zuordnungNeu,
   morgenVon, leseDiaet, schreibeDiaet, ZOMBIE_MAX, grundstandDiaet, zuordnungGezeigtNeu, bildunterschrift, sichtbareLaenge, CAPTION_MAX,
-  tageslichtKopf, tageslichtHtml, zustellenMitBild, sonneMondZeile, wetterMorgenZeile, FRISTEN_URL,
+  tageslichtKopf, tageslichtHtml, zustellenMitBild, sonneMondZeile, wetterMorgenZeile, FRISTEN_URL, SEKRETARIAT_URL,
   handelnZeile, type HandelnFrist, type DiaetStand, type AbendKurzDaten,
 } from '../index.js';
 
@@ -116,6 +116,7 @@ describe('Abend = Delta', () => {
     expect(text).not.toContain('Jetzt handeln');
     expect(text).not.toContain('Neu seit dem Morgen');
     expect(text).not.toContain('Zuordnungsfrage');
+    expect(text).not.toContain('Entscheidung');
   });
 
   test('Wetter morgen früh und Sonne/Mond morgen stehen auch abends (Owner-Wunsch)', () => {
@@ -132,7 +133,7 @@ describe('Abend = Delta', () => {
 
   test('Zuordnungsfragen: Bestand „offen" aus allen Vorgängen, abends nur bei neuen', () => {
     const text = abendKurzZeilen(basis({ zuordnung: { stand: basis().zuordnung!.stand, neu: 1, offen: 157 } })).join('\n');
-    expect(text).toContain(`🧩 1 neue Zuordnungsfrage seit dem Morgen (157 offen) → ${FRISTEN_URL}`);
+    expect(text).toContain(`📋 1 neue Entscheidung seit dem Morgen (157 offen) → ${SEKRETARIAT_URL}`);
   });
 
   test('cc-Login-Ablaufwarnung nur morgens, Fehler auch abends', () => {
