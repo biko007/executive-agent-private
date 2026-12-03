@@ -1,3 +1,6 @@
+// NUR JSON-ZEIT — NICHT MEHR AUSFÜHREN (03.12.2026): Die Sekretariat-Akte liegt seit der Migration
+// sekretariat/001 in Postgres; vorgaenge.json ist nur noch Abbild. Direktes Schreiben dorthin geht
+// beim nächsten Lauf verloren. Änderungen über src/modules/sekretariat/speicher.ts (aendereVorgang).
 /**
  * Datenskript 01.12.2026: HU Tesla Model 3 TUT-ZZ 59E (DEKRA Rosenheim, 24.11.2026) übernehmen.
  * Owner-Auftrag 01.12.2026 01:01 („Im Austausch liegt TÜV-Bericht Model 3. Berücksichtigen.“),

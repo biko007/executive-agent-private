@@ -1,3 +1,6 @@
+// NUR JSON-ZEIT — NICHT MEHR AUSFÜHREN (03.12.2026): Die Sekretariat-Akte liegt seit der Migration
+// sekretariat/001 in Postgres; vorgaenge.json ist nur noch Abbild. Direktes Schreiben dorthin geht
+// beim nächsten Lauf verloren. Änderungen über src/modules/sekretariat/speicher.ts (aendereVorgang).
 /**
  * Datenskript 29.11.2026: drei Familien-Vorgänge (Hinweise/Fristen aus der Bankübersicht),
  * Owner-Auftrag 18:13 („ja, außerdem go bikosoc“), Punkt 3 — nur Vorgänge, keine Mails.

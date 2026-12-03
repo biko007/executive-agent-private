@@ -18,11 +18,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { ladeJson, schreibeJson } from '../neuheiten/bericht.js';
+import { ladeJson } from '../neuheiten/bericht.js';
 import { vorfilter, zweitesNetz, type Element, type NetzTreffer } from './element.js';
 import { bewerteMitKi, kostenUsd, type Kontext, type KiClient } from './ki.js';
 import { VORSCHLAG_TEXT, type Bewertung, type Vorschlag } from './schema.js';
 import { vergibKurz } from './kurz.js';
+import { ladeStand, sichereStand, type Stand } from './speicher.js';
 import { bestimmeAbsender, persoenlicheNamen, type Absender } from '../absender/index.js';
 import type { Regelwerk } from '../mail-register/relevanz.js';
 import type { DokRegeln } from '../doc-register/relevanz.js';
@@ -69,7 +70,12 @@ export interface Vorgang {
    */
   mandant?: string;
   /** `wartet`: auf den Owner (z. B. Termin), Grund in `wartetAuf`; `erledigt`: Verweis in `verweis`. */
-  status: 'offen' | 'wartet' | 'freigegeben' | 'erledigt' | 'abgelegt';
+  /**
+   * `ruhend` (Owner-Entscheidung 5, 03.12.2026): ohne Frist und über 30 Tage
+   * unverändert — nicht mehr in „Für Sie“, aber jederzeit aufrufbar; neue Post
+   * zum Vorgang weckt ihn (verarbeite).
+   */
+  status: 'offen' | 'wartet' | 'ruhend' | 'freigegeben' | 'erledigt' | 'abgelegt';
   wartetAuf?: string;
   verweis?: string;
   erstellt: string;
@@ -154,6 +160,11 @@ const P = (z: string) => ({
   laeufe: path.join(z, 'laeufe.jsonl'),
 });
 
+/**
+ * Nur lesend: liest das JSON-Abbild. Seit der Datenbank-Akte (03.12.2026)
+ * schreibt speicher.ts die Dateien nach jedem Schreiben neu; wer ändern will,
+ * nimmt ladeStand/sichereStand bzw. aendereVorgang aus speicher.ts.
+ */
 export function ladeSpeicher(zustand: string): Speicher {
   const p = P(zustand);
   return {
@@ -221,12 +232,12 @@ export function vorgangsFrist(elemente: Array<ElementStand | undefined>, jetztIs
 }
 
 /** Zwischenstand sichern — nach jedem Element, damit ein Abbruch nichts verliert. */
-function sichere(d: SekretariatDeps, s: Speicher): void {
+async function sichere(d: SekretariatDeps, s: Stand): Promise<void> {
   if (d.probe) return;
-  const p = P(d.zustand);
-  fs.mkdirSync(d.zustand, { recursive: true });
-  schreibeJson(p.elemente, s.elemente);
-  schreibeJson(p.vorgaenge, { vorgaenge: s.vorgaenge });
+  /* Datenbank-Akte (speicher.ts) oder, vor der Übernahme bzw. mit
+     SEKRETARIAT_SPEICHER=json, die bisherigen Dateien. */
+  const r = await sichereStand(d.zustand, s);
+  if (r.zusammengefuehrt.length) d.log?.(`[sekretariat] zusammengeführt mit Dashboard-Änderung: ${r.zusammengefuehrt.join(', ')}`);
 }
 function haenge(d: SekretariatDeps, datei: 'nichtRelevant' | 'kosten', zeile: unknown): void {
   if (d.probe) return;
@@ -240,7 +251,7 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
   const jetzt = d.jetzt ?? new Date();
   const zeit = jetzt.toISOString();
   const log = d.log ?? (() => {});
-  const s = ladeSpeicher(d.zustand);
+  const s = await ladeStand(d.zustand);
   const z: Zaehler = { erfasst: 0, vorgefiltert: 0, bewertet: 0, abgelegtKi: 0, vorschlag: 0, netzEinzeln: 0, wartet: 0, fehler: 0 };
   const ergebnis: LaufErgebnis = { zaehler: z, vorgaenge: [], einzeln: [], tokensEin: 0, tokensAus: 0, cacheLesen: 0, cacheSchreiben: 0, kostenUsd: 0, alarm: [], elemente: [] };
   const beruehrt = new Set<string>();
@@ -272,7 +283,7 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
     };
     s.elemente[e.kennung].wartend = e;
   }
-  sichere(d, s);
+  await sichere(d, s);
 
   for (const e of liste) {
     z.erfasst++;
@@ -285,7 +296,7 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
       st.kette.abgelegt = zeit;
       z.vorgefiltert++;
       haenge(d, 'nichtRelevant', { zeit, kennung: e.kennung, titel: e.titel, von: e.von, grund: `Vorfilter: ${vf}`, beleg: st.beleg });
-      sichere(d, s);
+      await sichere(d, s);
       continue;
     }
     st.netz = zweitesNetz(e, d.bankVersicherer);
@@ -294,7 +305,7 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
       Object.assign(st, { status: 'wartet', begruendung: 'Deckel erreicht — nächster Lauf' });
       st.kette.wartet = zeit;
       z.wartet++;
-      sichere(d, s);
+      await sichere(d, s);
       continue;
     }
 
@@ -303,7 +314,7 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
       st.kette.wartet = zeit;
       z.wartet++;
       ergebnis.kostendeckel = true;
-      sichere(d, s);
+      await sichere(d, s);
       continue;
     }
 
@@ -345,7 +356,7 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
         st.kette.fehler = zeit;
         z.fehler++;
       }
-      sichere(d, s);
+      await sichere(d, s);
       continue;
     }
     const b = antwort.bewertung;
@@ -358,7 +369,7 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
       st.kette.abgelegt = zeit;
       z.abgelegtKi++;
       haenge(d, 'nichtRelevant', { zeit, kennung: e.kennung, titel: e.titel, von: e.von, grund: `KI: ${b.begruendung}`, beleg: st.beleg });
-      sichere(d, s);
+      await sichere(d, s);
       continue;
     }
     if (!b.relevant && !perThread) {
@@ -371,7 +382,7 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
         netz: st.netz.map((n) => n.grund), beleg: st.beleg });
       z.netzEinzeln++;
       ergebnis.einzeln.push(st);
-      sichere(d, s);
+      await sichere(d, s);
       continue;
     }
 
@@ -390,6 +401,8 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
     }
     if (!v.elemente.includes(e.kennung)) v.elemente.push(e.kennung);
     v.aktualisiert = zeit;
+    /* Neue Post weckt einen ruhenden Vorgang (Owner-Entscheidung 5, 03.12.2026). */
+    if (v.status === 'ruhend') v.status = 'offen';
     /* Das jüngste relevante Element bestimmt den nächsten Schritt; die früheste Frist gilt. */
     const juengstes = v.elemente.map((k) => s.elemente[k]?.datum ?? '').sort().slice(-1)[0] ?? '';
     if (b.relevant && e.datum >= juengstes) {
@@ -404,7 +417,7 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
     st.kette.vorschlag = zeit;
     z.vorschlag++;
     beruehrt.add(v.kennung);
-    sichere(d, s);
+    await sichere(d, s);
     log(`[sekretariat] ${e.kennung} → ${v.kennung} ${v.titel} (${b.vorschlag})${perThread ? ' [Thread]' : ''}`);
   }
 
@@ -421,7 +434,7 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
   if (altWartend) ergebnis.alarm.push(`${altWartend} Neuheit(en) warten länger als 3 h auf die Bewertung`);
 
   if (!d.probe) {
-    sichere(d, s);
+    await sichere(d, s);
     fs.appendFileSync(P(d.zustand).laeufe, JSON.stringify({ zeit, ...z, aufrufe, tokensEin: ergebnis.tokensEin,
       tokensAus: ergebnis.tokensAus, cacheLesen: ergebnis.cacheLesen, kostenUsd: ergebnis.kostenUsd, alarm: ergebnis.alarm }) + '\n');
   }

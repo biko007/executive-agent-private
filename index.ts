@@ -6075,6 +6075,17 @@ export default function (api: any) {
       api.logger.error(`[casameta] Migration failed: ${e.message}`);
     }
 
+    // ── Sekretariat-Akte (Owner-Entscheidung 03.12.2026) ──────────────────
+    // Nur DDL. Die Daten übernimmt scripts/migrate-sekretariat-json.ts (rote
+    // Zone, /arm); bis dahin arbeitet speicher.ts weiter auf den JSON-Dateien.
+    try {
+      const sekMigrationsDir = path.join(__dirname, 'src/modules/sekretariat/migrations');
+      const sekApplied = await runMigrations(sekMigrationsDir, 'sekretariat');
+      if (sekApplied > 0) api.logger.info(`[sekretariat] Applied ${sekApplied} migration(s)`);
+    } catch (e: any) {
+      api.logger.error(`[sekretariat] Migration failed: ${e.message}`);
+    }
+
     // ── Briefing-Ablage (Owner-Auftrag 26.10.2026) ────────────────────────
     try {
       const briefingMigrationsDir = path.join(__dirname, 'src/modules/briefing/migrations');

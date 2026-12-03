@@ -1,4 +1,7 @@
 #!/usr/bin/env bun
+// NUR JSON-ZEIT — NICHT MEHR AUSFÜHREN (03.12.2026): Die Sekretariat-Akte liegt seit der Migration
+// sekretariat/001 in Postgres; vorgaenge.json ist nur noch Abbild. Direktes Schreiben dorthin geht
+// beim nächsten Lauf verloren. Änderungen über src/modules/sekretariat/speicher.ts (aendereVorgang).
 /**
  * Owner-Auftrag 30.10.2026 07:31 Berlin (Rüge „Schon wieder???“): veraltete NK-Frist energiekonzept
  * schliessen und offene Fristen gegen Gesendete Elemente (juergen.bickel@) abgleichen — Teil A, einmalig.

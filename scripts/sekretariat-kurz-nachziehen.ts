@@ -13,13 +13,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { vergibKurz } from '../src/modules/sekretariat/index.js';
+import { ladeStand, sichereStand } from '../src/modules/sekretariat/speicher.js';
+import { closePool } from '../src/shared/db/index.js';
 
 const ZUSTAND = path.join(os.homedir(), '.openclaw', 'workspace', 'artifacts', 'personal', 'sekretariat');
 const probe = process.argv.includes('--probe');
 const zuordnungDatei = process.argv.slice(2).find((a) => !a.startsWith('--'));
 const zuordnung: Record<string, string> = zuordnungDatei ? JSON.parse(fs.readFileSync(zuordnungDatei, 'utf-8')) : {};
 const pv = path.join(ZUSTAND, 'vorgaenge.json');
-const vj = JSON.parse(fs.readFileSync(pv, 'utf-8'));
+const vj = await ladeStand(ZUSTAND); // Akte (Datenbank, vor der Übernahme die Datei)
 const neu: Array<{ kennung: string; kurz: string; quelle: string; titel: string; status: string }> = [];
 for (const v of vj.vorgaenge) {
   if (v.kurz || !['offen', 'wartet', 'freigegeben'].includes(v.status)) continue;
@@ -29,7 +31,8 @@ for (const v of vj.vorgaenge) {
 if (!probe && neu.length) {
   const stempel = new Date().toISOString().replace(/[-:]/g, '').slice(0, 13);
   fs.copyFileSync(pv, `${pv}.vor-kurz-${stempel}`);
-  fs.writeFileSync(pv, JSON.stringify(vj, null, 2));
+  await sichereStand(ZUSTAND, vj);
   console.error(`Sicherung vorgaenge.json.vor-kurz-${stempel}`);
 }
 console.log(JSON.stringify({ probe, gesetzt: neu.length, neu }, null, 1));
+await closePool();

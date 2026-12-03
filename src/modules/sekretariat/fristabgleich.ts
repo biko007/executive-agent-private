@@ -22,6 +22,8 @@
  * Postfach, Datei) — testbar ohne Netz.
  */
 import fs from 'node:fs';
+import path from 'node:path';
+import { aendereVorgang } from './speicher.js';
 
 export const FOLGE_TAGE = 14;
 
@@ -257,19 +259,20 @@ export async function fristAbgleich(z: AbgleichZugriff): Promise<{ geprueft: num
   }
   const sek = erledigt.filter((x) => x.frist.quelle === 'sekretariat');
   if (sek.length && z.sekDatei) {
-    const d = JSON.parse(fs.readFileSync(z.sekDatei, 'utf-8'));
+    /* Geschrieben wird über die Akte (speicher.ts: Datenbank, vor der
+       Übernahme die Datei); sekDatei ist seither nur das Lese-Abbild. */
+    const zustand = path.dirname(z.sekDatei);
     for (const e of sek) {
       const [kennung, idx] = e.frist.schluessel.split('#');
-      const v = d.vorgaenge.find((x: any) => x.kennung === kennung);
-      const f = v?.fristen?.[Number(idx)];
-      // Zwischen Lesen und Schreiben kann eine Korrektur die Fristen ersetzt haben
-      if (!f || f.erledigt || f.was !== e.frist.text || f.angelegt !== e.frist.seit) continue;
-      Object.assign(f, { erledigt: e.erledigtAm, beleg: e.mail, vorschlagFolge: e.vorschlag });
-      v.aktualisiert = jetzt.toISOString();
+      const geaendert = await aendereVorgang(zustand, kennung, (v: any) => {
+        const f = v?.fristen?.[Number(idx)];
+        // Zwischen Lesen und Schreiben kann eine Korrektur die Fristen ersetzt haben
+        if (!f || f.erledigt || f.was !== e.frist.text || f.angelegt !== e.frist.seit) return false;
+        Object.assign(f, { erledigt: e.erledigtAm, beleg: e.mail, vorschlagFolge: e.vorschlag });
+        v.aktualisiert = jetzt.toISOString();
+      });
+      if (geaendert) await auditZeile(z, 'sekretariat_frist', e);
     }
-    fs.writeFileSync(`${z.sekDatei}.tmp`, JSON.stringify(d, null, 2));
-    fs.renameSync(`${z.sekDatei}.tmp`, z.sekDatei);
-    for (const e of sek) await auditZeile(z, 'sekretariat_frist', e);
   }
   return { geprueft: fristen.length, erledigt };
 }
