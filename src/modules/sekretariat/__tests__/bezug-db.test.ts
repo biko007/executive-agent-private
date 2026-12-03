@@ -184,3 +184,12 @@ describe('Beleg-Prüfung für KI-Bezüge (Befund Nachzug 03.12.2026)', () => {
     expect(bz.belegt('Bestellung Rechnung', [], 'Bestellung 123, Rechnung')).toBe(false);    // nur Allerweltswörter
   });
 });
+
+describe('Titel aus der Bezugsliste', () => {
+  test('„Titel [Merkmal]“ wird als bekannter Bezug erkannt, nicht neu angelegt', () => {
+    const b = { id: 'thema:soleleitungen-zz5', art: 'thema' as const, titel: 'Soleleitungen ZZ5', merkmale: ['58-692.22'], quelle: 'auto' as const, oberbezug: null };
+    const perKern = new Map([[`thema|${bz.kern(b.titel)}`, b.id], [`*|${bz.kern('58-692.22')}`, b.id]]);
+    expect(bz.vorschlagAufloesen({ art: 'thema', titel: 'Soleleitungen ZZ5 [58-692.22]', merkmal: null },
+      new Map([[b.id, b]]), perKern, new Map(), 'Genehmigung Soleleitungen ZZ5')).toEqual({ bezug: b.id });
+  });
+});

@@ -232,7 +232,8 @@ export function belegt(titel: string, merkmale: string[], text: string): boolean
 export function vorschlagAufloesen(p: BezugVorschlag, perId: Map<string, Bezug>, perKern: Map<string, string>,
   mieter: Map<string, string> = new Map(), text = ''): { bezug: string; neu?: Bezug } | null {
   if (!p || !BEZUG_ARTEN.includes(p.art) || !String(p.titel ?? '').trim()) return null;
-  const titel = String(p.titel).trim().slice(0, 80);
+  /* Die KI übernimmt manchmal das Listenformat „Titel [Merkmal]“ — die Klammer gehört nicht zum Titel. */
+  const titel = String(p.titel).replace(/\s*\[[^\]]*\]\s*$/, '').trim().slice(0, 80);
   /* Mieter → Einheit (keine Mieternamen als Bezug) — nur, wenn der Name im Vorgang steht. */
   if (p.art === 'person') {
     const einheit = mieter.get(kern(titel));
