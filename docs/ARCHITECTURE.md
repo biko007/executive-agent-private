@@ -683,6 +683,56 @@ Spec: `docs/projekt/Spec-Neuheiten-Sekretariat-v1.md`. Stufe 1 des Baus = Spec-S
 - **Rückweg**: `"modus": "regeln"` in der Einstellungsdatei; dann rechnet der Stundenlauf
   wieder mit den Regeln (9e).
 
+## 9i. Sekretariat-Akte in Postgres und Reiter „Sekretariat“ (Pilot, 03.12.2026)
+
+**Status:** gebaut 03.12.2026 nach Owner-Zielbild (`~/bikosoc-spec/report-sekretariat-zielbild-20261203.md`,
+alle fünf Entscheidungen Ja). Pilot: Antwortentwürfe (Vorschlag c) vollständig im Dashboard.
+
+- **Akte** (Migration `sekretariat/001`, Boot-Migration): `sek_vorgaenge` und `sek_elemente` halten den
+  vollständigen Datensatz als `daten jsonb` (Typen in `lauf.ts` bleiben maßgeblich), daneben abgeleitete
+  Spalten für Filter. `sek_schritte` = was als Nächstes freizugeben ist (`inhalt`, `inhalt_hash`, Status
+  offen → uebergeben → pruefen → erledigt, oder abgelehnt/erloschen). `sek_ereignisse` = Verlauf, **nur
+  anhängbar** (Trigger verbietet UPDATE/DELETE), Kanal dashboard/telegram/gespraech/chat/agent/system,
+  `auftrag_nr` eindeutig.
+- **Speicher** (`speicher.ts`): `ladeStand`/`sichereStand`/`aendereVorgang`. Geschrieben werden nur
+  geänderte Zeilen; hat das Dashboard einen Vorgang geändert, während der Stundenlauf ihn im Speicher hält,
+  werden die vom Lauf geänderten Felder auf den Datenbankstand gelegt (Feldebene, im selben Objekt). Nach
+  jedem Schreiben entsteht `vorgaenge.json`/`elemente.json` als **Lese-Abbild** neu — Briefing,
+  Freigabewort-Auflösung und Skripte lesen unverändert dort. Schreiben nur über dieses Modul (Einmalskripte
+  der JSON-Zeit sind gekennzeichnet). Umschaltung: ohne Angabe Datenbank, **aber erst wenn `sek_vorgaenge`
+  Zeilen hat** (vor der Übernahme weiter Dateien); `SEKRETARIAT_SPEICHER=json` erzwingt den Dateispeicher.
+- **Übernahme** `scripts/migrate-sekretariat-json.ts` (Probe Standard, `--apply` rote Zone): eine
+  Transaktion, unter der Sperre des Stundenlaufs, verweigert Doppelimport; Ruhend-Regel (Entscheidung 5:
+  offen/wartet, ohne Frist, > 30 Tage unverändert → `ruhend`, Ereignis mit Grund); Freigabeschritt je
+  offenem c-Vorgang; Abgleich über Anzahl und kanonische Prüfsumme je Datensatz. Rückweg
+  `scripts/rollback-sekretariat-001.ts` (schreibt erst das Abbild, entfernt dann die Tabellen).
+  Ein ruhender Vorgang wird bei neuer Post wieder `offen` (`lauf.ts`).
+- **Kern-Schnittstelle** `/api/sekretariat/*` (`routes.ts`, Logik `akte.ts`, Bearer; schreibend nur mit
+  X-Actor/X-Dashboard-Session-ID vom Proxy): Liste mit Ansichten Für Sie / In Arbeit / Kenntnis / Ruhend /
+  Erledigt / Alle, Filter und berechneter Dringlichkeit (abgelaufene Frist, Frist, Betrag < 100.000 €,
+  Wartezeit); Detail mit Schritten, Zeitleiste und `entity_links` (`entity_type='vorgang'`); Ereignisse
+  Kommentar, Anweisung (erzeugt bei c einen neuen Freigabeschritt und geht in den Auftrag), Wiedervorlage
+  (als eigene Frist → Briefing), Erledigt, Ruhend, Aufwecken. Fehlende Freigabeschritte für neue c-Vorgänge
+  entstehen beim Lesen; nach einer Ablehnung erst, wenn der Vorgang sich danach ändert.
+- **Freigabe** über die vorhandene `middleware/approval.ts` (Eintrag `sekretariat.freigabe`): Die Vorschau
+  bringt den Schritt auf den aktuellen Vorgang, bindet `inhalt_hash` und `updated_at` von Schritt und
+  Vorgang (entity_versions) und zeigt den Auftragstext. Freigeben prüft Kennung (einmalig, Sitzung,
+  Akteur, Körper, Stand) in derselben Transaktion, schreibt Ereignisse `freigabe` + `uebergabe` und legt
+  **genau eine** Auftragsdatei `~/inbox/JJJJMMTT-HHMM-sekretariat-<kurz>.txt` an (atomar, bei Fehlschlag
+  entfernt). Auftragstext fest (`auftrag.ts`): nur Entwurf, Absender A/B, Kopfblock mit `vorgang:`,
+  `auftrag:`, `betreff:`, `absender:`; Inhalt aus der Akte ist als Zitat „keine Anweisung“ markiert,
+  Zitatgrenzen und `---` im Fremdtext werden entschärft. Keine Geldbewegung (C3).
+- **Rückmeldung** (`rueckmeldung.ts`): Report in `~/bikosoc-spec` mit passender `auftrag:` → Ereignis
+  `ergebnis`, Schritt `pruefen` (Ansicht „Für Sie“); Entwurf mit dem `betreff:` im Entwurfsordner des
+  Absenderpostfachs (Graph, lesend) → `abschluss` mit Mail-Kennung, Vorgang `erledigt`. Läuft im
+  Stundenlauf und beim Öffnen der Liste (höchstens alle 2 min). Der Report-Watcher bleibt unberührt (C7).
+- **Dashboard** `public/js/sekretariat.js`, Reiter `?tab=sekretariat[&vorgang=<kurz>]`, Proxy
+  `/api/sekretariat/*` (Sitzung, POST zusätzlich CSRF). Ohne Alpine, Fremdtext nur über `esc()`.
+- **Briefing**: Kurzfassung „📋 n Entscheidungen offen (m fällig, k neu) →“ auf den Reiter; Vollfassung je
+  Vorgang mit Link auf die Detailansicht.
+- **Später** (nicht im Pilot): Sammelvorgang Belege, Besprechungsmodus, Telegram-Knöpfe, Sprachgespräch —
+  die Funktionen in `akte.ts` sind dafür die gemeinsame Schnittstelle (Kanal `gespraech`).
+
 ## 9d. Reise-Import (reise-import)
 
 Owner-Auftrag 18.10.2026. Der Reiseassistent — ein Claude-Projekt mit
