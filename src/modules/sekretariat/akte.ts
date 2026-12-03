@@ -26,7 +26,7 @@ import { canonicalHash } from '../../util/canonical.js';
 import { createApprovalPreview, validateApprovalToken } from '../../middleware/approval.js';
 import { VORSCHLAG_TEXT } from './schema.js';
 import { schreibeAbbild } from './speicher.js';
-import { auftragDateiname, auftragText } from './auftrag.js';
+import { auftragAbsender, auftragDateiname, auftragText } from './auftrag.js';
 import type { ElementStand, Vorgang } from './lauf.js';
 
 export const ENDPOINT_FREIGABE = 'sekretariat.freigabe';
@@ -351,11 +351,13 @@ export async function vorschau(schluessel: string, schrittId: number, s: Sitzung
     },
     diffSummary: { vorgang: kennung, inhalt: schritt.inhalt },
   });
+  const hinweise = await ownerHinweise(kennung);
   const auftragVorschau = auftragText({
     auftragNr: '(wird bei Freigabe vergeben)', vorgang: v, freigegebenVon: s.actor, zeit: '(Zeitpunkt der Freigabe)',
-    ownerHinweise: await ownerHinweise(kennung),
+    ownerHinweise: hinweise,
   });
-  return { token: p.token, expires_at: p.expires_at, body, inhalt: schritt.inhalt, auftrag: auftragVorschau };
+  return { token: p.token, expires_at: p.expires_at, body, inhalt: schritt.inhalt, auftrag: auftragVorschau,
+    hinweise, absender: auftragAbsender(v.absender as 'A' | 'B' | undefined, hinweise) };
 }
 
 async function ownerHinweise(kennung: string, c: { query: (s: string, p?: unknown[]) => Promise<{ rows: any[] }> } = { query }) {

@@ -36,10 +36,20 @@ export function auftragDateiname(zeit: Date, kurz: string): string {
   return `${stempel}-sekretariat-${slug}.txt`;
 }
 
+/**
+ * Absender des Auftrags (Owner 03.12.2026, Befund Vodafone): Verlangt eine Owner-Anweisung eine
+ * Kündigung, einen Widerruf oder einen Vertragsschritt, gilt Absender A („Verträge/Kündigungen“,
+ * Absender-Regel 28.11.2026) — auch wenn der Vorgang selbst B trägt.
+ */
+export function auftragAbsender(absender: 'A' | 'B' | undefined, ownerHinweise: string[]): 'A' | 'B' {
+  if (ownerHinweise.some((h) => /k(ü|ue)ndig|widerruf|vertrag/i.test(h))) return 'A';
+  return absender ?? 'B';
+}
+
 export function auftragText(a: AuftragEingabe): string {
   const v = a.vorgang;
   const kurz = v.kurz || v.kennung;
-  const absender = v.absender ?? 'B';
+  const absender = auftragAbsender(v.absender as 'A' | 'B' | undefined, a.ownerHinweise);
   const hinweise = a.ownerHinweise.length
     ? ['', 'Hinweise des Owners zu diesem Vorgang (Owner-Text, gilt):', ...a.ownerHinweise.map((h) => `- ${h.replace(/\s+/g, ' ').slice(0, 500)}`)]
     : [];
@@ -49,7 +59,8 @@ export function auftragText(a: AuftragEingabe): string {
     '',
     `Vorgang: ${kurz} (${v.kennung})${v.objekt ? ` · ${v.objekt}` : v.mandant ? ` · Mandant ${v.mandant}` : ''}`,
     '',
-    'Freigegeben ist genau ein Schritt: einen Antwortentwurf anlegen. NUR Entwurf, nie senden',
+    'Freigegeben ist genau ein Schritt: einen Mailentwurf anlegen (Antwort bzw. was die Hinweise des Owners verlangen).',
+    'NUR Entwurf, nie senden',
     `(Regel 19.10.2026). Absender ${absender} nach CLAUDE.md „Absender A/B“ (scripts/mail-entwurf.ts).`,
     'Fakten, Empfänger und Bezug aus der Vorgangsakte und den Belegen holen; fehlt etwas Wesentliches,',
     'nicht raten, sondern im Report als offenen Punkt nennen.',

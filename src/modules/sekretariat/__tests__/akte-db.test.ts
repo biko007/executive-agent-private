@@ -178,6 +178,16 @@ describe('Ablehnen, Anweisung, Erledigt, Wiedervorlage', () => {
     expect(neu).toBeTruthy();
     const v = await akte.vorschau('MG24-Termin-B', neu.id, owner);
     expect(v.auftrag).toContain('- Bitte kürzer und mit Terminvorschlag 15.12.');
+    expect(v.hinweise).toContain('Bitte kürzer und mit Terminvorschlag 15.12.');
+    expect(v.absender).toBe('B');
+  });
+
+  test('Anweisung „kündigen“: Vorschau zeigt sie, Absender A (Verträge/Kündigungen, Befund Vodafone 03.12.2026)', async () => {
+    await akte.ereignis('MG24-Termin-B', { art: 'anweisung', text: 'Bitte den Vertrag kündigen.' }, 'owner', u);
+    const v = await akte.vorschau('MG24-Termin-B', await offenerSchritt('MG24-Termin-B'), owner);
+    expect(v.hinweise).toContain('Bitte den Vertrag kündigen.');
+    expect(v.absender).toBe('A');
+    expect(v.auftrag).toContain('absender: A');
   });
 
   test('Erledigt schließt den Vorgang und lässt offene Schritte erlöschen', async () => {
