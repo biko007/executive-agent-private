@@ -334,7 +334,14 @@ export async function originalDatei(elementId: string, anhang?: number): Promise
  * Das Schreiben, auf das der Vorgang antwortet: das jüngste eingegangene Element
  * (nicht vom Owner gesendet). Bei einem Vorgang aus einem Dokument ist es das Dokument.
  */
-export function bezugsschreiben<T extends { datum: string; richtung?: string }>(elemente: T[]): T | null {
-  const ein = elemente.filter((e) => e.richtung !== 'gesendet').sort((a, b) => (a.datum < b.datum ? 1 : -1));
+/* Eigene Absender: was von hier aus geschrieben wurde, ist nie „das Schreiben, um das es geht“
+   (Befund 03.12.2026: die gesendete Antwort von Hans Dampf stand statt der Hotelmail oben). */
+const EIGENE_ABSENDER = /^(juergen\.bickel|data|rechnung|hans\.dampf)@bikolino\.com$|^jbickel2@(yahoo\.de|protonmail\.com)$|^biko1001@gmail\.com$/i;
+export function istEigenerAbsender(von?: string | null): boolean {
+  const adresse = String(von ?? '').match(/[^\s<>"]+@[^\s<>"]+/)?.[0] ?? '';
+  return EIGENE_ABSENDER.test(adresse) || (!!process.env.HANS_DAMPF_POSTFACH && adresse.toLowerCase() === process.env.HANS_DAMPF_POSTFACH.toLowerCase());
+}
+export function bezugsschreiben<T extends { datum: string; richtung?: string; von?: string }>(elemente: T[]): T | null {
+  const ein = elemente.filter((e) => e.richtung !== 'gesendet' && !istEigenerAbsender(e.von)).sort((a, b) => (a.datum < b.datum ? 1 : -1));
   return ein[0] ?? null;
 }

@@ -173,6 +173,7 @@ describe('Original', () => {
     const o = await import('../original.js');
     expect(o.bezugsschreiben([
       { kennung: 'a', datum: '2026-11-01' }, { kennung: 'b', datum: '2026-11-05' }, { kennung: 'c', datum: '2026-11-09', richtung: 'gesendet' },
+      { kennung: 'd', datum: '2026-12-03', von: 'Hans Dampf <hans.dampf@bikolino.com>' },
     ] as any)?.kennung).toBe('b');
     expect(o.bezugsschreiben([])).toBeNull();
   });
