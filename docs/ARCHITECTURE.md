@@ -756,7 +756,24 @@ alle fünf Entscheidungen Ja). Pilot: Antwortentwürfe (Vorschlag c) vollständi
     181 Zuordnungen unbelegt): Ein KI-Bezug zählt nur, wenn sein Merkmal oder ein kennzeichnendes Titelwort im
     Vorgang steht; eine KI-Einheit nur mit ihrem Code (W1 …) bzw. dem genannten Mieternamen im Text. Verworfene
     Zuordnungen bleiben mit `entfernt_at` und Grund „verworfen (nicht belegt)“; automatisch angelegte Bezüge ohne
-    Vorgang blendet die Akten-Übersicht aus.
+    Vorgang blendet die Akten-Übersicht aus. **Fahrzeuge und Kfz-Verträge streng** (Owner-Befund 03.12.2026: eine
+    Rechnung an zwei Fahrzeugen): Fahrzeug nur über Kennzeichen/FIN oder ein Titelwort, das kein anderes Fahrzeug
+    trägt (`kennzeichnendeWoerter` — „Tesla“, „Porsche“, „Mercedes“ belegen nichts); Kfz-Vertrag nur über Police oder
+    Kennzeichen/FIN seines Fahrzeugs (`belegMerkmale`), nie über den Versicherernamen. KI-Titel in Form einer
+    Kurzbezeichnung („Privat-Abo-ChatGPT“) werden geglättet (`titelGlaetten`, Domains ausgenommen).
+  - **Original öffnen** (`original.ts`, Owner 03.12.2026): `GET /api/sekretariat/elemente/<id>/original` (Mailtext,
+    Anhangsliste bzw. Dateiangabe) und `…/datei[?anhang=n]` (Bytes, `Content-Security-Policy: sandbox`, HTML nie als
+    HTML). Nur lesend aus der Quelle: Graph über die Message-ID (juergen.bickel@, data@, rechnung@, hans.dampf@),
+    IMAP `readOnly` (Yahoo: Kandidaten nach Tag ± 1 und Absender, Message-ID im Umschlag verglichen — SEARCH HEADER
+    liefert dort nichts; keine Teilanforderung `maxBytes`, sie kürzt Anhänge), Dropbox-Vollzugang, SharePoint/
+    OneDrive über die Item-ID aus dem Dokumentenregister (Rückfall Pfad), iCloud aus dem Spiegel. Grenze 25 MB.
+    Das Detail nennt `schreiben` = jüngstes eingegangenes Element („Es geht um …“). Dashboard: eigene Route für die
+    Bytes (proxyToCore reicht nur JSON/Text durch).
+  - **Delegieren** (`delegation.ts`, Owner 03.12.2026): an Doris Hilsenbeck, Matthias Bauser, Thomas Hilliger
+    (`DELEGATION_PERSONEN`); `POST …/vorgaenge/<k>/delegieren {an|null, benachrichtigen}`. Feld `delegiert` im
+    Vorgang, Ereignis `entscheidung`, Audit `vorgang.delegieren`; Status bleibt. Mit Benachrichtigung zusätzlich
+    Mailentwurf Absender B an die Person mit dem Schreiben als Anhang (≤ 3 MB) bzw. zitiertem Text — nur Entwurf,
+    der Owner sendet. Liste: Filter `delegiert=<person>|alle|keine`, bei Filter nach Person sortiert.
   - **Abschlussvermerk** (`abschluss.ts`): für erledigte Vorgänge ohne bzw. mit veraltetem KI-Vermerk, höchstens
     15 je Stundenlauf, Feld `abschluss` im Vorgang + Ereignis `vermerk`; Owner-Text wird nie überschrieben.
   - **Chronik** (`chronik.ts`): `GET /api/sekretariat/bezuege[?q=]`, `GET /api/sekretariat/bezuege/<id>[?format=md]`
@@ -765,7 +782,7 @@ alle fünf Entscheidungen Ja). Pilot: Antwortentwürfe (Vorschlag c) vollständi
     Sekretariat-Auftrag (ohne Objektbezug, zu breit).
   - Owner: `POST …/vorgaenge/<k>/bezuege` (zuordnen/neu), `…/bezuege/entfernen`, `…/abschluss`,
     `POST …/bezuege/<id>/umbenennen|zusammenfuehren` (Stammbezüge nicht zusammenführbar); Ereignis `bezug`, Audit.
-  - Bestand einmalig: `scripts/sekretariat-gedaechtnis-nachzug.ts [--schreiben] [--ohne-ki]`.
+  - Bestand einmalig: `scripts/sekretariat-gedaechtnis-nachzug.ts [--schreiben] [--ohne-ki] [--einzeln] [--nur-ohne]`.
 - **Dashboard** `public/js/sekretariat.js`, Reiter `?tab=sekretariat[&vorgang=<kurz>|&akte=<bezug>|&akten]`, Proxy
   `/api/sekretariat/*` (Sitzung, POST zusätzlich CSRF). Ohne Alpine, Fremdtext nur über `esc()`.
 - **Briefing**: Kurzfassung „📋 n Entscheidungen offen (m fällig, k neu) →“ auf den Reiter; Vollfassung je

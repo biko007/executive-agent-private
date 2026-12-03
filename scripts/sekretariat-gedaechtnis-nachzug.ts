@@ -12,6 +12,7 @@
  *          bun run scripts/sekretariat-gedaechtnis-nachzug.ts --schreiben  (schreibt)
  *          … --schreiben --ohne-ki                                         (nur Schritte 1–2)
  *          … --schreiben --stapel 5,6,8                                 (nur diese KI-Stapel wiederholen)
+ *          … --schreiben --einzeln --nur-ohne                           (je Vorgang ein Aufruf, nur Vorgänge ohne Bezug)
  * Rückweg: DELETE FROM sek_vorgang_bezuege; DELETE FROM sek_bezuege;
  *          UPDATE sek_vorgaenge SET daten = daten - 'abschluss' WHERE daten->'abschluss'->>'quelle' = 'ki';
  *          (Ereignisse „vermerk“ bleiben im nur anhängbaren Verlauf stehen.)
@@ -28,7 +29,11 @@ import type { ElementStand, Vorgang } from '../src/modules/sekretariat/lauf.js';
 const schreiben = process.argv.includes('--schreiben');
 const ohneKi = process.argv.includes('--ohne-ki');
 const ZUSTAND = path.join(os.homedir(), '.openclaw', 'workspace', 'artifacts', 'personal', 'sekretariat');
-const JE_AUFRUF = 10;
+/* --einzeln: ein Vorgang je Aufruf. In Stapeln zu zehn verwechselte die KI Einträge der Bezugsliste
+   (Befund 03.12.2026); einzeln kostet es etwas mehr, ordnet aber treffsicherer zu.
+   --nur-ohne: nur Vorgänge ohne Bezug außer Objekt/Firma (Owner 03.12.2026: „relativ wenig Bezüge“). */
+const JE_AUFRUF = process.argv.includes('--einzeln') ? 1 : 10;
+const nurOhne = process.argv.includes('--nur-ohne');
 /* Nur bestimmte Stapel wiederholen (1-basiert), z. B. nach Lesefehlern: --stapel 5,6,8 */
 const nurStapel = (() => { const i = process.argv.indexOf('--stapel'); return i > 0 ? new Set(process.argv[i + 1].split(',').map(Number)) : null; })();
 
@@ -60,7 +65,10 @@ const SYSTEM = [
 ].join('\n');
 
 async function main() {
-  const { rows: vs } = await query<{ daten: Vorgang }>('SELECT daten FROM sek_vorgaenge ORDER BY erstellt_at');
+  const { rows: vs } = await query<{ daten: Vorgang }>(nurOhne
+    ? `SELECT v.daten FROM sek_vorgaenge v WHERE NOT EXISTS (SELECT 1 FROM sek_vorgang_bezuege vb JOIN sek_bezuege b ON b.id = vb.bezug
+         WHERE vb.vorgang = v.id AND vb.entfernt_at IS NULL AND b.art NOT IN ('objekt','firma')) ORDER BY v.erstellt_at`
+    : 'SELECT daten FROM sek_vorgaenge ORDER BY erstellt_at');
   const ohneVermerk = (await offeneAbschluesse(10_000)).length;
   console.log(`Vorgänge: ${vs.length} · erledigt ohne Vermerk: ${ohneVermerk} · KI-Aufrufe Bezüge: ${Math.ceil(vs.length / JE_AUFRUF)}`);
   if (!schreiben) { console.log('Probe — nichts geschrieben. Mit --schreiben ausführen.'); return; }
@@ -89,7 +97,8 @@ async function main() {
         const els = (v.elemente ?? []).map((k) => elemente.get(k)).filter((e): e is ElementStand => !!e).slice(-8);
         const nummern = [...new Set(els.flatMap((e) => e.bewertung?.fakten?.nummern ?? []))].slice(0, 8);
         return [`### ${v.kennung} · ${v.kurz ?? ''} · ${v.titel} · Objekt ${v.objekt ?? '–'}`,
-          ...els.map((e) => `- ${e.datum.slice(0, 10)} ${e.titel}`), nummern.length ? `- Nummern: ${nummern.join(', ')}` : ''].filter(Boolean).join('\n');
+          ...els.map((e) => `- ${e.datum.slice(0, 10)} ${e.titel}${JE_AUFRUF === 1 && e.bewertung?.naechsterSchritt
+            ? ` — ${String(e.bewertung.naechsterSchritt).replace(/\s+/g, ' ').slice(0, 240)}` : ''}`), nummern.length ? `- Nummern: ${nummern.join(', ')}` : ''].filter(Boolean).join('\n');
       }),
     ].join('\n');
     try {

@@ -1,0 +1,340 @@
+/**
+ * sekretariat/original — das Schreiben hinter einem Element öffnen (Owner 03.12.2026).
+ *
+ * „Wenn der Vorgang eine Antwort auf Schreiben xy ist, dann sollte ich das Schreiben um
+ * das es geht auch öffnen können.“ Die Akte speichert von jeder Mail nur Kopf und
+ * Bewertung, von jedem Dokument den Pfad. Diese Datei holt das Original bei Bedarf
+ * aus seiner Quelle — nur lesend, nichts wird verschoben, markiert oder kopiert:
+ *
+ *   Mail   m365 / data / rechnung / hans-dampf  Graph, Suche über die Message-ID
+ *          yahoo / gmail                         IMAP readOnly (EXAMINE), Suche über die Message-ID
+ *   Datei  dropbox                               Vollzugang (Kontowurzel)
+ *          sharepoint / onedrive                 Graph, Item-ID aus dem Dokumentenregister
+ *          icloud                                lokaler Spiegel ~/icloud-spiegel
+ *
+ * Ergebnis: `originalAnsicht` (Mailtext + Liste der Anhänge bzw. Dateiangabe) und
+ * `originalDatei` (Bytes einer Datei oder eines Anhangs zum Öffnen im Browser).
+ * Der Text ist Fremdtext; das Dashboard setzt ihn nur als Text ein.
+ */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { ImapFlow } from 'imapflow';
+import { query } from '../../shared/db/index.js';
+import { graphToken } from '../../shared/m365/index.js';
+import { textAusKoerper } from '../mail-eingang/index.js';
+import { textTeil, imapOrdnerUebergehen } from '../mail-register/lesend.js';
+import { dropboxVollzugang } from '../../adapters/dropbox-zugang.js';
+import type { ElementStand } from './lauf.js';
+
+const GRAPH = 'https://graph.microsoft.com/v1.0';
+/** Größte Datei, die durchgereicht wird (Dashboard-Proxy, Telefon). */
+export const DATEI_GRENZE = 25 * 1024 * 1024;
+
+export class OriginalFehler extends Error {
+  constructor(public status: number, public code: string, message: string) { super(message); }
+}
+
+export interface Anhang { nr: number; name: string; typ: string; groesse: number }
+export interface OriginalAnsicht {
+  element: string;
+  art: 'mail' | 'datei';
+  quelle: string;
+  titel: string;
+  von?: string;
+  an?: string;
+  datum?: string;
+  /** Mailtext (Klartext); bei Dateien leer. */
+  text?: string;
+  anhaenge: Anhang[];
+  /** Datei selbst öffnen (Dokumente) — dann ist `anhaenge` leer. */
+  datei?: { name: string; typ: string };
+}
+export interface OriginalDatei { name: string; typ: string; inhalt: Buffer }
+
+const MAIL_GRAPH: Record<string, () => string> = {
+  m365: () => 'juergen.bickel@bikolino.com',
+  data: () => 'data@bikolino.com',
+  rechnung: () => 'rechnung@bikolino.com',
+  'hans-dampf': () => process.env.HANS_DAMPF_POSTFACH || 'hans.dampf@bikolino.com',
+};
+const env = (k: string) => process.env[k] ?? '';
+
+const TYPEN: Record<string, string> = {
+  pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', heic: 'image/heic',
+  txt: 'text/plain; charset=utf-8', csv: 'text/csv; charset=utf-8', md: 'text/plain; charset=utf-8', eml: 'message/rfc822',
+  doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+};
+export function typVon(name: string, vorgabe = 'application/octet-stream'): string {
+  return TYPEN[(name.split('.').pop() ?? '').toLowerCase()] ?? vorgabe;
+}
+
+async function element(id: string): Promise<ElementStand> {
+  if (!/^[md]-[0-9a-f]{6,16}$/.test(id)) throw new OriginalFehler(400, 'ELEMENT_UNGUELTIG', 'Element-Kennung ungültig');
+  const { rows } = await query<{ daten: ElementStand }>('SELECT daten FROM sek_elemente WHERE id = $1', [id]);
+  if (!rows[0]) throw new OriginalFehler(404, 'ELEMENT_UNBEKANNT', 'Element unbekannt');
+  return rows[0].daten;
+}
+
+// ── Graph ───────────────────────────────────────────────────────────────
+
+async function graph(url: string, prefer?: string): Promise<Response> {
+  const token = await graphToken(env('M365_TENANT_ID'), env('M365_CLIENT_ID'), env('M365_CLIENT_SECRET'));
+  return fetch(url, { headers: { Authorization: `Bearer ${token}`, ...(prefer ? { Prefer: prefer } : {}) }, signal: AbortSignal.timeout(60_000) });
+}
+async function graphJson(url: string, prefer?: string): Promise<any> {
+  const r = await graph(url, prefer);
+  if (!r.ok) throw new OriginalFehler(r.status === 404 ? 404 : 502, 'QUELLE', `Graph ${r.status}`);
+  return r.json();
+}
+async function graphBytes(url: string): Promise<Buffer> {
+  const r = await graph(url);
+  if (!r.ok) throw new OriginalFehler(r.status === 404 ? 404 : 502, 'QUELLE', `Graph ${r.status}`);
+  return Buffer.from(await r.arrayBuffer());
+}
+
+async function graphMailId(postfach: string, messageId: string): Promise<string> {
+  const wert = messageId.trim().replace(/'/g, "''");
+  const j = await graphJson(`${GRAPH}/users/${encodeURIComponent(postfach)}/messages?$select=id&$top=1`
+    + `&$filter=${encodeURIComponent(`internetMessageId eq '${wert}'`)}`);
+  const id = j?.value?.[0]?.id;
+  if (!id) throw new OriginalFehler(404, 'NICHT_GEFUNDEN', 'Mail im Postfach nicht (mehr) gefunden');
+  return String(id);
+}
+
+const adressen = (l: any[] = []) => l.map((x) => x?.emailAddress?.address).filter(Boolean).join(', ');
+
+// ── IMAP (nur lesend) ───────────────────────────────────────────────────
+
+interface ImapOrt { pfad: string; uid: string }
+/** Fundort je Element — die Suche über alle Ordner dauert, das Ergebnis ändert sich selten. */
+const imapOrte = new Map<string, ImapOrt>();
+
+function imapZugang(quelle: string) {
+  if (quelle === 'yahoo') return { host: env('YAHOO_IMAP_HOST') || 'imap.mail.yahoo.com', port: Number(env('YAHOO_IMAP_PORT') || 993), user: env('YAHOO_USER'), pass: env('YAHOO_APP_PASSWORD') };
+  return { host: 'imap.gmail.com', port: 993, user: env('GMAIL_USER'), pass: env('GMAIL_APP_PASSWORD') };
+}
+
+async function mitImap<T>(quelle: string, f: (c: ImapFlow) => Promise<T>): Promise<T> {
+  const z = imapZugang(quelle);
+  if (!z.user || !z.pass) throw new OriginalFehler(503, 'NICHT_KONFIGURIERT', `${quelle} nicht konfiguriert`);
+  const c = new ImapFlow({ host: z.host, port: z.port, secure: true, auth: { user: z.user, pass: z.pass }, logger: false, socketTimeout: 60_000 });
+  c.on('error', () => { /* der laufende Befehl wirft selbst */ });
+  await c.connect();
+  try { return await f(c); } finally { await c.logout().catch(() => {}); }
+}
+
+/** Ordner, in denen gesucht wird — Posteingang und Ablagen zuerst, Gmail nur „Alle Nachrichten“. */
+async function suchOrdner(c: ImapFlow, quelle: string): Promise<string[]> {
+  const liste = (await c.list()).filter((o) => !o.flags?.has('\\Noselect') && !imapOrdnerUebergehen(o));
+  if (quelle === 'gmail') {
+    const alle = liste.find((o) => o.specialUse === '\\All');
+    return alle ? [alle.path] : ['INBOX'];
+  }
+  const rang = (p: string) => (/^inbox$/i.test(p) ? 0 : /ablage/i.test(p) ? 1 : 2);
+  return liste.map((o) => o.path).sort((a, b) => rang(a) - rang(b) || b.localeCompare(a));
+}
+
+async function imapFinde(c: ImapFlow, e: ElementStand): Promise<ImapOrt> {
+  const bekannt = imapOrte.get(e.kennung);
+  const mid = String(e.messageId ?? '').trim();
+  if (!mid) throw new OriginalFehler(404, 'NICHT_GEFUNDEN', 'Mail ohne Message-ID');
+  /* Yahoo beantwortet SEARCH HEADER Message-ID nicht verlässlich (Befund 03.12.2026). Darum:
+     Kandidaten über Tag (±1) und Absender, dann die Message-ID im Umschlag vergleichen. */
+  const tag = new Date(e.datum);
+  const seit = new Date(tag.getTime() - 86_400_000);
+  const bis = new Date(tag.getTime() + 2 * 86_400_000);
+  const ohneKlammer = (s: string) => s.trim().replace(/^<|>$/g, '').toLowerCase();
+  const pruefe = async (pfad: string): Promise<string | null> => {
+    const sperre = await c.getMailboxLock(pfad, { readOnly: true });
+    try {
+      const kriterien: any = { since: seit, before: bis };
+      if (/@/.test(e.von)) kriterien.from = e.von;
+      const uids = await c.search(kriterien, { uid: true });
+      if (!uids || !uids.length) return null;
+      /* Erst alle Umschläge lesen, dann vergleichen: ein vorzeitiges Verlassen der
+         fetch-Schleife bricht in imapflow die Verbindung ab (Befund 03.12.2026). */
+      const umschlaege = await c.fetchAll(uids.slice(-200), { uid: true, envelope: true }, { uid: true });
+      const m = umschlaege.find((x) => ohneKlammer(String(x.envelope?.messageId ?? '')) === ohneKlammer(mid));
+      return m ? String(m.uid) : null;
+    } finally { sperre.release(); }
+  };
+  if (bekannt && await pruefe(bekannt.pfad).catch(() => null)) return bekannt;
+  for (const pfad of await suchOrdner(c, e.quelle)) {
+    const uid = await pruefe(pfad).catch(() => null);
+    if (uid) { const ort = { pfad, uid }; imapOrte.set(e.kennung, ort); return ort; }
+  }
+  throw new OriginalFehler(404, 'NICHT_GEFUNDEN', 'Mail im Postfach nicht (mehr) gefunden');
+}
+
+/** Blätter einer Bodystructure, die Anhänge sind (mit Dateiname oder disposition=attachment). */
+export function imapAnhaenge(knoten: any): Array<Anhang & { part: string }> {
+  const raus: Array<Anhang & { part: string }> = [];
+  const geh = (n: any) => {
+    if (!n) return;
+    if (Array.isArray(n.childNodes) && n.childNodes.length) { for (const k of n.childNodes) geh(k); return; }
+    const name = n.dispositionParameters?.filename ?? n.parameters?.name;
+    const disp = String(n.disposition ?? '').toLowerCase();
+    if (!name && disp !== 'attachment') return;
+    if (disp === 'inline' && /^image\//i.test(String(n.type ?? ''))) return;   // Logos in der Signatur
+    raus.push({ nr: raus.length + 1, part: String(n.part ?? '1'), name: String(name ?? `anhang-${raus.length + 1}`),
+      typ: String(n.type ?? 'application/octet-stream'), groesse: Number(n.size ?? 0) });
+  };
+  geh(knoten);
+  return raus;
+}
+
+/* Ohne maxBytes: Yahoo liefert bei einer Teilanforderung (BODY.PEEK[n]<0.max>) gekürzte
+   Anhänge (Befund 03.12.2026: 48 KB statt 418 KB). Die Größe wird vorher an der
+   Bodystructure geprüft; hier nur noch nachträglich begrenzt. */
+async function imapTeil(c: ImapFlow, uid: string, part: string, max: number): Promise<Buffer> {
+  const { content } = await c.download(uid, part, { uid: true });
+  const stuecke: Buffer[] = [];
+  let laenge = 0;
+  for await (const s of content) {
+    const b = Buffer.isBuffer(s) ? s : Buffer.from(s);
+    laenge += b.length;
+    if (laenge > max) throw new OriginalFehler(413, 'ZU_GROSS', 'Teil größer als erlaubt');
+    stuecke.push(b);
+  }
+  return Buffer.concat(stuecke);
+}
+
+// ── Dokumente ───────────────────────────────────────────────────────────
+
+function belegPfad(e: ElementStand): string {
+  const i = e.beleg.indexOf(':');
+  return i > 0 ? e.beleg.slice(i + 1) : e.beleg;
+}
+
+async function registerEintrag(quelle: string, kennung: string): Promise<{ id: string; pfad: string } | null> {
+  const datei = path.join(os.homedir(), '.openclaw', 'workspace', 'artifacts', 'personal', 'doc-register', `${quelle}.jsonl`);
+  if (!fs.existsSync(datei)) return null;
+  let treffer: { id: string; pfad: string } | null = null;
+  for (const zeile of fs.readFileSync(datei, 'utf-8').split('\n')) {
+    if (!zeile.includes(kennung)) continue;
+    try { const j = JSON.parse(zeile); if (j.kennung === kennung) treffer = { id: String(j.id), pfad: String(j.pfad) }; } catch { /* Zeile kaputt */ }
+  }
+  return treffer;
+}
+
+async function sharepointLaufwerk(): Promise<string> {
+  const { rows } = await query<{ drive_id: string }>(`SELECT drive_id, count(*) n FROM sharepoint_files
+    WHERE missing_since IS NULL AND site_name <> 'OneDrive' AND drive_name = 'Dokumente' GROUP BY 1 ORDER BY 2 DESC LIMIT 1`);
+  if (!rows[0]) throw new OriginalFehler(503, 'QUELLE', 'SharePoint-Laufwerk unbekannt');
+  return rows[0].drive_id;
+}
+
+async function dateiHolen(e: ElementStand): Promise<OriginalDatei> {
+  const pfad = belegPfad(e);
+  const name = path.basename(pfad) || e.titel;
+  let inhalt: Buffer;
+  if (e.quelle === 'dropbox') {
+    const v = dropboxVollzugang((k) => process.env[k]);
+    if (!v) throw new OriginalFehler(503, 'NICHT_KONFIGURIERT', 'Dropbox nicht konfiguriert');
+    try { inhalt = await v.adapter.downloadFile(pfad); }
+    catch { throw new OriginalFehler(404, 'NICHT_GEFUNDEN', 'Datei in Dropbox nicht (mehr) unter diesem Pfad'); }
+  } else if (e.quelle === 'sharepoint' || e.quelle === 'onedrive') {
+    const basis = e.quelle === 'sharepoint' ? `${GRAPH}/drives/${await sharepointLaufwerk()}` : `${GRAPH}/users/${encodeURIComponent('juergen.bickel@bikolino.com')}/drive`;
+    const reg = await registerEintrag(e.quelle, e.kennung);
+    try {
+      if (!reg) throw new Error('kein Registereintrag');
+      inhalt = await graphBytes(`${basis}/items/${encodeURIComponent(reg.id)}/content`);
+    } catch {
+      /* Datei verschoben oder umbenannt? Dann noch einmal über den Pfad. */
+      inhalt = await graphBytes(`${basis}/root:${pfad.split('/').map(encodeURIComponent).join('/')}:/content`);
+    }
+  } else if (e.quelle === 'icloud') {
+    const wurzel = path.join(os.homedir(), 'icloud-spiegel');
+    const ziel = path.resolve(wurzel, '.' + (pfad.startsWith('/') ? pfad : `/${pfad}`));
+    if (!ziel.startsWith(wurzel + path.sep)) throw new OriginalFehler(400, 'PFAD_UNGUELTIG', 'Pfad außerhalb des Spiegels');
+    if (!fs.existsSync(ziel)) throw new OriginalFehler(404, 'NICHT_GEFUNDEN', 'Datei nicht im iCloud-Spiegel');
+    inhalt = fs.readFileSync(ziel);
+  } else throw new OriginalFehler(400, 'QUELLE_UNBEKANNT', `Quelle ${e.quelle} ohne Dateizugriff`);
+  if (inhalt.length > DATEI_GRENZE) throw new OriginalFehler(413, 'ZU_GROSS', 'Datei größer als 25 MB');
+  return { name, typ: typVon(name), inhalt };
+}
+
+// ── Öffentlich ──────────────────────────────────────────────────────────
+
+export async function originalAnsicht(elementId: string): Promise<OriginalAnsicht> {
+  const e = await element(elementId);
+  const basis = { element: e.kennung, quelle: e.quelle, titel: e.titel };
+  if (e.typ !== 'mail') {
+    const name = path.basename(belegPfad(e)) || e.titel;
+    return { ...basis, art: 'datei', von: e.von, datum: e.datum, anhaenge: [], datei: { name, typ: typVon(name) } };
+  }
+  if (MAIL_GRAPH[e.quelle]) {
+    const postfach = MAIL_GRAPH[e.quelle]();
+    const id = await graphMailId(postfach, String(e.messageId ?? ''));
+    const u = `${GRAPH}/users/${encodeURIComponent(postfach)}/messages/${encodeURIComponent(id)}`;
+    const m = await graphJson(`${u}?$select=subject,from,toRecipients,ccRecipients,receivedDateTime,body`, 'outlook.body-content-type="text"');
+    const a = await graphJson(`${u}/attachments?$select=id,name,contentType,size,isInline`);
+    const anhaenge = (a?.value ?? []).filter((x: any) => !x.isInline && x['@odata.type'] === '#microsoft.graph.fileAttachment')
+      .map((x: any, i: number) => ({ nr: i + 1, name: String(x.name ?? `anhang-${i + 1}`), typ: String(x.contentType ?? typVon(String(x.name ?? ''))), groesse: Number(x.size ?? 0) }));
+    return { ...basis, art: 'mail', von: m?.from?.emailAddress?.address ?? e.von, an: [adressen(m?.toRecipients), adressen(m?.ccRecipients)].filter(Boolean).join(' · cc ')
+      , datum: m?.receivedDateTime ?? e.datum, titel: m?.subject ?? e.titel, text: String(m?.body?.content ?? '').trim().slice(0, 60_000), anhaenge };
+  }
+  if (e.quelle === 'yahoo' || e.quelle === 'gmail') {
+    return mitImap(e.quelle, async (c) => {
+      const ort = await imapFinde(c, e);
+      const sperre = await c.getMailboxLock(ort.pfad, { readOnly: true });
+      try {
+        const m = await c.fetchOne(ort.uid, { uid: true, envelope: true, bodyStructure: true }, { uid: true });
+        if (!m) throw new OriginalFehler(404, 'NICHT_GEFUNDEN', 'Mail nicht gefunden');
+        const teil = textTeil(m.bodyStructure);
+        const roh = teil ? (await imapTeil(c, ort.uid, teil.part, 5_000_000)).toString('utf-8') : '';
+        const an = (m.envelope?.to ?? []).map((x: any) => x.address).filter(Boolean).join(', ');
+        return { ...basis, art: 'mail' as const, von: String(m.envelope?.from?.[0]?.address ?? e.von), an,
+          datum: m.envelope?.date ? new Date(m.envelope.date).toISOString() : e.datum, titel: String(m.envelope?.subject ?? e.titel),
+          text: (teil?.html ? textAusKoerper(roh, 'html') : roh).trim().slice(0, 60_000),
+          anhaenge: imapAnhaenge(m.bodyStructure).map(({ part: _p, ...rest }) => rest) };
+      } finally { sperre.release(); }
+    });
+  }
+  throw new OriginalFehler(400, 'QUELLE_UNBEKANNT', `Quelle ${e.quelle} ohne Mailzugriff`);
+}
+
+/** Datei (Dokument) oder Anhang Nr. `anhang` (ab 1) einer Mail. */
+export async function originalDatei(elementId: string, anhang?: number): Promise<OriginalDatei> {
+  const e = await element(elementId);
+  if (e.typ !== 'mail') return dateiHolen(e);
+  if (!anhang || anhang < 1) throw new OriginalFehler(400, 'ANHANG_FEHLT', 'Anhang-Nummer fehlt');
+  if (MAIL_GRAPH[e.quelle]) {
+    const postfach = MAIL_GRAPH[e.quelle]();
+    const id = await graphMailId(postfach, String(e.messageId ?? ''));
+    const u = `${GRAPH}/users/${encodeURIComponent(postfach)}/messages/${encodeURIComponent(id)}/attachments`;
+    const a = await graphJson(`${u}?$select=id,name,contentType,size,isInline`);
+    const liste = (a?.value ?? []).filter((x: any) => !x.isInline && x['@odata.type'] === '#microsoft.graph.fileAttachment');
+    const x = liste[anhang - 1];
+    if (!x) throw new OriginalFehler(404, 'ANHANG_UNBEKANNT', 'Anhang nicht gefunden');
+    if (Number(x.size ?? 0) > DATEI_GRENZE) throw new OriginalFehler(413, 'ZU_GROSS', 'Anhang größer als 25 MB');
+    const inhalt = await graphBytes(`${u}/${encodeURIComponent(x.id)}/$value`);
+    return { name: String(x.name), typ: String(x.contentType || typVon(String(x.name))), inhalt };
+  }
+  if (e.quelle === 'yahoo' || e.quelle === 'gmail') {
+    return mitImap(e.quelle, async (c) => {
+      const ort = await imapFinde(c, e);
+      const sperre = await c.getMailboxLock(ort.pfad, { readOnly: true });
+      try {
+        const m = await c.fetchOne(ort.uid, { uid: true, bodyStructure: true }, { uid: true });
+        const x = m ? imapAnhaenge(m.bodyStructure)[anhang - 1] : undefined;
+        if (!x) throw new OriginalFehler(404, 'ANHANG_UNBEKANNT', 'Anhang nicht gefunden');
+        if (x.groesse * 0.75 > DATEI_GRENZE) throw new OriginalFehler(413, 'ZU_GROSS', 'Anhang größer als 25 MB');   // Base64-Größe
+        const inhalt = await imapTeil(c, ort.uid, x.part, DATEI_GRENZE);
+        return { name: x.name, typ: x.typ.includes('/') ? x.typ : typVon(x.name), inhalt };
+      } finally { sperre.release(); }
+    });
+  }
+  throw new OriginalFehler(400, 'QUELLE_UNBEKANNT', `Quelle ${e.quelle} ohne Mailzugriff`);
+}
+
+/**
+ * Das Schreiben, auf das der Vorgang antwortet: das jüngste eingegangene Element
+ * (nicht vom Owner gesendet). Bei einem Vorgang aus einem Dokument ist es das Dokument.
+ */
+export function bezugsschreiben<T extends { datum: string; richtung?: string }>(elemente: T[]): T | null {
+  const ein = elemente.filter((e) => e.richtung !== 'gesendet').sort((a, b) => (a.datum < b.datum ? 1 : -1));
+  return ein[0] ?? null;
+}

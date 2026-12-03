@@ -29,6 +29,8 @@ import { schreibeAbbild } from './speicher.js';
 import { auftragAbsender, auftragDateiname, auftragText } from './auftrag.js';
 import { bezuegeVon } from './bezug.js';
 import { vorgeschichte } from './chronik.js';
+import { bezugsschreiben } from './original.js';
+import { DELEGATION_PERSONEN, type Delegation } from './delegation.js';
 import type { ElementStand, Vorgang } from './lauf.js';
 
 export const ENDPOINT_FREIGABE = 'sekretariat.freigabe';
@@ -110,6 +112,8 @@ export interface ListenFilter {
   fristBis?: string;
   minWartetage?: number;
   suche?: string;
+  /** Delegation (Owner 03.12.2026): Person, „alle“ (irgendwem delegiert) oder „keine“. */
+  delegiert?: string;
 }
 
 export interface ListenZeile {
@@ -117,6 +121,7 @@ export interface ListenZeile {
   status: string; vorschlag: string; vorschlagText: string; naechsterSchritt: string;
   frist: string | null; fristAbgelaufen: string | null; wartetage: number; betrag: number | null;
   absender: string | null; schritt: { id: number; art: string; status: string } | null; ansicht: Ansicht;
+  delegiert: Pick<Delegation, 'an' | 'name' | 'seit' | 'benachrichtigt'> | null;
 }
 
 /** In welche Ansicht gehört ein Vorgang? (Eine Zuordnung, damit Zähler und Listen übereinstimmen.) */
@@ -156,6 +161,7 @@ export async function liste(f: ListenFilter = {}, jetzt = new Date()) {
     wartetage: Math.max(0, Math.floor((heute - Date.parse(v.aktualisiert)) / 86_400_000)),
     betrag: betragVon.get(v.kennung) ?? null, absender: v.absender ?? null, schritt: schritt ?? null,
     ansicht: ansichtVon(v.status, v.vorschlag, schritt?.status ?? null),
+    delegiert: (v as any).delegiert ? (({ an, name, seit, benachrichtigt }: Delegation) => ({ an, name, seit, benachrichtigt }))((v as any).delegiert) : null,
   }));
   const zaehler: Record<string, number> = { 'fuer-sie': 0, 'in-arbeit': 0, weitere: 0, kenntnis: 0, ruhend: 0, erledigt: 0, alle: alle.length };
   for (const z of alle) zaehler[z.ansicht]++;
@@ -169,14 +175,18 @@ export async function liste(f: ListenFilter = {}, jetzt = new Date()) {
     && (!f.vorschlag || z.vorschlag === f.vorschlag)
     && (!f.fristBis || (!!(z.frist ?? z.fristAbgelaufen) && (z.frist ?? z.fristAbgelaufen)! <= f.fristBis))
     && (!f.minWartetage || z.wartetage >= f.minWartetage)
-    && (!suche || `${z.kurz ?? ''} ${z.titel} ${z.naechsterSchritt}`.toLowerCase().includes(suche)));
-  gefiltert.sort(dringlichkeit);
+    && (!suche || `${z.kurz ?? ''} ${z.titel} ${z.naechsterSchritt}`.toLowerCase().includes(suche))
+    && (!f.delegiert || (f.delegiert === 'alle' ? !!z.delegiert : f.delegiert === 'keine' ? !z.delegiert : z.delegiert?.an === f.delegiert)));
+  /* Nach Person sortieren, wenn nach Delegation gefiltert wird; innerhalb wie immer nach Dringlichkeit. */
+  gefiltert.sort((a, b) => (f.delegiert && f.delegiert !== 'keine' && a.delegiert?.name !== b.delegiert?.name
+    ? String(a.delegiert?.name ?? '').localeCompare(String(b.delegiert?.name ?? '')) : dringlichkeit(a, b)));
   return {
     ansicht, zaehler, vorgaenge: gefiltert,
     filterwerte: {
       objekte: [...new Set(alle.map((z) => z.objekt).filter(Boolean))].sort(),
       mandanten: [...new Set(alle.map((z) => z.mandant).filter(Boolean))].sort(),
       vorschlaege: Object.entries(VORSCHLAG_TEXT).map(([k, t]) => ({ wert: k, text: t })),
+      personen: Object.entries(DELEGATION_PERSONEN).map(([k, p]) => ({ wert: k, text: p.name, anzahl: alle.filter((z) => z.delegiert?.an === k).length })),
     },
   };
 }
@@ -212,6 +222,7 @@ export async function detail(schluessel: string) {
   const zeitleiste = [
     ...el.rows.map(({ daten: e }) => ({
       zeit: e.datum, typ: 'element' as const, kennung: e.kennung, quelle: e.quelle, titel: e.titel, von: e.von,
+      elementTyp: e.typ, richtung: e.richtung ?? null,
       art: e.bewertung?.art ?? null, vorschlag: e.bewertung?.vorschlag ?? null,
       naechsterSchritt: e.bewertung?.naechsterSchritt ?? null, erwartet: e.bewertung?.erwartet ?? null, bis: e.bewertung?.bis ?? null,
     })),
@@ -220,8 +231,12 @@ export async function detail(schluessel: string) {
       kanal: x.kanal, akteur: x.akteur, text: x.text, auftragNr: x.auftrag_nr,
     })),
   ].sort((a, b) => (a.zeit < b.zeit ? 1 : a.zeit > b.zeit ? -1 : 0));
+  /* Das Schreiben, um das es geht (Owner 03.12.2026): jüngstes eingegangenes Element, zum Öffnen verlinkt. */
+  const schreiben = bezugsschreiben(el.rows.map((r) => r.daten));
   return {
     vorgang: { ...v, vorschlagText: VORSCHLAG_TEXT[v.vorschlag] ?? v.vorschlag, stand: f.updatedAt },
+    schreiben: schreiben ? { kennung: schreiben.kennung, typ: schreiben.typ, quelle: schreiben.quelle, titel: schreiben.titel, von: schreiben.von, datum: schreiben.datum } : null,
+    personen: Object.entries(DELEGATION_PERSONEN).map(([k, p]) => ({ wert: k, text: p.name })),
     schritte: sch.rows.map((s: any) => ({ ...s, erstellt_at: new Date(s.erstellt_at).toISOString(), updated_at: new Date(s.updated_at).toISOString() })),
     zeitleiste, dokumente, bezuege,
   };

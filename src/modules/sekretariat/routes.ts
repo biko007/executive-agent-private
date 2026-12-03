@@ -12,6 +12,9 @@
  *   POST /api/sekretariat/vorgaenge/<k>/schritte/<id>/vorschau
  *   POST /api/sekretariat/vorgaenge/<k>/schritte/<id>/freigeben  Header X-Approval-Token, Body aus der Vorschau
  *   POST /api/sekretariat/vorgaenge/<k>/schritte/<id>/ablehnen   { grund }
+ *   POST /api/sekretariat/vorgaenge/<k>/delegieren               { an: doris|matthias|thomas|null, benachrichtigen? }
+ *   GET  /api/sekretariat/elemente/<id>/original                 Mailtext + Anhänge bzw. Dateiangabe (nur lesend)
+ *   GET  /api/sekretariat/elemente/<id>/datei[?anhang=n]          Datei bzw. Anhang n als Bytes
  *
  * Logik in akte.ts — dieselben Funktionen nutzt später das Sprachgespräch.
  */
@@ -22,6 +25,8 @@ import { aktualisieren, laufStatus } from './aktualisieren.js';
 import { BezugFehler, bezugListe, bezugZuordnen, bezugEntfernen, bezugUmbenennen, bezugZusammenfuehren } from './bezug.js';
 import { chronik, chronikMarkdown } from './chronik.js';
 import { abschlussSetzen } from './abschluss.js';
+import { originalAnsicht, originalDatei } from './original.js';
+import { delegieren, DELEGATION_SCHLUESSEL } from './delegation.js';
 import { log as auditLog } from '../../shared/audit/index.js';
 import { rueckmeldungen, graphEntwurfSuche } from './rueckmeldung.js';
 import { graphGet } from '../../shared/m365/index.js';
@@ -91,6 +96,7 @@ export function registerSekretariatHttpRoutes(api: any) {
             ansicht, objekt: q.get('objekt') || undefined, mandant: q.get('mandant') || undefined, vorschlag: q.get('vorschlag') || undefined,
             fristBis: /^\d{4}-\d{2}-\d{2}$/.test(q.get('frist_bis') ?? '') ? q.get('frist_bis')! : undefined,
             minWartetage: Number(q.get('wartetage')) || undefined, suche: q.get('q')?.slice(0, 80) || undefined,
+            delegiert: ['alle', 'keine', ...DELEGATION_SCHLUESSEL].includes(q.get('delegiert') ?? '') ? q.get('delegiert')! : undefined,
           }));
           return true;
         }
@@ -109,6 +115,19 @@ export function registerSekretariatHttpRoutes(api: any) {
             return true;
           }
           json(res, 200, c);
+          return true;
+        }
+        /* Original eines Elements öffnen (Owner 03.12.2026) — nur lesend aus der Quelle. */
+        const om = pfad.match(/^\/api\/sekretariat\/elemente\/([md]-[0-9a-f]{6,16})\/(original|datei)$/);
+        if (methode === 'GET' && om) {
+          if (om[2] === 'original') { json(res, 200, await originalAnsicht(om[1])); return true; }
+          const d = await originalDatei(om[1], Number(url.searchParams.get('anhang')) || undefined);
+          /* Dateiname nach RFC 5987; Fremdinhalt nie als HTML ausliefern. */
+          const typ = /html|javascript|xml/i.test(d.typ) ? 'application/octet-stream' : d.typ;
+          res.writeHead(200, { 'Content-Type': typ, 'Content-Length': String(d.inhalt.length), 'Cache-Control': 'no-store',
+            'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': 'sandbox',
+            'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(d.name)}` });
+          res.end(d.inhalt);
           return true;
         }
         const dm = pfad.match(new RegExp(`^/api/sekretariat/vorgaenge/${SCHLUESSEL}$`));
@@ -146,6 +165,12 @@ export function registerSekretariatHttpRoutes(api: any) {
           await auditLog({ actor, module: 'sekretariat', action: `bezug.${bam[2]}`, entityType: 'bezug', entityId: bam[1],
             after: bam[2] === 'umbenennen' ? { titel: body?.titel } : { ziel: body?.ziel }, source: 'dashboard' });
           json(res, 200, r);
+          return true;
+        }
+        const dgm = pfad.match(new RegExp(`^/api/sekretariat/vorgaenge/${SCHLUESSEL}/delegieren$`));
+        if (dgm) {
+          const body = await leseKoerper(req);
+          json(res, 200, await delegieren(dgm[1], { an: body?.an ?? null, benachrichtigen: !!body?.benachrichtigen }, actor, u.zustand));
           return true;
         }
         const em = pfad.match(new RegExp(`^/api/sekretariat/vorgaenge/${SCHLUESSEL}/ereignis$`));

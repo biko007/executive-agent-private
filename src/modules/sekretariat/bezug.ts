@@ -219,13 +219,61 @@ const ALLERWELT = new Set(['bestellung', 'vertrag', 'vertraege', 'rechnung', 're
  * Kfz-Versicherung.) Ein KI-Bezug zählt nur, wenn sein Merkmal oder mindestens ein kennzeichnendes
  * Wort seines Titels (≥ 4 Zeichen, kein Allerweltswort) im Text des Vorgangs vorkommt.
  */
-export function belegt(titel: string, merkmale: string[], text: string): boolean {
+export function belegt(titel: string, merkmale: string[], text: string, nurWoerter?: string[]): boolean {
   if (!text) return true;   // ohne Text (Owner-Eingabe) keine Prüfung
   for (const m of merkmale) { const re = merkmalMuster(m); if (re && re.test(text)) return true; }
-  const umlaute = (s: string) => s.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss');
   const t = umlaute(text);
-  const woerter = umlaute(titel).split(/[^a-z0-9]+/).filter((w) => w.length >= 4 && !ALLERWELT.has(w) && !/^\d+$/.test(w));
+  const woerter = nurWoerter ?? titelWoerter(titel);
   return woerter.some((w) => t.includes(w));
+}
+
+const umlaute = (s: string) => s.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss');
+/** Wörter eines Titels, die etwas belegen können (≥ 4 Zeichen, kein Allerweltswort, keine reine Zahl). */
+function titelWoerter(titel: string): string[] {
+  return umlaute(titel).split(/[^a-z0-9]+/).filter((w) => w.length >= 4 && !ALLERWELT.has(w) && !/^\d+$/.test(w));
+}
+
+/**
+ * Kennzeichnende Wörter eines bekannten Bezugs: nur die, die kein anderer aktiver Bezug derselben
+ * Art im Titel trägt. Owner-Befund 03.12.2026: „Eine Diskussion über eine Rechnung zwei Fahrzeugen
+ * zuzuordnen ist nicht richtig.“ Ursache: „Tesla“, „Model“, „Porsche“, „Mercedes“, „Helvetia“ stehen
+ * in mehreren Titeln und belegten damit jedes Fahrzeug bzw. jede Versicherung der Marke. Fahrzeuge
+ * und Kfz-Verträge brauchen darum Kennzeichen, Fahrgestell-/Policennummer oder ein Wort, das nur
+ * sie tragen (etwa „Cranchi“, „Panamera“).
+ */
+const woerterCache = new WeakMap<Map<string, Bezug>, Map<string, number>>();
+export function kennzeichnendeWoerter(b: Pick<Bezug, 'id' | 'art' | 'titel'>, perId: Map<string, Bezug>): string[] {
+  let zaehler = woerterCache.get(perId);
+  if (!zaehler) {
+    zaehler = new Map();
+    for (const x of perId.values()) for (const w of new Set(titelWoerter(x.titel))) zaehler.set(`${x.art}|${w}`, (zaehler.get(`${x.art}|${w}`) ?? 0) + 1);
+    woerterCache.set(perId, zaehler);
+  }
+  const eigen = perId.has(b.id) ? 1 : 0;   // der Bezug selbst zählt einmal mit
+  return [...new Set(titelWoerter(b.titel))].filter((w) => (zaehler!.get(`${b.art}|${w}`) ?? 0) <= eigen);
+}
+
+/** Fahrzeug oder Vertrag eines Fahrzeugs (Kfz-/Bootsversicherung)? */
+export function istFahrzeugNah(b: Bezug, perId: Map<string, Bezug>): boolean {
+  return b.art === 'fahrzeug' || (b.art === 'vertrag' && !!b.oberbezug && perId.get(b.oberbezug)?.art === 'fahrzeug');
+}
+
+/** Merkmale, die einen bekannten Bezug belegen — bei Kfz-Verträgen auch die des Fahrzeugs (Kennzeichen, FIN). */
+export function belegMerkmale(b: Bezug, perId: Map<string, Bezug>): string[] {
+  const ober = b.oberbezug ? perId.get(b.oberbezug) : undefined;
+  return [...(b.merkmale ?? []), ...(ober?.art === 'fahrzeug' ? ober.merkmale ?? [] : [])];
+}
+
+/**
+ * Die KI übernimmt manchmal die Kurzbezeichnung des Vorgangs als Titel („Privat-Abo-ChatGPT“).
+ * Daraus wird ein lesbarer Titel („Abo ChatGPT“): ohne Leerzeichen, mindestens zwei Bindestriche,
+ * führendes „Privat“ bzw. Objektkürzel entfällt.
+ */
+export function titelGlaetten(titel: string): string {
+  if (/[\s.@]/.test(titel) || (titel.match(/-/g) ?? []).length < 2) return titel;   // Domains bleiben, wie sie sind
+  const teile = titel.split('-').filter(Boolean);
+  if (/^(privat|alle|[A-Z]{1,3}\d{1,3})$/i.test(teile[0])) teile.shift();
+  return teile.join(' ');
 }
 
 /** Einen genannten Bezug auf einen bekannten abbilden oder als neuen anlegen. `text` = Text des Vorgangs (Beleg-Prüfung). */
@@ -233,7 +281,7 @@ export function vorschlagAufloesen(p: BezugVorschlag, perId: Map<string, Bezug>,
   mieter: Map<string, string> = new Map(), text = ''): { bezug: string; neu?: Bezug } | null {
   if (!p || !BEZUG_ARTEN.includes(p.art) || !String(p.titel ?? '').trim()) return null;
   /* Die KI übernimmt manchmal das Listenformat „Titel [Merkmal]“ — die Klammer gehört nicht zum Titel. */
-  const titel = String(p.titel).replace(/\s*\[[^\]]*\]\s*$/, '').trim().slice(0, 80);
+  const titel = titelGlaetten(String(p.titel).replace(/\s*\[[^\]]*\]\s*$/, '').trim()).slice(0, 80);
   /* Mieter → Einheit (keine Mieternamen als Bezug) — nur, wenn der Name im Vorgang steht. */
   if (p.art === 'person') {
     const einheit = mieter.get(kern(titel));
@@ -250,7 +298,14 @@ export function vorschlagAufloesen(p: BezugVorschlag, perId: Map<string, Bezug>,
   const ueberMerkmal = merkmal && kern(merkmal).length >= 5 ? perKern.get(`*|${kern(merkmal)}`) : undefined;
   const ueberTitel = perKern.get(`${p.art}|${kern(titel)}`);
   const bekannt = perId.get(ueberMerkmal ?? ueberTitel ?? '');
-  if (bekannt) return belegt(bekannt.titel, bekannt.merkmale, text) ? { bezug: bekannt.id } : null;
+  if (bekannt) {
+    /* Fahrzeuge und Kfz-Verträge streng (nur Kennzeichen/FIN/Police oder ein Wort, das nur sie tragen);
+       Themen und übrige Verträge wie bisher — dort belegt „Heizung“ das Thema „Heizung/Pellets MG24“ zu Recht. */
+    const streng = istFahrzeugNah(bekannt, perId);
+    return belegt(bekannt.titel, streng ? belegMerkmale(bekannt, perId) : bekannt.merkmale, text,
+      /* Kfz-Vertrag: nur Police, Kennzeichen, FIN — der Versicherer versichert oft auch Gebäude (Befund N24/Helvetia). */
+      streng ? (bekannt.art === 'vertrag' ? [] : kennzeichnendeWoerter(bekannt, perId)) : undefined) ? { bezug: bekannt.id } : null;
+  }
   if (!belegt(titel, merkmal ? [merkmal] : [], text)) return null;
   if (p.art === 'fahrzeug') return null;                   // Fahrzeuge nur aus dem Fuhrpark
   const id = bezugId(p.art, merkmal && p.art === 'vertrag' ? `${titel}-${merkmal}` : titel);
