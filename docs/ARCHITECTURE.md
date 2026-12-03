@@ -712,10 +712,11 @@ alle fünf Entscheidungen Ja). Pilot: Antwortentwürfe (Vorschlag c) vollständi
   Elemente von juergen.bickel@ und hans.dampf@ (30 Tage, nur lesend) und ordnet eine Mail **nur über
   den Mailverlauf** zu (eigene Message-ID in den Thread-Kopfzeilen einer Vorgangsmail oder gleiche
   Graph-`conversationId`). Sie wird Element mit `richtung: 'gesendet'` (keine KI). Ist sie jünger als
-  die letzte eingegangene Post und der Vorgang offen/wartet: Status `wartet`, `eigeneAntwort`,
+  die letzte eingegangene Post, der Vorgang offen/wartet und die Mail eine echte Antwort an die Gegenseite
+  (Empfänger = Absender oder Firmen-Domain der eingegangenen Post; keine Weiterleitung, nicht intern): Status `wartet`, `eigeneAntwort`,
   `wartetAuf`; offene Freigabe erlischt (Ereignis `statuswechsel`), `stelleSchritteSicher` legt keine
-  neue an. Neue relevante Post der Gegenseite öffnet ihn wieder (`lauf.ts`). Geprüfte Mail-IDs in
-  `gesendet-geprueft.json`.
+  neue an. Neue relevante Post der Gegenseite öffnet ihn wieder (`lauf.ts`). Terminantworten werden nicht übernommen. Schon als Kopie (Bcc data@) abgelegte eigene Mails werden
+  übernommen. Geprüfte Mail-IDs in `gesendet-geprueft.json`.
 - **Kern-Schnittstelle** `/api/sekretariat/*` (`routes.ts`, Logik `akte.ts`, Bearer; schreibend nur mit
   X-Actor/X-Dashboard-Session-ID vom Proxy): Liste mit Ansichten Für Sie (nur offener Freigabeschritt oder
   Ergebnis prüfen, Owner 03.12.2026) / In Arbeit / Weitere offen / Kenntnis / Ruhend / Erledigt / Alle, Filter und berechneter Dringlichkeit (abgelaufene Frist, Frist, Betrag < 100.000 €,

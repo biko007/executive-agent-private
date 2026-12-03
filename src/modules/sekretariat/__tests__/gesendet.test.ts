@@ -61,6 +61,46 @@ describe('Eigene Antworten → Vorgang', () => {
     expect(ladeSpeicher(z).vorgaenge[0].status).toBe('offen');
   });
 
+  test('schon als Kopie abgelegte eigene Mail (Vorfilter „eigene Mail“, ohne Vorgang) wird übernommen', async () => {
+    const z = tmp();
+    await verarbeite([eingang()], deps(z, ki([bew()])));
+    const { kurzId } = await import('../../mail-register/relevanz.js');
+    const { ladeStand, sichereStand } = await import('../speicher.js');
+    const k = kurzId('<owner-2@bikolino.com>');
+    /* Ausgangslage wie in Produktion: Kopie (Bcc data@) unter der Kennung aus der Message-ID, abgelegt ohne Vorgang. */
+    const s = await ladeStand(z);
+    s.elemente[k] = { kennung: k, typ: 'mail', quelle: 'data', datum: '2026-11-30T17:51:19Z', titel: 'AW: Berlin ruft', von: OWNER,
+      messageId: '<owner-2@bikolino.com>', threadIds: [], status: 'abgelegt', kette: { abgelegt: '2026-11-30T18:07:00Z' }, netz: [],
+      vorfilter: 'eigene Mail', begruendung: 'Vorfilter: eigene Mail', beleg: '<owner-2@bikolino.com>' } as any;
+    await sichereStand(z, s);
+    const r = await eigeneAntworten({ zustand: z, postfaecher: [OWNER],
+      holeGesendet: async () => [gesendet('<owner-2@bikolino.com>', '2026-11-30T17:51:19Z')], holeGespraech: async () => ['<dfb-2@x>'] });
+    expect(r.zugeordnet).toMatchObject([{ element: k, wartet: true }]);
+    const n = ladeSpeicher(z);
+    expect(n.elemente[k]).toMatchObject({ richtung: 'gesendet', quelle: 'data', vorgang: n.vorgaenge[0].kennung });
+    expect(n.vorgaenge[0].elemente).toContain(k);
+    expect(n.vorgaenge[0].status).toBe('wartet');
+  });
+
+  test('Weiterleitung, interne Mail und Terminantwort: kein „wartet“ (Probelauf 03.12.2026)', async () => {
+    const { antwortetGegenseite } = await import('../gesendet.js');
+    const dfb = ['hospitality@dfb.de'];
+    expect(antwortetGegenseite({ betreff: 'AW: Berlin ruft', an: ['hospitality@dfb.de'] }, dfb)).toBe(true);
+    expect(antwortetGegenseite({ betreff: 'AW: Berlin ruft', an: ['tickets@dfb.de'] }, dfb)).toBe(true);        // gleiche Firma
+    expect(antwortetGegenseite({ betreff: 'Fwd: Berlin ruft', an: ['hospitality@dfb.de'] }, dfb)).toBe(false);   // Weiterleitung
+    expect(antwortetGegenseite({ betreff: 'AW: Berlin ruft', an: ['matthias.bauser@bikolino.com'] }, dfb)).toBe(false);  // intern
+    expect(antwortetGegenseite({ betreff: 'Re: x', an: ['freund@gmail.com'] }, ['jemand@gmail.com'])).toBe(false);       // Allerwelt-Domain
+    const z = tmp();
+    await verarbeite([eingang()], deps(z, ki([bew()])));
+    const r = await eigeneAntworten({ zustand: z, postfaecher: [OWNER], holeGespraech: async () => ['<dfb-2@x>'],
+      holeGesendet: async () => [
+        { ...gesendet('<fwd@bikolino.com>', '2026-11-30T18:00:00Z'), betreff: 'Fwd: Berlin ruft', an: ['clatut@gmail.com'] },
+        { ...gesendet('<termin@bikolino.com>', '2026-11-30T18:01:00Z'), betreff: 'Mit Vorbehalt: Pokalfinale' },
+      ] });
+    expect(r.zugeordnet.map((x) => x.wartet)).toEqual([false]);   // Weiterleitung in die Akte, Terminantwort gar nicht
+    expect(ladeSpeicher(z).vorgaenge[0].status).toBe('offen');
+  });
+
   test('ohne Verlauf-Treffer: nichts zugeordnet (kein Raten über den Betreff)', async () => {
     const z = tmp();
     await verarbeite([eingang()], deps(z, ki([bew()])));

@@ -247,7 +247,7 @@ describe('Eigene Antwort aus Gesendete Elemente (Owner 03.12.2026, Befund DFB)',
   test('Freigabe erlischt, Verlauf erhält einen Eintrag, kein neuer Freigabeschritt; Ansicht „Weitere offen“', async () => {
     const s = await sp.ladeStand(u.zustand);
     s.vorgaenge.push(vorgang('v-0000000f', 'Privat-DFB-F', { objekt: null }));
-    s.elemente['e-v-0000000f'] = { ...element('e-v-0000000f', 'v-0000000f'), messageId: '<dfb-2@x>', datum: '2026-11-30T10:07:00.000Z' };
+    s.elemente['e-v-0000000f'] = { ...element('e-v-0000000f', 'v-0000000f'), messageId: '<dfb-2@x>', datum: '2026-11-30T10:07:00.000Z', von: 'hospitality@dfb.de' };
     await sp.sichereStand(u.zustand, s);
     await akte.stelleSchritteSicher();
     expect((await akte.detail('Privat-DFB-F'))!.schritte.filter((x: any) => x.status === 'offen')).toHaveLength(1);

@@ -41,6 +41,25 @@ export interface EigeneMail {
 export interface Zuordnung { vorgang: string; element: string; wartet: boolean; zeit: string; an: string[]; postfach: string }
 
 const norm = (id: string) => String(id || '').trim().toLowerCase();
+/** Terminantworten aus dem Kalender: keine Mail im Sinne des Vorgangs — nicht übernehmen. */
+const TERMINANTWORT = /^\s*(angenommen|abgelehnt|mit vorbehalt|vorläufig|accepted|declined|tentative)\s*:/i;
+/** Weiterleitungen: in die Akte, aber keine Antwort an die Gegenseite. */
+const WEITERLEITUNG = /^\s*(wg|fw|fwd)\s*:/i;
+/** Eigene und Allerwelts-Domains zählen nicht als „Firma der Gegenseite“. */
+const OHNE_DOMAIN = /^(bikolino\.com|gmail\.com|googlemail\.com|yahoo\.[a-z.]+|gmx\.[a-z.]+|web\.de|t-online\.de|outlook\.[a-z.]+|hotmail\.[a-z.]+|icloud\.com|me\.com|proton(mail)?\.[a-z]+|pm\.me)$/i;
+const domain = (a: string) => a.slice(a.lastIndexOf('@') + 1).toLowerCase();
+
+/**
+ * Echte Antwort an die Gegenseite (Owner 03.12.2026, nach Probelauf): keine Weiterleitung, und
+ * mindestens ein Empfänger ist Absender eingegangener Post des Vorgangs oder gehört zu derselben
+ * Firmen-Domain. Interne Mails (Mitarbeiter) und Weiterleitungen an private Adressen zählen nicht.
+ */
+export function antwortetGegenseite(m: Pick<EigeneMail, 'betreff' | 'an'>, eingangVon: string[]): boolean {
+  if (WEITERLEITUNG.test(m.betreff)) return false;
+  const adressen = new Set(eingangVon.map((a) => a.toLowerCase()));
+  const domains = new Set([...adressen].map(domain).filter((d) => d && !OHNE_DOMAIN.test(d)));
+  return m.an.some((a) => adressen.has(a.toLowerCase()) || domains.has(domain(a)));
+}
 
 /** Reine Zuordnung im Speicherstand; ändert `s` und liefert, was geschah. */
 export function ordneEigeneZu(s: Stand, mails: EigeneMail[], zeit: string): Zuordnung[] {
@@ -53,12 +72,17 @@ export function ordneEigeneZu(s: Stand, mails: EigeneMail[], zeit: string): Zuor
   const raus: Zuordnung[] = [];
   for (const m of [...mails].sort((a, b) => a.zeit.localeCompare(b.zeit))) {
     const kennung = kurzId(m.mailId);
-    if (s.elemente[kennung]) continue;
+    /* Dieselbe Mail kann schon als Kopie eingegangen sein (z. B. Bcc an data@) und liegt dann als
+       „eigene Mail“ ohne Vorgang abgelegt — die wird übernommen, nicht übersprungen. */
+    const vorhanden = s.elemente[kennung] as ElementStand | undefined;
+    if (vorhanden && (vorhanden.vorgang || vorhanden.richtung)) continue;
+    if (TERMINANTWORT.test(m.betreff)) continue;
     const treffer = [m.mailId, ...m.gespraech].map(norm).map((id) => vorgangPerId.get(id)).find(Boolean);
     const v = treffer ? s.vorgaenge.find((x) => x.kennung === treffer) : undefined;
     if (!v) continue;
     const el: ElementStand = {
-      kennung, typ: 'mail', quelle: 'm365', datum: m.zeit, titel: m.betreff, von: m.postfach,
+      ...(vorhanden ?? {}),
+      kennung, typ: 'mail', quelle: vorhanden?.quelle ?? 'm365', datum: m.zeit, titel: m.betreff, von: m.postfach,
       messageId: m.mailId, threadIds: m.gespraech, status: 'abgelegt', kette: { abgelegt: zeit }, netz: [],
       vorgang: v.kennung, richtung: 'gesendet',
       begruendung: `Eigene Mail aus ${m.postfach} an ${m.an.join(', ') || '—'} — über den Mailverlauf zugeordnet`,
@@ -67,9 +91,10 @@ export function ordneEigeneZu(s: Stand, mails: EigeneMail[], zeit: string): Zuor
     s.elemente[kennung] = el;
     if (!v.elemente.includes(kennung)) v.elemente.push(kennung);
     vorgangPerId.set(norm(m.mailId), v.kennung);
-    const letzteEingang = v.elemente.map((k) => s.elemente[k] as ElementStand | undefined)
-      .filter((e) => e && e.richtung !== 'gesendet').map((e) => e!.datum).sort().slice(-1)[0] ?? '';
-    const wartet = (v.status === 'offen' || v.status === 'wartet') && m.zeit >= letzteEingang;
+    const eingang = v.elemente.map((k) => s.elemente[k] as ElementStand | undefined).filter((e): e is ElementStand => !!e && e.richtung !== 'gesendet');
+    const letzteEingang = eingang.map((e) => e.datum).sort().slice(-1)[0] ?? '';
+    const wartet = (v.status === 'offen' || v.status === 'wartet') && m.zeit >= letzteEingang
+      && antwortetGegenseite(m, eingang.filter((e) => e.typ === 'mail').map((e) => e.von));
     if (wartet) {
       const tag = new Date(m.zeit).toLocaleDateString('de-DE', { timeZone: 'Europe/Berlin' });
       v.eigeneAntwort = { zeit: m.zeit, element: kennung, postfach: m.postfach, vorherSchritt: v.eigeneAntwort?.vorherSchritt ?? v.naechsterSchritt };
@@ -114,7 +139,8 @@ export async function eigeneAntworten(d: EigeneAntwortenDeps): Promise<{ gepruef
   for (const p of d.postfaecher) {
     for (const m of await d.holeGesendet(p, seit)) {
       const k = kurzId(m.mailId);
-      if (schon.has(k) || s.elemente[k]) continue;
+      const da = s.elemente[k] as ElementStand | undefined;
+      if (schon.has(k) || da?.vorgang || da?.richtung) continue;
       const gespraech = m.konversation ? (await d.holeGespraech(p, m.konversation)).filter((id) => norm(id) !== norm(m.mailId)) : [];
       neu.push({ postfach: m.postfach, id: m.id, mailId: m.mailId, betreff: m.betreff, an: m.an, zeit: m.zeit, gespraech });
       geprueft.push(k);
