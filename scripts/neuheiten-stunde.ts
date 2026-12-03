@@ -52,6 +52,7 @@ import {
   freigabeZeilen as freigabeZeilenVorgaenge,
 } from '../src/modules/sekretariat/index.js';
 import { fristAbgleich, type GesendeteMail } from '../src/modules/sekretariat/fristabgleich.js';
+import { eigeneAntworten } from '../src/modules/sekretariat/gesendet.js';
 import { zuordnungsFragen, vorgaengeSeitVorlauf, VORBRIEFING_DECKEL_USD } from '../src/modules/sekretariat/index.js';
 import { leseZeitplan, tagesplan, faelligerVorlauf, ZEITPLAN_ALT_STUNDEN } from '../src/modules/briefing/index.js';
 import type { VorbriefingStand } from '../src/modules/briefing/index.js';
@@ -445,6 +446,33 @@ async function gesendeteMails(seitIso: string): Promise<GesendeteMail[]> {
   return out;
 }
 
+/** Gesendete Elemente eines Postfachs mit Gesprächskennung (eigene Antworten → Vorgang, Owner 03.12.2026). */
+async function gesendetMitGespraech(postfach: string, seitIso: string) {
+  const out: Array<{ postfach: string; id: string; mailId: string; betreff: string; an: string[]; zeit: string; konversation: string | null }> = [];
+  let url: string | null = `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(postfach)}/mailFolders/sentitems/messages`
+    + `?$select=id,internetMessageId,subject,toRecipients,ccRecipients,sentDateTime,conversationId&$top=100&$orderby=sentDateTime desc`
+    + `&$filter=${encodeURIComponent(`sentDateTime ge ${seitIso}`)}`;
+  for (let seite = 0; url && seite < 10; seite++) {
+    const j: any = await graphGet(env('M365_TENANT_ID'), env('M365_CLIENT_ID'), env('M365_CLIENT_SECRET'), url);
+    for (const m of j?.value ?? []) if (m?.internetMessageId) out.push({
+      postfach, id: m.id, mailId: String(m.internetMessageId), betreff: String(m.subject || ''),
+      an: [...(m.toRecipients ?? []), ...(m.ccRecipients ?? [])].map((r: any) => String(r?.emailAddress?.address || '').toLowerCase()).filter(Boolean),
+      zeit: String(m.sentDateTime || ''), konversation: m.conversationId ? String(m.conversationId) : null,
+    });
+    url = j?.['@odata.nextLink'] ?? null;
+  }
+  return out;
+}
+
+/** Internet-Message-IDs aller Mails eines Gesprächs (alle Ordner des Postfachs). */
+async function gespraechIds(postfach: string, konversation: string): Promise<string[]> {
+  const wert = konversation.replace(/'/g, "''");
+  const j: any = await graphGet(env('M365_TENANT_ID'), env('M365_CLIENT_ID'), env('M365_CLIENT_SECRET'),
+    `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(postfach)}/messages?$select=internetMessageId&$top=50`
+    + `&$filter=${encodeURIComponent(`conversationId eq '${wert}'`)}`);
+  return (j?.value ?? []).map((m: any) => String(m?.internetMessageId || '')).filter(Boolean);
+}
+
 /** Eigener Text einer gesendeten Mail (ohne Zitat), HTML entfernt. */
 async function mailText(m: GesendeteMail): Promise<string> {
   const j: any = await graphGet(env('M365_TENANT_ID'), env('M365_CLIENT_ID'), env('M365_CLIENT_SECRET'),
@@ -639,6 +667,16 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
       ...(vb ? { kostenDeckelUsd: VORBRIEFING_DECKEL_USD } : {}),
       bankVersicherer: /@([a-z0-9.-]*\.)?(ksk-tut\.de|vbsdn\.de|volksbank[a-z-]*\.de|vr-?bank[a-z-]*\.de|dzprivatbank\.com|comdirect\.de|revolut\.com|ubs\.com|gothaer\.(de|info)|allianz\.de|alte-leipziger\.de|standardlife\.de|ruv\.de|helvetia\.(de|ch)|pantaenius\.(de|com)|vohrer\.de|swisslife\.de|nuernberger\.de|debeka\.de|ergo\.de|axa\.de|hdi\.de)$/i,
     });
+
+    /* Eigene Antworten (Owner 03.12.2026): Gesendete Elemente juergen.bickel@ und hans.dampf@
+       über den Mailverlauf den Vorgängen zuordnen; Vorgang wartet dann auf die Gegenseite. */
+    if (!probe && !nachlaufModus) {
+      try {
+        const ea = await eigeneAntworten({ zustand: SEK_ZUSTAND, postfaecher: [OWNER, hansDampfPostfach()].filter((p): p is string => !!p),
+          holeGesendet: gesendetMitGespraech, holeGespraech: gespraechIds, query: (s, p) => query(s, p as any[]), jetzt, log });
+        log(`sekretariat-gesendet: ${ea.geprueft} neue eigene Mail(s) geprüft, ${ea.zugeordnet.length} zugeordnet`);
+      } catch (e: any) { warn(`neuheiten: eigene Antworten nicht zuordenbar: ${String(e?.message ?? e).slice(0, 200)}`); }
+    }
 
     /* Fristen-Abgleich (Owner-Auftrag 30.10.2026): offene Fristen mit Mail-Bezug
        gegen Gesendete Elemente — Treffer erledigt, Folgefrist nur als Vorschlag.

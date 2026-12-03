@@ -55,6 +55,8 @@ export interface ElementStand {
   versuche?: number;
   /** Solange nicht fertig bewertet: das Element selbst, damit ein späterer Lauf es bewerten kann. */
   wartend?: Element;
+  /** Eigene Mail aus Gesendete Elemente (gesendet.ts, Owner 03.12.2026); sonst eingegangen. */
+  richtung?: 'gesendet';
 }
 
 export interface Vorgang {
@@ -79,6 +81,8 @@ export interface Vorgang {
   /** Zuletzt durch neue Post wieder geöffnet (Owner 03.12.2026). */
   wiedereroeffnet?: { zeit: string; element: string; vorherVerweis: string | null };
   wartetAuf?: string;
+  /** Owner hat selbst geantwortet (gesendet.ts); Vorgang wartet auf die Gegenseite. */
+  eigeneAntwort?: { zeit: string; element: string; postfach: string; vorherSchritt: string };
   verweis?: string;
   erstellt: string;
   aktualisiert: string;
@@ -408,6 +412,10 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
     /* Neue relevante Post öffnet auch einen erledigten Vorgang wieder (Owner 03.12.2026, z. B.
        Kündigungsbestätigung) — sonst läge sie still im erledigten Vorgang. Kenntnisnahmen landen
        über den Vorschlag f in „Kenntnis“. Der frühere Abschluss bleibt in `wiedereroeffnet` sichtbar. */
+    /* Eigene Antwort erkannt (gesendet.ts) und jetzt meldet sich die Gegenseite: wieder offen. */
+    if (v.status === 'wartet' && v.eigeneAntwort && b.relevant && e.datum >= v.eigeneAntwort.zeit) {
+      v.status = 'offen'; delete v.eigeneAntwort; delete v.wartetAuf;
+    }
     if (v.status === 'erledigt' && b.relevant) {
       v.wiedereroeffnet = { zeit, element: e.kennung, vorherVerweis: v.verweis ?? null };
       v.status = 'offen';

@@ -1,0 +1,86 @@
+/**
+ * Eigene Antworten aus Gesendete Elemente → Vorgang (Owner 03.12.2026, Befund DFB-Pokalfinale).
+ * Dateispeicher (OPENCLAW_TEST=1 → JSON), keine Datenbank, kein Netz.
+ */
+import { describe, expect, test } from 'bun:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { verarbeite, ladeSpeicher, type Element, type KiClient, type Bewertung } from '../index.js';
+import { eigeneAntworten } from '../gesendet.js';
+import { STANDARD_REGELN } from '../../mail-register/relevanz.js';
+import { STANDARD_DOK_REGELN } from '../../doc-register/relevanz.js';
+
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'sek-ges-'));
+const bew = (t: Partial<Bewertung> = {}): Bewertung => ({
+  relevant: true, begruendung: 'DFB bittet um Rechnungsadresse', objekt: null as any,
+  vorgang: { bestehend: null, titel: 'Privat VIP DFB-Pokalfinale 2027' }, art: 'anfrage',
+  fakten: { betraege: [], nummern: [], fristen: [], zaehlerstaende: [] },
+  erwartet: 'Rechnungsadresse', bis: '2026-12-01', vorschlag: 'c', naechsterSchritt: 'Antwort mit Rechnungsadresse', ...t,
+});
+const ki = (a: Bewertung[]): KiClient => { let i = 0; return (async () => ({ text: JSON.stringify(a[Math.min(i++, a.length - 1)]), tokensEin: 1, tokensAus: 1 })) as any; };
+const eingang = (t: Partial<Element> = {}): Element => ({
+  typ: 'mail', kennung: 'm-dfb00001', quelle: 'm365', datum: '2026-11-30T10:07:00Z', titel: 'AW: Berlin ruft', von: 'hospitality@dfb.de',
+  vonName: 'DFB', text: 'Bitte teilen Sie uns die Rechnungsadresse mit.', messageId: '<dfb-2@x>', threadIds: ['<dfb-1@x>', '<owner-1@bikolino.com>'],
+  ordner: 'Posteingang', kopf: {}, ...t,
+});
+const deps = (zustand: string, k: KiClient, jetzt = '2026-11-30T12:00:00Z') => ({ zustand, regeln: STANDARD_REGELN, dokRegeln: STANDARD_DOK_REGELN, ki: k,
+  kontext: { objekte: [], kontakte: [], fristen: [], vorgaben: [] }, deckelProStunde: null as number | null, jetzt: new Date(jetzt) });
+const OWNER = 'juergen.bickel@bikolino.com';
+const gesendet = (mailId: string, zeit: string, konversation: string | null = 'conv-1') =>
+  ({ postfach: OWNER, id: 'g-' + mailId, mailId, betreff: 'AW: Berlin ruft', an: ['hospitality@dfb.de'], zeit, konversation });
+
+describe('Eigene Antworten → Vorgang', () => {
+  test('über die Gesprächskennung: Element, Vorgang wartet auf die Gegenseite, kein zweites Mal', async () => {
+    const z = tmp();
+    await verarbeite([eingang()], deps(z, ki([bew()])));
+    const d = {
+      zustand: z, postfaecher: [OWNER], jetzt: new Date('2026-12-03T13:00:00Z'),
+      holeGesendet: async () => [gesendet('<owner-2@bikolino.com>', '2026-11-30T17:51:19Z')],
+      holeGespraech: async () => ['<dfb-1@x>', '<owner-1@bikolino.com>', '<dfb-2@x>', '<owner-2@bikolino.com>'],
+    };
+    const r = await eigeneAntworten(d);
+    expect(r.zugeordnet).toHaveLength(1);
+    const s = ladeSpeicher(z);
+    const v = s.vorgaenge[0];
+    expect(v.status).toBe('wartet');
+    expect(v.eigeneAntwort?.vorherSchritt).toBe('Antwort mit Rechnungsadresse');
+    expect(v.wartetAuf).toContain('hospitality@dfb.de');
+    const el = s.elemente[r.zugeordnet[0].element];
+    expect(el).toMatchObject({ richtung: 'gesendet', vorgang: v.kennung, status: 'abgelegt', von: OWNER });
+    expect((await eigeneAntworten(d)).zugeordnet).toHaveLength(0);   // gemerkt, nicht doppelt
+  });
+
+  test('über die Thread-Kopfzeilen einer Mail des Vorgangs, auch ohne Gesprächskennung', async () => {
+    const z = tmp();
+    await verarbeite([eingang()], deps(z, ki([bew()])));
+    const r = await eigeneAntworten({ zustand: z, postfaecher: [OWNER],
+      holeGesendet: async () => [gesendet('<owner-1@bikolino.com>', '2026-11-27T12:09:48Z', null)], holeGespraech: async () => [] });
+    expect(r.zugeordnet).toHaveLength(1);
+    expect(r.zugeordnet[0].wartet).toBe(false);          // älter als die DFB-Mail: Status bleibt offen
+    expect(ladeSpeicher(z).vorgaenge[0].status).toBe('offen');
+  });
+
+  test('ohne Verlauf-Treffer: nichts zugeordnet (kein Raten über den Betreff)', async () => {
+    const z = tmp();
+    await verarbeite([eingang()], deps(z, ki([bew()])));
+    const r = await eigeneAntworten({ zustand: z, postfaecher: [OWNER],
+      holeGesendet: async () => [gesendet('<fremd@bikolino.com>', '2026-12-01T09:00:00Z', 'conv-x')], holeGespraech: async () => ['<fremd@bikolino.com>'] });
+    expect(r.zugeordnet).toHaveLength(0);
+    expect(ladeSpeicher(z).vorgaenge[0].status).toBe('offen');
+  });
+
+  test('antwortet die Gegenseite danach, ist der Vorgang wieder offen', async () => {
+    const z = tmp();
+    await verarbeite([eingang()], deps(z, ki([bew()])));
+    await eigeneAntworten({ zustand: z, postfaecher: [OWNER],
+      holeGesendet: async () => [gesendet('<owner-2@bikolino.com>', '2026-11-30T17:51:19Z')], holeGespraech: async () => ['<dfb-2@x>'] });
+    const v0 = ladeSpeicher(z).vorgaenge[0];
+    await verarbeite([eingang({ kennung: 'm-dfb00003', messageId: '<dfb-3@x>', datum: '2026-12-02T09:00:00Z', threadIds: ['<owner-2@bikolino.com>'] })],
+      deps(z, ki([bew({ vorgang: { bestehend: v0.kennung, titel: 'egal' }, vorschlag: 'f', naechsterSchritt: 'Rechnung folgt' })]), '2026-12-02T10:00:00Z'));
+    const v = ladeSpeicher(z).vorgaenge[0];
+    expect(v.status).toBe('offen');
+    expect(v.eigeneAntwort).toBeUndefined();
+    expect(v.naechsterSchritt).toBe('Rechnung folgt');
+  });
+});

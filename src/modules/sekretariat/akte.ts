@@ -86,6 +86,7 @@ export async function stelleSchritteSicher(): Promise<number> {
   const { rows } = await query<{ id: string; daten: Vorgang }>(
     `SELECT v.id, v.daten FROM sek_vorgaenge v
       WHERE v.status IN ('offen','wartet') AND v.vorschlag = 'c'
+        AND NOT (v.status = 'wartet' AND v.daten ? 'eigeneAntwort')   -- Owner hat selbst geantwortet (gesendet.ts)
         AND NOT EXISTS (SELECT 1 FROM sek_schritte s WHERE s.vorgang = v.id AND s.art = 'freigabe'
                           AND (s.status IN ('offen','uebergeben','pruefen')
                                OR (s.status = 'abgelehnt' AND s.updated_at >= v.updated_at)))`);

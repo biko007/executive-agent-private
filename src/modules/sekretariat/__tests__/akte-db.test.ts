@@ -242,3 +242,29 @@ describe('Rückmeldung aus dem cc-Report', () => {
     expect(r).toEqual({ ergebnisse: 0, abgeschlossen: 0 });
   });
 });
+
+describe('Eigene Antwort aus Gesendete Elemente (Owner 03.12.2026, Befund DFB)', () => {
+  test('Freigabe erlischt, Verlauf erhält einen Eintrag, kein neuer Freigabeschritt; Ansicht „Weitere offen“', async () => {
+    const s = await sp.ladeStand(u.zustand);
+    s.vorgaenge.push(vorgang('v-0000000f', 'Privat-DFB-F', { objekt: null }));
+    s.elemente['e-v-0000000f'] = { ...element('e-v-0000000f', 'v-0000000f'), messageId: '<dfb-2@x>', datum: '2026-11-30T10:07:00.000Z' };
+    await sp.sichereStand(u.zustand, s);
+    await akte.stelleSchritteSicher();
+    expect((await akte.detail('Privat-DFB-F'))!.schritte.filter((x: any) => x.status === 'offen')).toHaveLength(1);
+    const { eigeneAntworten } = await import('../gesendet.js');
+    const r = await eigeneAntworten({
+      zustand: u.zustand, postfaecher: ['juergen.bickel@bikolino.com'], jetzt: u.jetzt, query: (q, p) => db.query(q, p as any[]),
+      holeGesendet: async () => [{ postfach: 'juergen.bickel@bikolino.com', id: 'g1', mailId: '<owner-2@bikolino.com>', betreff: 'AW: Berlin ruft',
+        an: ['hospitality@dfb.de'], zeit: '2026-11-30T17:51:19.000Z', konversation: 'c1' }],
+      holeGespraech: async () => ['<dfb-2@x>', '<owner-2@bikolino.com>'],
+    });
+    expect(r.zugeordnet).toMatchObject([{ vorgang: 'v-0000000f', wartet: true }]);
+    await akte.stelleSchritteSicher();
+    const d = await akte.detail('Privat-DFB-F');
+    expect(d!.vorgang.status).toBe('wartet');
+    expect(d!.schritte.map((x: any) => x.status)).toEqual(['erloschen']);
+    expect(d!.zeitleiste.some((z: any) => z.art === 'statuswechsel' && /Eigene Mail erkannt/.test(z.text) && /Freigabe erloschen/.test(z.text))).toBe(true);
+    expect((await akte.liste({ ansicht: 'weitere' })).vorgaenge.map((v) => v.kurz)).toContain('Privat-DFB-F');
+    expect((await akte.liste({ ansicht: 'fuer-sie' })).vorgaenge.map((v) => v.kurz)).not.toContain('Privat-DFB-F');
+  });
+});

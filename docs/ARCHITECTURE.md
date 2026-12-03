@@ -708,6 +708,14 @@ alle fünf Entscheidungen Ja). Pilot: Antwortentwürfe (Vorschlag c) vollständi
   `scripts/rollback-sekretariat-001.ts` (schreibt erst das Abbild, entfernt dann die Tabellen).
   Ein ruhender Vorgang wird bei neuer Post wieder `offen`, ein erledigter bei neuer relevanter Post
   ebenfalls (Owner 03.12.2026; Feld `wiedereroeffnet` mit Zeit, Element und früherem Verweis) (`lauf.ts`).
+- **Eigene Antworten** (`gesendet.ts`, Owner 03.12.2026): Der Stundenlauf liest die Gesendeten
+  Elemente von juergen.bickel@ und hans.dampf@ (30 Tage, nur lesend) und ordnet eine Mail **nur über
+  den Mailverlauf** zu (eigene Message-ID in den Thread-Kopfzeilen einer Vorgangsmail oder gleiche
+  Graph-`conversationId`). Sie wird Element mit `richtung: 'gesendet'` (keine KI). Ist sie jünger als
+  die letzte eingegangene Post und der Vorgang offen/wartet: Status `wartet`, `eigeneAntwort`,
+  `wartetAuf`; offene Freigabe erlischt (Ereignis `statuswechsel`), `stelleSchritteSicher` legt keine
+  neue an. Neue relevante Post der Gegenseite öffnet ihn wieder (`lauf.ts`). Geprüfte Mail-IDs in
+  `gesendet-geprueft.json`.
 - **Kern-Schnittstelle** `/api/sekretariat/*` (`routes.ts`, Logik `akte.ts`, Bearer; schreibend nur mit
   X-Actor/X-Dashboard-Session-ID vom Proxy): Liste mit Ansichten Für Sie (nur offener Freigabeschritt oder
   Ergebnis prüfen, Owner 03.12.2026) / In Arbeit / Weitere offen / Kenntnis / Ruhend / Erledigt / Alle, Filter und berechneter Dringlichkeit (abgelaufene Frist, Frist, Betrag < 100.000 €,
