@@ -7,8 +7,8 @@
  *   GET    /api/reiseteilnehmer                     Personen und Zuordnungen
  *   PUT    /api/reiseteilnehmer/person/<id>          anlegen oder ändern
  *   DELETE /api/reiseteilnehmer/person/<id>          deaktivieren (kein Löschen)
- *   POST   /api/reiseteilnehmer/person/<id>/passkopie  { base64 } PDF/JPG/PNG ≤ 8 MB
- *   GET    /api/reiseteilnehmer/person/<id>/passkopie  { name, typ, base64 }
+ *   POST   /api/reiseteilnehmer/person/<id>/passkopie|ausweiskopie  { base64 } PDF/JPG/PNG ≤ 8 MB
+ *   GET    /api/reiseteilnehmer/person/<id>/passkopie|ausweiskopie  { name, typ, base64 }
  *   PUT    /api/reiseteilnehmer/reise/<reiseId>      { teilnehmer: [id, …] }
  *
  * Audit: nur Feldnamen, nie Werte (Pass- und Kartennummern).
@@ -54,16 +54,17 @@ export async function behandle(methode: string, pfad: string, req: IncomingMessa
     return { status: 200, daten: person };
   }
 
-  const km = pfad.match(/^\/api\/reiseteilnehmer\/person\/([^/]+)\/passkopie$/);
+  const km = pfad.match(/^\/api\/reiseteilnehmer\/person\/([^/]+)\/(pass|ausweis)kopie$/);
+  const art = (km?.[2] ?? 'pass') as store.KopieArt;
   if (km && methode === 'POST') {
     const k = await leseKoerper(req, 12_000_000);
     const inhalt = Buffer.from(String(k.base64 || ''), 'base64');
-    const r = store.speicherePasskopie(store.pruefeId(km[1]), inhalt);
-    await audit('reiseteilnehmer.passkopie', km[1], { typ: r.typ, bytes: inhalt.length });
+    const r = store.speicherePasskopie(store.pruefeId(km[1]), inhalt, art);
+    await audit(`reiseteilnehmer.${art}kopie`, km[1], { typ: r.typ, bytes: inhalt.length });
     return { status: 200, daten: { ok: true, datei: r.datei } };
   }
   if (km && methode === 'GET') {
-    const d = store.lesePasskopie(store.pruefeId(km[1]));
+    const d = store.lesePasskopie(store.pruefeId(km[1]), art);
     return { status: 200, daten: { name: d.name, typ: d.typ, base64: d.inhalt.toString('base64') } };
   }
 

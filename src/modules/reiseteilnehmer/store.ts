@@ -31,15 +31,17 @@ export function ordner(): string {
 
 export const FELDER = [
   'rufname', 'name_im_pass', 'geburtsdatum', 'staatsangehoerigkeit',
-  'pass_nummer', 'pass_gueltig_bis', 'miles_and_more', 'status', 'email', 'handy', 'notiz',
+  'pass_nummer', 'pass_gueltig_bis', 'ausweis_nummer', 'ausweis_gueltig_bis',
+  'miles_and_more', 'status', 'email', 'handy', 'adresse', 'notiz',
 ] as const;
 export type Feld = typeof FELDER[number];
 
 export interface Person {
   id: string;
   aktiv: boolean;
-  /** Dateiname der Passkopie im Unterordner pass/ — gesetzt nur von speicherePasskopie. */
+  /** Dateinamen der Kopien im Unterordner pass/ — gesetzt nur von speicherePasskopie. */
   pass_kopie?: string | null;
+  ausweis_kopie?: string | null;
   geaendert?: string;
   [feld: string]: unknown;
 }
@@ -57,7 +59,7 @@ export class TeilnehmerFehler extends Error {
 const ID = /^[a-z][a-z0-9-]{1,30}$/;
 const REISE_ID = /^[A-Za-z0-9_-]{1,60}$/;
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
-const DATUMSFELDER: Feld[] = ['geburtsdatum', 'pass_gueltig_bis'];
+const DATUMSFELDER: Feld[] = ['geburtsdatum', 'pass_gueltig_bis', 'ausweis_gueltig_bis'];
 export const PASS_MAX_BYTES = 8 * 1024 * 1024;
 
 function datei(): string { return path.join(ordner(), 'teilnehmer.json.enc'); }
@@ -165,8 +167,14 @@ export function erkenneTyp(b: Buffer): { endung: string; typ: string } | null {
   return null;
 }
 
-/** Passkopie ablegen; der Dateiname entsteht aus dem Kürzel, nie aus Eingaben. */
-export function speicherePasskopie(id: string, inhalt: Buffer): { datei: string; typ: string } {
+/** Reisepass oder Personalausweis (Owner 05.12.2026: Ausweise aus /Austausch (1)/Personalausweise). */
+export type KopieArt = 'pass' | 'ausweis';
+export const KOPIE_ARTEN: readonly KopieArt[] = ['pass', 'ausweis'];
+
+/** Kopie ablegen; der Dateiname entsteht aus Kürzel und Art, nie aus Eingaben. */
+export function speicherePasskopie(id: string, inhalt: Buffer, art: KopieArt = 'pass'): { datei: string; typ: string } {
+  if (!KOPIE_ARTEN.includes(art)) throw new TeilnehmerFehler(400, 'Art der Kopie unbekannt');
+  const feld = art === 'pass' ? 'pass_kopie' : 'ausweis_kopie';
   pruefeId(id);
   if (!inhalt.length) throw new TeilnehmerFehler(400, 'Datei leer');
   if (inhalt.length > PASS_MAX_BYTES) throw new TeilnehmerFehler(413, 'Datei größer als 8 MB');
@@ -176,25 +184,28 @@ export function speicherePasskopie(id: string, inhalt: Buffer): { datei: string;
   const p = r.personen.find((x) => x.id === id);
   if (!p) throw new TeilnehmerFehler(404, 'Person unbekannt');
   sicherstellen();
-  const name = `${id}-pass.${t.endung}.enc`;
-  schreibeAtomar(path.join(passOrdner(), name), verschluessele(inhalt, 'pass:' + id));
+  const name = `${id}-${art}.${t.endung}.enc`;
+  schreibeAtomar(path.join(passOrdner(), name), verschluessele(inhalt, `${art}:${id}`));
   // eine ältere Kopie mit anderer Endung bleibt nicht als Waise liegen
-  if (p.pass_kopie && p.pass_kopie !== name) {
-    const alt = path.join(passOrdner(), path.basename(String(p.pass_kopie)));
+  const bisher = p[feld] as string | null | undefined;
+  if (bisher && bisher !== name) {
+    const alt = path.join(passOrdner(), path.basename(String(bisher)));
     if (alt.startsWith(passOrdner() + path.sep)) fs.rmSync(alt, { force: true });
   }
-  p.pass_kopie = name;
+  p[feld] = name;
   p.geaendert = new Date().toISOString();
   speichere(r);
   return { datei: name, typ: t.typ };
 }
 
-export function lesePasskopie(id: string): { name: string; typ: string; inhalt: Buffer } {
+export function lesePasskopie(id: string, art: KopieArt = 'pass'): { name: string; typ: string; inhalt: Buffer } {
   pruefeId(id);
+  if (!KOPIE_ARTEN.includes(art)) throw new TeilnehmerFehler(400, 'Art der Kopie unbekannt');
   const p = lade().personen.find((x) => x.id === id);
-  if (!p?.pass_kopie) throw new TeilnehmerFehler(404, 'Keine Passkopie');
-  const pfad = path.resolve(passOrdner(), path.basename(String(p.pass_kopie)));
+  const datei = p?.[art === 'pass' ? 'pass_kopie' : 'ausweis_kopie'] as string | null | undefined;
+  if (!datei) throw new TeilnehmerFehler(404, art === 'pass' ? 'Keine Passkopie' : 'Keine Ausweiskopie');
+  const pfad = path.resolve(passOrdner(), path.basename(String(datei)));
   if (!pfad.startsWith(path.resolve(passOrdner()) + path.sep)) throw new TeilnehmerFehler(400, 'Pfad ungültig');
-  const inhalt = entschluessele(fs.readFileSync(pfad), 'pass:' + id);
+  const inhalt = entschluessele(fs.readFileSync(pfad), `${art}:${id}`);
   return { name: path.basename(pfad).replace(/\.enc$/, ''), typ: erkenneTyp(inhalt)?.typ ?? 'application/octet-stream', inhalt };
 }

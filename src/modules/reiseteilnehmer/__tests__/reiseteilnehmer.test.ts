@@ -78,6 +78,12 @@ describe('Register', () => {
     expect(k.typ).toBe('application/pdf');
     expect(k.name).toBe('lea-pass.pdf');
     expect(k.inhalt.equals(PDF)).toBe(true);
+    // Personalausweis als zweite Kopie, eigene Datei und eigene Rolle
+    expect(store.speicherePasskopie('lea', PNG, 'ausweis').datei).toBe('lea-ausweis.png.enc');
+    expect(fs.readdirSync(path.join(tmp, 'pass')).sort()).toEqual(['lea-ausweis.png.enc', 'lea-pass.pdf.enc']);
+    expect(store.lesePasskopie('lea', 'ausweis').inhalt.equals(PNG)).toBe(true);
+    expect(store.lesePasskopie('lea', 'pass').inhalt.equals(PDF)).toBe(true);
+    expect(() => store.speicherePasskopie('lea', PNG, 'boese' as any)).toThrow('Art');
   });
 
   test('Reise-Zuordnung nur mit bekannten Kürzeln; leere Liste entfernt die Reise', () => {
@@ -126,6 +132,11 @@ describe('Routen', () => {
     expect(r.status).toBe(200);
     r = await routes.behandle('GET', '/api/reiseteilnehmer/person/juergen/passkopie', anfrage({}));
     expect((r.daten as any).typ).toBe('image/png');
+    await expect(routes.behandle('GET', '/api/reiseteilnehmer/person/juergen/ausweiskopie', anfrage({}))).rejects.toThrow('Keine Ausweiskopie');
+    r = await routes.behandle('POST', '/api/reiseteilnehmer/person/juergen/ausweiskopie', anfrage({ base64: PDF.toString('base64') }));
+    expect((r.daten as any).datei).toBe('juergen-ausweis.pdf.enc');
+    r = await routes.behandle('GET', '/api/reiseteilnehmer/person/juergen/ausweiskopie', anfrage({}));
+    expect((r.daten as any).typ).toBe('application/pdf');
     r = await routes.behandle('PUT', '/api/reiseteilnehmer/reise/261228-trip-marrakesch', anfrage({ teilnehmer: ['juergen'] }));
     expect((r.daten as any).teilnehmer).toEqual(['juergen']);
     r = await routes.behandle('DELETE', '/api/reiseteilnehmer/person/juergen', anfrage({}));
@@ -137,7 +148,7 @@ describe('Routen', () => {
   test('Audit-Aufrufe enthalten nur Feldnamen, nie Werte', () => {
     const quelle = fs.readFileSync(path.join(import.meta.dir, '..', 'routes.ts'), 'utf-8');
     const aufrufe = [...quelle.matchAll(/await audit\([^;]+;/g)].map((m) => m[0]);
-    expect(aufrufe.length).toBe(4);
+    expect(aufrufe.length).toBe(4);   // aendern, deaktivieren, Kopie (pass|ausweis), reise
     for (const a of aufrufe) expect(a).not.toMatch(/pass_nummer|miles_and_more|geburtsdatum|eingabe|k\.base64|person\b[^.]/);
   });
 });

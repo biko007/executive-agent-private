@@ -849,7 +849,7 @@ liest.
 
 ## 9j. Reiseteilnehmer-Register (reiseteilnehmer, 05.12.2026)
 
-- **Zweck:** je Mitreisendem Name laut Pass, Geburtsdatum, Staatsangehörigkeit, Pass (Nummer, gültig bis, Kopie), Miles & More, E-Mail, Handy; dazu Reise → Teilnehmer.
+- **Zweck:** je Mitreisendem Name laut Pass, Geburtsdatum, Staatsangehörigkeit, Pass und Personalausweis (Nummer, gültig bis, Kopie; seit 05.12.2026 beide), Miles & More, E-Mail, Handy, Adresse; dazu Reise → Teilnehmer. Kopie-Routen `…/passkopie` und `…/ausweiskopie`, Rolle im Chiffrat `pass:<id>` bzw. `ausweis:<id>`.
 - **Ablage:** `artifacts/personal/reiseteilnehmer/teilnehmer.json.enc` und `pass/<kürzel>-pass.<pdf|jpg|png>.enc`, Rechte 600, atomares Schreiben (tmp + rename).
 - **Verschlüsselung (05.12.2026, Owner „go Pass verschlüsseln“):** `krypto.ts`, AES-256-GCM, Format `RTV1|IV|Tag|Chiffrat`, Schlüssel per HKDF (`reiseteilnehmer-v1`) aus `BANKING_ENCRYPTION_KEY` — kein neues Geheimnis, eigener Schlüssel. AAD = Rolle (`register`, `pass:<kürzel>`). Alte Klartextablage wird beim ersten Lesen umgestellt und danach entfernt. Ordner per `REISETEILNEHMER_DIR` überschreibbar (Tests).
 - **Routen** (Bearer `CORE_SERVICE_TOKEN`, Dashboard-Proxy mit Sitzung + CSRF): `GET /api/reiseteilnehmer`, `PUT|DELETE /api/reiseteilnehmer/person/<id>` (DELETE deaktiviert nur), `POST|GET /api/reiseteilnehmer/person/<id>/passkopie` (Base64, ≤ 8 MB, Typ nach Magic Bytes), `PUT /api/reiseteilnehmer/reise/<reiseId>`.
