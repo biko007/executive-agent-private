@@ -37,6 +37,7 @@ import { registerFamilieHttpRoutes, ladeFamilienUebersicht, familieMonatszeilen,
 /* Global Snow Monitor (Owner-Auftrag 30.11.2026): Routen, Boot-Migration, Einschub im Morgenbriefing. */
 import { registerSekretariatHttpRoutes } from "./src/modules/sekretariat/routes.js";
 import { registerSnowHttpRoutes, offeneBriefingZeile as snowBriefingZeile, markiereImMorgenbriefing as snowImMorgenbriefing } from "./src/modules/snow/index.js";
+import { registerReiseteilnehmerHttpRoutes } from "./src/modules/reiseteilnehmer/index.js";
 import { registerPECommands } from "./src/modules/pe/index.js";
 import { registerCalendarCommands, initCalendarCommands, createCalendarEventDirect } from "./src/modules/calendar/index.js";
 import {
@@ -5883,6 +5884,7 @@ export default function (api: any) {
   // Bereich Familie (Owner-Auftrag 29.11.2026): nur lesen, getrennt von den Zahlen des Owners
   registerFamilieHttpRoutes(api);
   registerSnowHttpRoutes(api);
+  registerReiseteilnehmerHttpRoutes(api);   // Reiseteilnehmer-Register (Owner 05.12.2026), nur Dashboard
   registerSekretariatHttpRoutes(api); // Sekretariat-Akte, Dashboard-Reiter (Owner 03.12.2026)
   registerWikiTools(api);
 
