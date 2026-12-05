@@ -9,6 +9,8 @@
  *   * Pfadausbruch über Kürzel oder Reise-ID abgewiesen
  *   * Reise-Zuordnung nur mit bekannten Kürzeln
  *   * Routen: Audit enthält nur Feldnamen, nie Werte
+ *   * Verschlüsselung: keine Klartextdatei, kein Klartextwert auf der Platte, Umstellung
+ *     der Klartextablage, falscher Schlüssel und vertauschte Datei scheitern
  *   * Statisch: kein Modul für Telegram, Briefing, Sekretariat, Neuheiten, Report-Watcher liest das Register
  */
 import { describe, expect, test, beforeEach, afterAll } from 'bun:test';
@@ -19,8 +21,10 @@ import { Readable } from 'node:stream';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'reiseteilnehmer-'));
 process.env.REISETEILNEHMER_DIR = tmp;
+process.env.BANKING_ENCRYPTION_KEY ||= 'a'.repeat(64);
 const store = await import('../store.js');
 const routes = await import('../routes.js');
+const krypto = await import('../krypto.js');
 
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32, 1)]);
 const PDF = Buffer.from('%PDF-1.4\n%test\n');
@@ -38,7 +42,9 @@ describe('Register', () => {
     const r = store.lade();
     expect(r.personen[0].pass_nummer).toBeUndefined();
     expect(r.personen[0].email).toBe('x@example.org');
-    const datei = path.join(tmp, 'teilnehmer.json');
+    const datei = path.join(tmp, 'teilnehmer.json.enc');
+    expect(fs.existsSync(path.join(tmp, 'teilnehmer.json'))).toBe(false);
+    expect(fs.readFileSync(datei).includes(Buffer.from('x@example.org'))).toBe(false);
     expect((fs.statSync(datei).mode & 0o777).toString(8)).toBe('600');
     expect(fs.readdirSync(tmp).filter((f) => f.includes('.tmp-'))).toEqual([]);
   });
@@ -61,11 +67,17 @@ describe('Register', () => {
     expect(() => store.speicherePasskopie('lea', Buffer.from('<html>'))).toThrow('PDF, JPG oder PNG');
     expect(() => store.speicherePasskopie('lea', Buffer.alloc(store.PASS_MAX_BYTES + 1, 0x25))).toThrow('8 MB');
     expect(() => store.speicherePasskopie('fremd', PNG)).toThrow('unbekannt');
-    expect(store.speicherePasskopie('lea', PNG).datei).toBe('lea-pass.png');
-    expect(store.speicherePasskopie('lea', PDF).datei).toBe('lea-pass.pdf');
-    expect(fs.readdirSync(path.join(tmp, 'pass')).sort()).toEqual(['lea-pass.pdf']);
-    expect((fs.statSync(path.join(tmp, 'pass', 'lea-pass.pdf')).mode & 0o777).toString(8)).toBe('600');
-    expect(store.lesePasskopie('lea').typ).toBe('application/pdf');
+    expect(store.speicherePasskopie('lea', PNG).datei).toBe('lea-pass.png.enc');
+    expect(store.speicherePasskopie('lea', PDF).datei).toBe('lea-pass.pdf.enc');
+    expect(fs.readdirSync(path.join(tmp, 'pass')).sort()).toEqual(['lea-pass.pdf.enc']);
+    const roh = fs.readFileSync(path.join(tmp, 'pass', 'lea-pass.pdf.enc'));
+    expect(krypto.istVerschluesselt(roh)).toBe(true);
+    expect(roh.includes(Buffer.from('%PDF-'))).toBe(false);
+    expect((fs.statSync(path.join(tmp, 'pass', 'lea-pass.pdf.enc')).mode & 0o777).toString(8)).toBe('600');
+    const k = store.lesePasskopie('lea');
+    expect(k.typ).toBe('application/pdf');
+    expect(k.name).toBe('lea-pass.pdf');
+    expect(k.inhalt.equals(PDF)).toBe(true);
   });
 
   test('Reise-Zuordnung nur mit bekannten Kürzeln; leere Liste entfernt die Reise', () => {
@@ -74,6 +86,35 @@ describe('Register', () => {
     expect(store.setzeReise('261228-trip-marrakesch', ['juergen', 'juergen'])).toEqual(['juergen']);
     store.setzeReise('261228-trip-marrakesch', []);
     expect(store.lade().reisen['261228-trip-marrakesch']).toBeUndefined();
+  });
+});
+
+describe('Verschlüsselung', () => {
+  test('Klartextablage wird beim ersten Lesen umgestellt, Klartext danach entfernt', () => {
+    fs.mkdirSync(path.join(tmp, 'pass'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'pass', 'olivia-pass.png'), PNG);
+    fs.writeFileSync(path.join(tmp, 'teilnehmer.json'), JSON.stringify({ personen: [{ id: 'olivia', aktiv: true, rufname: 'Olivia', pass_nummer: 'C9TEST123', pass_kopie: 'olivia-pass.png' }], reisen: { r1: ['olivia'] } }));
+    const r = store.lade();
+    expect(r.personen[0].pass_nummer).toBe('C9TEST123');
+    expect(r.personen[0].pass_kopie).toBe('olivia-pass.png.enc');
+    expect(r.reisen.r1).toEqual(['olivia']);
+    expect(fs.existsSync(path.join(tmp, 'teilnehmer.json'))).toBe(false);
+    expect(fs.readdirSync(path.join(tmp, 'pass'))).toEqual(['olivia-pass.png.enc']);
+    expect(store.lesePasskopie('olivia').inhalt.equals(PNG)).toBe(true);
+    expect(fs.readFileSync(path.join(tmp, 'teilnehmer.json.enc')).includes(Buffer.from('C9TEST123'))).toBe(false);
+  });
+
+  test('falscher Schlüssel und vertauschte Rolle scheitern, fehlender Schlüssel ebenso', () => {
+    const c = krypto.verschluessele(Buffer.from('geheim'), 'pass:lea');
+    expect(krypto.entschluessele(c, 'pass:lea').toString()).toBe('geheim');
+    expect(() => krypto.entschluessele(c, 'pass:olivia')).toThrow('Entschlüsseln');
+    const alt = process.env.BANKING_ENCRYPTION_KEY;
+    process.env.BANKING_ENCRYPTION_KEY = 'b'.repeat(64);
+    try { expect(() => krypto.entschluessele(c, 'pass:lea')).toThrow('Entschlüsseln'); }
+    finally { process.env.BANKING_ENCRYPTION_KEY = alt; }
+    delete process.env.BANKING_ENCRYPTION_KEY;
+    try { expect(() => krypto.verschluessele(Buffer.from('x'), 'r')).toThrow('Schlüssel'); }
+    finally { process.env.BANKING_ENCRYPTION_KEY = alt; }
   });
 });
 

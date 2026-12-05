@@ -11,10 +11,16 @@
  * Dateirechte 600, und werden nur über die Dashboard-Routen gelesen.
  * Kein Modul für Telegram, Briefing, Sekretariat oder KI liest dieses
  * Verzeichnis (Test „nie extern“).
+ *
+ * Seit 05.12.2026 (Owner „go Pass verschlüsseln“) liegen Register und
+ * Passkopien nur verschlüsselt auf der Platte (krypto.ts): teilnehmer.json.enc
+ * und pass/<kürzel>-pass.<endung>.enc. Eine alte Klartextdatei wird beim
+ * ersten Lesen verschlüsselt und danach entfernt.
  */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { verschluessele, entschluessele } from './krypto.js';
 
 export const STANDARD_ORDNER = path.join(os.homedir(), '.openclaw/workspace/artifacts/personal/reiseteilnehmer');
 
@@ -54,7 +60,16 @@ const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const DATUMSFELDER: Feld[] = ['geburtsdatum', 'pass_gueltig_bis'];
 export const PASS_MAX_BYTES = 8 * 1024 * 1024;
 
-function datei(): string { return path.join(ordner(), 'teilnehmer.json'); }
+function datei(): string { return path.join(ordner(), 'teilnehmer.json.enc'); }
+function klartextDatei(): string { return path.join(ordner(), 'teilnehmer.json'); }
+
+/** Atomar schreiben: erst Nachbardatei, dann rename — nie eine halbe Datei. */
+function schreibeAtomar(ziel: string, inhalt: Buffer): void {
+  const tmp = `${ziel}.tmp-${process.pid}`;
+  fs.writeFileSync(tmp, inhalt, { mode: 0o600 });
+  fs.renameSync(tmp, ziel);
+  fs.chmodSync(ziel, 0o600);
+}
 function passOrdner(): string { return path.join(ordner(), 'pass'); }
 
 function sicherstellen(): void {
@@ -63,7 +78,8 @@ function sicherstellen(): void {
 
 export function lade(): Register {
   try {
-    const roh = JSON.parse(fs.readFileSync(datei(), 'utf-8'));
+    if (!fs.existsSync(datei()) && fs.existsSync(klartextDatei())) umstellen();
+    const roh = JSON.parse(entschluessele(fs.readFileSync(datei()), 'register').toString('utf-8'));
     return { personen: Array.isArray(roh.personen) ? roh.personen : [], reisen: roh.reisen && typeof roh.reisen === 'object' ? roh.reisen : {} };
   } catch (e: any) {
     if (e?.code === 'ENOENT') return { personen: [], reisen: {} };
@@ -71,14 +87,26 @@ export function lade(): Register {
   }
 }
 
-/** Atomar schreiben: erst Nachbardatei, dann rename — nie eine halbe Datei. */
 function speichere(r: Register): void {
   sicherstellen();
-  const ziel = datei();
-  const tmp = `${ziel}.tmp-${process.pid}`;
-  fs.writeFileSync(tmp, JSON.stringify(r, null, 2), { mode: 0o600 });
-  fs.renameSync(tmp, ziel);
-  fs.chmodSync(ziel, 0o600);
+  schreibeAtomar(datei(), verschluessele(Buffer.from(JSON.stringify(r, null, 2), 'utf-8'), 'register'));
+}
+
+/* Einmalige Umstellung der Klartextablage vom 05.12.2026 (vor der Verschlüsselung):
+   Register und vorhandene Passkopien verschlüsseln, Klartext erst danach entfernen. */
+function umstellen(): void {
+  sicherstellen();
+  const r = JSON.parse(fs.readFileSync(klartextDatei(), 'utf-8')) as Register;
+  for (const p of r.personen || []) {
+    if (!p.pass_kopie || String(p.pass_kopie).endsWith('.enc')) continue;
+    const alt = path.join(passOrdner(), path.basename(String(p.pass_kopie)));
+    if (!fs.existsSync(alt)) { p.pass_kopie = null; continue; }
+    schreibeAtomar(alt + '.enc', verschluessele(fs.readFileSync(alt), 'pass:' + p.id));
+    fs.rmSync(alt);
+    p.pass_kopie = path.basename(alt) + '.enc';
+  }
+  speichere({ personen: r.personen || [], reisen: r.reisen || {} });
+  fs.rmSync(klartextDatei());
 }
 
 export function pruefeId(id: string): string {
@@ -148,11 +176,8 @@ export function speicherePasskopie(id: string, inhalt: Buffer): { datei: string;
   const p = r.personen.find((x) => x.id === id);
   if (!p) throw new TeilnehmerFehler(404, 'Person unbekannt');
   sicherstellen();
-  const name = `${id}-pass.${t.endung}`;
-  const ziel = path.join(passOrdner(), name);
-  const tmp = `${ziel}.tmp-${process.pid}`;
-  fs.writeFileSync(tmp, inhalt, { mode: 0o600 });
-  fs.renameSync(tmp, ziel);
+  const name = `${id}-pass.${t.endung}.enc`;
+  schreibeAtomar(path.join(passOrdner(), name), verschluessele(inhalt, 'pass:' + id));
   // eine ältere Kopie mit anderer Endung bleibt nicht als Waise liegen
   if (p.pass_kopie && p.pass_kopie !== name) {
     const alt = path.join(passOrdner(), path.basename(String(p.pass_kopie)));
@@ -170,6 +195,6 @@ export function lesePasskopie(id: string): { name: string; typ: string; inhalt: 
   if (!p?.pass_kopie) throw new TeilnehmerFehler(404, 'Keine Passkopie');
   const pfad = path.resolve(passOrdner(), path.basename(String(p.pass_kopie)));
   if (!pfad.startsWith(path.resolve(passOrdner()) + path.sep)) throw new TeilnehmerFehler(400, 'Pfad ungültig');
-  const inhalt = fs.readFileSync(pfad);
-  return { name: path.basename(pfad), typ: erkenneTyp(inhalt)?.typ ?? 'application/octet-stream', inhalt };
+  const inhalt = entschluessele(fs.readFileSync(pfad), 'pass:' + id);
+  return { name: path.basename(pfad).replace(/\.enc$/, ''), typ: erkenneTyp(inhalt)?.typ ?? 'application/octet-stream', inhalt };
 }

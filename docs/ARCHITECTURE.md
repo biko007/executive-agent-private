@@ -850,7 +850,8 @@ liest.
 ## 9j. Reiseteilnehmer-Register (reiseteilnehmer, 05.12.2026)
 
 - **Zweck:** je Mitreisendem Name laut Pass, Geburtsdatum, Staatsangehörigkeit, Pass (Nummer, gültig bis, Kopie), Miles & More, E-Mail, Handy; dazu Reise → Teilnehmer.
-- **Ablage:** `artifacts/personal/reiseteilnehmer/teilnehmer.json` und `pass/<kürzel>-pass.<pdf|jpg|png>`, Rechte 600, atomares Schreiben (tmp + rename). Ordner per `REISETEILNEHMER_DIR` überschreibbar (Tests).
+- **Ablage:** `artifacts/personal/reiseteilnehmer/teilnehmer.json.enc` und `pass/<kürzel>-pass.<pdf|jpg|png>.enc`, Rechte 600, atomares Schreiben (tmp + rename).
+- **Verschlüsselung (05.12.2026, Owner „go Pass verschlüsseln“):** `krypto.ts`, AES-256-GCM, Format `RTV1|IV|Tag|Chiffrat`, Schlüssel per HKDF (`reiseteilnehmer-v1`) aus `BANKING_ENCRYPTION_KEY` — kein neues Geheimnis, eigener Schlüssel. AAD = Rolle (`register`, `pass:<kürzel>`). Alte Klartextablage wird beim ersten Lesen umgestellt und danach entfernt. Ordner per `REISETEILNEHMER_DIR` überschreibbar (Tests).
 - **Routen** (Bearer `CORE_SERVICE_TOKEN`, Dashboard-Proxy mit Sitzung + CSRF): `GET /api/reiseteilnehmer`, `PUT|DELETE /api/reiseteilnehmer/person/<id>` (DELETE deaktiviert nur), `POST|GET /api/reiseteilnehmer/person/<id>/passkopie` (Base64, ≤ 8 MB, Typ nach Magic Bytes), `PUT /api/reiseteilnehmer/reise/<reiseId>`.
 - **Audit:** `reiseteilnehmer.aendern|deaktivieren|passkopie|reise`, nur Feldnamen bzw. Kürzel, nie Werte.
 - **Grenzen:** kein anderes Modul liest die Ablage (statischer Test); kein Telegram, Briefing, Report, Dropbox, KI. Das Reise-Format (`reise-import`, 9d) verbietet Pass- und Kartennummern unverändert.
