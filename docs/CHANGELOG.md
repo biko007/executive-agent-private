@@ -4,6 +4,19 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 2026-12-06 — Leerlauf-Wächter erkennt Sekretariat-Reports (REVIEW, C7)
+
+Der Wächter der Prompt-Inbox ordnete Reports nur über den Dateinamen zu (`report-<kennung>-…`).
+Sekretariat-Aufträge (`…-sekretariat-<Kurz>.txt`) bekommen frei benannte Reports, tragen aber im
+Kopfblock `auftrag: <Kennung>`. Folge: Jeder Sekretariat-Auftrag galt als offen, der Wächter tippte
+am 06.12.2026 längst erledigte Aufträge als „weiter mit …“ ein (Owner: „ich stosse das nicht an“).
+Neu: Beginnt die Auftragsdatei mit `Sekretariat-Auftrag <Kennung>`, gilt sie als erledigt, sobald
+ein nach der Übergabe geschriebener Report genau diese Kennung im Kopfblock nennt
+(`offeneAuftraege` → `sekretariatAuftragsId`, `kopfNenntAuftrag`). Tests inkl. Negativfälle in
+`prompt-inbox/__tests__/warteschlange.test.ts`.
+
+---
+
 ## 2026-12-01 — Global Snow Monitor (Owner-Auftrag 30.11.2026)
 
 Neues Modul `src/modules/snow` mit Timer `snow-lauf` (05:15/17:15 Berlin): weltweite Beobachtung von 107 Skigebieten

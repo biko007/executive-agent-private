@@ -244,11 +244,58 @@ export function offeneAuftraege(opts: {
        Sitzung; ein Stups in bikosoc wäre dort falsch. */
     if (opts.routing && regelFuer(datei, opts.routing)) continue;
 
-    if (!hatReport(berichte, kennung)) {
-      offen.push({ datei, kennung, uebergabe: new Date(st.mtimeMs) });
-    }
+    if (hatReport(berichte, kennung)) continue;
+    /* Sekretariat-Aufträge (ab 03.12.2026): Der Report trägt frei gewählte
+       Namen („report-sekretariat-wgv-nachlass-…"), aber im Kopfblock die Zeile
+       `auftrag: <Kennung>`. Ohne diesen Abgleich galt jeder Sekretariat-Auftrag
+       als offen, und der Wächter tippte am 06.12.2026 längst erledigte Aufträge
+       erneut als „weiter mit …" ein. */
+    const sekId = sekretariatAuftragsId(path.join(opts.doneDir, datei));
+    if (sekId && kopfNenntAuftrag(opts.reportDir, berichte, sekId, st.mtimeMs)) continue;
+    offen.push({ datei, kennung, uebergabe: new Date(st.mtimeMs) });
   }
   return offen.sort((a, b) => a.uebergabe.getTime() - b.uebergabe.getTime());
+}
+
+/** Auftragskennung aus der ersten Zeile „Sekretariat-Auftrag <Kennung>", sonst null. */
+export function sekretariatAuftragsId(dateiPfad: string): string | null {
+  let kopf = '';
+  try {
+    const fd = fs.openSync(dateiPfad, 'r');
+    try {
+      const puffer = Buffer.alloc(512);
+      const n = fs.readSync(fd, puffer, 0, puffer.length, 0);
+      kopf = puffer.subarray(0, n).toString('utf-8');
+    } finally { fs.closeSync(fd); }
+  } catch { return null; }
+  const m = kopf.match(/^Sekretariat-Auftrag\s+(\S+)/);
+  return m ? m[1] : null;
+}
+
+/**
+ * Nennt ein Report, der nach der Übergabe entstand, den Auftrag im Kopfblock
+ * (`auftrag: <Kennung>`)? Gelesen werden nur die ersten 4 KB jüngerer Reports.
+ */
+export function kopfNenntAuftrag(
+  reportDir: string, berichte: string[], auftragsId: string, nichtVorMs: number,
+): boolean {
+  const zeile = new RegExp(`^auftrag:\\s*"?${auftragsId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"?\\s*$`, 'm');
+  for (const b of berichte) {
+    const p = path.join(reportDir, b);
+    try {
+      if (fs.statSync(p).mtimeMs < nichtVorMs) continue;
+      const fd = fs.openSync(p, 'r');
+      let kopf = '';
+      try {
+        const puffer = Buffer.alloc(4096);
+        const n = fs.readSync(fd, puffer, 0, puffer.length, 0);
+        kopf = puffer.subarray(0, n).toString('utf-8');
+      } finally { fs.closeSync(fd); }
+      const ende = kopf.indexOf('\n---', 3);
+      if (zeile.test(ende > 0 ? kopf.slice(0, ende) : kopf)) return true;
+    } catch { /* verschwundener Report — überspringen */ }
+  }
+  return false;
 }
 
 /** Zustellzeit des jüngsten abgelegten Auftrags, oder null bei leerem Ordner. */

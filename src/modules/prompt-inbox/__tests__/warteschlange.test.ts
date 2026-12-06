@@ -818,3 +818,69 @@ describe('leerlaufWaechter — Tatsachenweg zur Armierung', () => {
     expect(meldungen[0]).toContain('aus-dem-protokoll');
   });
 });
+
+// Sekretariat-Aufträge (06.12.2026): Report frei benannt, Zuordnung über `auftrag:` im Kopfblock.
+describe('offeneAuftraege – Sekretariat über Kopfzeile auftrag:', () => {
+  const DATEI = '2026-12-03T17-55-10-425Z-20261203-1755-sekretariat-Privat-NachlassKlausBickel-WGV.txt';
+  const ID = 'Privat-NachlassKlausBickel-WGV-s16-12ede6ca';
+  const JETZT = new Date('2026-12-04T10:00:00Z');
+  function aufbau(inhalt = `Sekretariat-Auftrag ${ID}\nFreigegeben …\n`) {
+    const homeDir = tempHome();
+    const doneDir = path.join(homeDir, 'inbox', 'done');
+    const reportDir = path.join(homeDir, 'bikosoc-spec');
+    fs.mkdirSync(doneDir, { recursive: true });
+    fs.mkdirSync(reportDir, { recursive: true });
+    const p = path.join(doneDir, DATEI);
+    fs.writeFileSync(p, inhalt);
+    const uebergabe = new Date('2026-12-03T17:55:10Z');
+    fs.utimesSync(p, uebergabe, uebergabe);
+    return { doneDir, reportDir };
+  }
+  function report(reportDir: string, name: string, text: string, zeit = new Date('2026-12-03T18:15:00Z')) {
+    const p = path.join(reportDir, name);
+    fs.writeFileSync(p, text);
+    fs.utimesSync(p, zeit, zeit);
+  }
+
+  it('gilt als erledigt, wenn ein späterer Report den Auftrag im Kopfblock nennt', () => {
+    const { doneDir, reportDir } = aufbau();
+    report(reportDir, 'report-sekretariat-wgv-nachlass-20261203-1915.md',
+      `---\ntitel: x\nstatus: aktion\nauftrag: ${ID}\nvorgang: v-c73f22eb\n---\n# Bericht\n`);
+    expect(offeneAuftraege({ doneDir, reportDir, now: JETZT })).toHaveLength(0);
+  });
+
+  it('bleibt offen ohne passenden Report', () => {
+    const { doneDir, reportDir } = aufbau();
+    report(reportDir, 'report-sekretariat-anderes-20261203-1915.md',
+      `---\ntitel: x\nauftrag: Anderer-Vorgang-s1-aaaaaaaa\n---\n`);
+    expect(offeneAuftraege({ doneDir, reportDir, now: JETZT }).map(o => o.kennung))
+      .toEqual(['sekretariat-Privat-NachlassKlausBickel-WGV']);
+  });
+
+  it('Negativ: Nennung nur im Fließtext zählt nicht', () => {
+    const { doneDir, reportDir } = aufbau();
+    report(reportDir, 'report-sekretariat-wgv-20261203-1915.md',
+      `---\ntitel: x\n---\nauftrag: ${ID}\n`);
+    expect(offeneAuftraege({ doneDir, reportDir, now: JETZT })).toHaveLength(1);
+  });
+
+  it('Negativ: Report älter als die Übergabe zählt nicht', () => {
+    const { doneDir, reportDir } = aufbau();
+    report(reportDir, 'report-sekretariat-wgv-20261203-1000.md',
+      `---\nauftrag: ${ID}\n---\n`, new Date('2026-12-03T10:00:00Z'));
+    expect(offeneAuftraege({ doneDir, reportDir, now: JETZT })).toHaveLength(1);
+  });
+
+  it('Negativ: Präfix einer längeren Kennung zählt nicht', () => {
+    const { doneDir, reportDir } = aufbau();
+    report(reportDir, 'report-sekretariat-wgv-20261203-1915.md',
+      `---\nauftrag: ${ID}-nachtrag\n---\n`);
+    expect(offeneAuftraege({ doneDir, reportDir, now: JETZT })).toHaveLength(1);
+  });
+
+  it('Negativ: Datei ohne Kopfzeile „Sekretariat-Auftrag" wird nicht über auftrag: abgeglichen', () => {
+    const { doneDir, reportDir } = aufbau(`Bitte erledige ${ID}\n`);
+    report(reportDir, 'report-sekretariat-wgv-20261203-1915.md', `---\nauftrag: ${ID}\n---\n`);
+    expect(offeneAuftraege({ doneDir, reportDir, now: JETZT })).toHaveLength(1);
+  });
+});
