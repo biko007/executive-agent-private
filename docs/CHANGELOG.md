@@ -4,6 +4,19 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 2026-12-07 — Sekretariat: neue Themen erst ab zwei Vorgängen
+
+Die KI legte zu fast jedem Beleg ein eigenes Thema an (32 von 37 Themen automatisch, viele mit
+einem Vorgang, z. B. „Bestellung computeruniverse 6007412724“). Owner: übergeordnete Themen wie
+„Jagd“ statt Kleinteiligem. Neu: `bezuegeAbgleichen` legt ein neues Thema der Automatik erst an,
+wenn mindestens zwei Vorgänge es nennen (`MIN_VORGAENGE_NEUES_THEMA`); der Stundenlauf geht über
+alle Vorgänge, also entsteht es von selbst beim zweiten. Bestehende Themen und Owner-Zuordnungen
+unverändert. Der KI-Auftrag verlangt übergeordnete Themen, nie Beleg- oder Bestellnummern. Der
+Nachzug (`vorschlaegeEintragen`) legt keine neuen Themen mehr an. Bestandsthemen bleiben, bis der
+Owner einer Bereinigung zustimmt.
+
+---
+
 ## 2026-12-06 — Leerlauf-Wächter erkennt Sekretariat-Reports (REVIEW, C7)
 
 Der Wächter der Prompt-Inbox ordnete Reports nur über den Dateinamen zu (`report-<kennung>-…`).

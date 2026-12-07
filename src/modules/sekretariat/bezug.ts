@@ -337,6 +337,9 @@ export async function ladeMieter(q: Abfrage = q0): Promise<Map<string, string>> 
   return m;
 }
 
+/** Neue Themen der Automatik erst ab so vielen Vorgängen (Owner 07.12.2026). */
+export const MIN_VORGAENGE_NEUES_THEMA = 2;
+
 /**
  * Bezüge für Vorgänge erkennen und eintragen (nur hinzufügen, nie entfernen). Läuft im
  * Stundenlauf über alle Vorgänge — billig (keine KI), idempotent; vom Owner Entferntes bleibt weg.
@@ -352,9 +355,19 @@ export async function bezuegeAbgleichen(opt: { quelle?: 'regel' | 'nachzug'; nur
   const elemente = new Map(el.map((r) => [r.daten.kennung, r.daten]));
   let zuordnungen = 0;
   let neueBezuege = 0;
-  for (const { daten: v } of vs) {
-    const treffer = erkenne(v, (v.elemente ?? []).map((k) => elemente.get(k)).filter((e): e is ElementStand => !!e), bekannt, mieter);
+  const alleTreffer = vs.map(({ daten: v }) => ({ v, treffer: erkenne(v, (v.elemente ?? []).map((k) => elemente.get(k)).filter((e): e is ElementStand => !!e), bekannt, mieter) }));
+  /* Owner 07.12.2026: Ein neues Thema legt die Automatik erst an, wenn es mindestens zwei Vorgänge
+     nennen — Einzelthemen wie „Bestellung … 6007412724“ sind Belegnummern, keine Themen. Der Abgleich
+     läuft stündlich über alle Vorgänge, deshalb entsteht das Thema von selbst, sobald der zweite kommt.
+     Bestehende Themen und alles, was der Owner zuordnet, sind davon nicht berührt. */
+  const themaNennungen = new Map<string, Set<string>>();
+  for (const { v, treffer } of alleTreffer) {
+    for (const t of treffer) if (t.neu?.art === 'thema') (themaNennungen.get(t.neu.id) ?? themaNennungen.set(t.neu.id, new Set()).get(t.neu.id)!).add(v.kennung);
+  }
+  const themaReif = (id: string) => (themaNennungen.get(id)?.size ?? 0) >= MIN_VORGAENGE_NEUES_THEMA;
+  for (const { v, treffer } of alleTreffer) {
     for (const t of treffer) {
+      if (t.neu?.art === 'thema' && !bekannt.some((b) => b.id === t.neu!.id) && !themaReif(t.neu.id)) continue;
       if (t.neu) {
         const r = await query(`INSERT INTO sek_bezuege (id, art, titel, merkmale, quelle) VALUES ($1,$2,$3,$4,'auto') ON CONFLICT (id) DO NOTHING`,
           [t.neu.id, t.neu.art, t.neu.titel, t.neu.merkmale]);
@@ -497,6 +510,8 @@ export async function vorschlaegeEintragen(kennung: string, vorschlaege: BezugVo
   for (const p of vorschlaege) {
     const r = vorschlagAufloesen(p, perId, perKern, mieter, text);
     if (!r) continue;
+    /* Einzelvorgang: hier entsteht kein neues Thema (Regel „ab zwei Vorgängen“ prüft der Stundenabgleich). */
+    if (r.neu?.art === 'thema') continue;
     if (r.neu) {
       const ins = await query(`INSERT INTO sek_bezuege (id, art, titel, merkmale, quelle) VALUES ($1,$2,$3,$4,'auto') ON CONFLICT (id) DO NOTHING`,
         [r.neu.id, r.neu.art, r.neu.titel, r.neu.merkmale]);

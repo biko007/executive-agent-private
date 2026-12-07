@@ -142,6 +142,6 @@ export const SCHEMA_TEXT = `{
   "bis": "YYYY-MM-DD | null",
   "vorschlag": "a | b | c | d | e | f",
   "naechsterSchritt": "konkret: bei c der Antworttext in Stichpunkten, bei a Objekt/Kostenart/Betrag, bei d Datum und Quelle",
-  "bezuege": [ { "art": "einheit | fahrzeug | vertrag | firma | person | thema", "titel": "bekannter Bezug: genau der Titel aus der Bezugsliste; neu: kurz, z. B. „Vodafone Kabel L19“, „Steuererklärung 2025“, „DFB-Pokalfinale 2027“", "merkmal": "Kennzeichen, Vertrags-/Kunden-/Policennummer | null" } ],
+  "bezuege": [ { "art": "einheit | fahrzeug | vertrag | firma | person | thema", "titel": "bekannter Bezug: genau der Titel aus der Bezugsliste; neu: kurz, z. B. Vertrag „Vodafone Kabel L19“; Thema nur übergeordnet und wiederkehrend, z. B. „Jagd“, „Buchhaltung“, „Steuererklärung 2025“ – nie eine Bestell-, Rechnungs- oder Belegnummer als Thema", "merkmal": "Kennzeichen, Vertrags-/Kunden-/Policennummer | null" } ],
   "absender": "nur bei c/e: A (Jürgen Bickel: Behörde, Vertrag/Kündigung, Anwalt, Bank, Vermögen, Familie, persönliche Beziehung, Mieter) | B (Hans Dampf, Agent: Routine – Belege nachfordern, Termine, Rückfragen bei Dienstleistern/Shops, Erinnerungen an Mitarbeiter, Statusabfragen) | null"
 }`;

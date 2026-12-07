@@ -114,7 +114,7 @@ export function systemBloecke(k: Kontext): string[] {
     '## Owner-Vorgaben',
     ...k.vorgaben.map((v) => `- ${v}`),
     '',
-    '## Bekannte Bezüge (Feld „bezuege“: alles, woran der Vorgang hängt, außer Objekt und Absenderfirma — Fahrzeug, Vertrag, Einheit, Person, Thema; bekannte mit genau diesem Titel, sonst neu; Mieter nie als Person, sondern als Einheit)',
+    '## Bekannte Bezüge (Feld „bezuege“: alles, woran der Vorgang hängt, außer Objekt und Absenderfirma — Fahrzeug, Vertrag, Einheit, Person, Thema; bekannte mit genau diesem Titel, sonst neu; Mieter nie als Person, sondern als Einheit; Thema: bekanntes Thema bevorzugen, neue nur übergeordnet wie „Jagd“, nie für einen einzelnen Beleg)',
     ...(k.bezuege?.length ? k.bezuege.slice(0, 400).map((b) => `- ${b}`) : ['- noch keine']),
   ].join('\n');
   const vorgaenge = [

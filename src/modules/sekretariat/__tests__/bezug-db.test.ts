@@ -193,3 +193,43 @@ describe('Titel aus der Bezugsliste', () => {
       new Map([[b.id, b]]), perKern, new Map(), 'Genehmigung Soleleitungen ZZ5')).toEqual({ bezug: b.id });
   });
 });
+
+/* Owner 07.12.2026: neues Thema der Automatik erst ab zwei Vorgängen. */
+describe('Neue Themen erst ab zwei Vorgängen', () => {
+  const anlegen = async (id: string, titel: string, thema: string) => {
+    const v = vorgang(id, { titel });
+    const e = element(`e-${id}`, id, { titel, bewertung: { art: 'information', vorschlag: 'f', naechsterSchritt: 'x',
+      fakten: { betraege: [], nummern: [], fristen: [], zaehlerstaende: [] }, bezuege: [{ art: 'thema', titel: thema, merkmal: null }] } });
+    await db.query(`INSERT INTO sek_vorgaenge (id, kurz, status, daten, erstellt_at) VALUES ($1,$2,'offen',$3::jsonb, now())`, [id, v.kurz, JSON.stringify(v)]);
+    await db.query(`INSERT INTO sek_elemente (id, vorgang, status, daten) VALUES ($1,$2,'vorschlag',$3::jsonb)`, [e.kennung, id, JSON.stringify(e)]);
+  };
+  const themaDa = async (id: string) => (await db.query(`SELECT 1 FROM sek_bezuege WHERE id = $1`, [id])).rows.length === 1;
+
+  test('Einzelnennung legt kein Thema an; zweiter Vorgang legt es an und ordnet beide zu', async () => {
+    expect(bz.MIN_VORGAENGE_NEUES_THEMA).toBe(2);
+    await anlegen('v-00000101', 'Jagd Bronnen Pachtrechnung', 'Jagd');
+    await anlegen('v-00000102', 'Bestellung computeruniverse 6007412724', 'Bestellung computeruniverse 6007412724');
+    await bz.bezuegeAbgleichen();
+    expect(await themaDa('thema:jagd')).toBe(false);
+    expect(await themaDa('thema:bestellung-computeruniverse-6007412724')).toBe(false);
+    expect(await zuordnung('v-00000101')).not.toContain('thema:jagd');
+
+    await anlegen('v-00000103', 'Jagd Revierwelt Abo Verlängerung', 'Jagd');
+    await bz.bezuegeAbgleichen();
+    expect(await themaDa('thema:jagd')).toBe(true);
+    expect(await zuordnung('v-00000101')).toContain('thema:jagd');
+    expect(await zuordnung('v-00000103')).toContain('thema:jagd');
+    expect(await themaDa('thema:bestellung-computeruniverse-6007412724')).toBe(false);
+  });
+
+  test('Owner legt ein Thema selbst an: sofort da, auch mit nur einem Vorgang', async () => {
+    await bz.bezugZuordnen('v-00000102', { art: 'thema', titel: 'Computer' }, 'owner');
+    expect(await zuordnung('v-00000102')).toContain('thema:computer');
+  });
+
+  test('Bestehendes Thema ordnet die Automatik weiter schon beim ersten Vorgang zu', async () => {
+    await anlegen('v-00000104', 'Jagd Wildschadenmeldung', 'Jagd');
+    await bz.bezuegeAbgleichen();
+    expect(await zuordnung('v-00000104')).toContain('thema:jagd');
+  });
+});
