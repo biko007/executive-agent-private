@@ -74,7 +74,8 @@ export interface KostenZeile {
   anteil_nenner: number | null;
   anteil_prozent: number | null;
   betrag: number;
-  belege: { rechnungsnummer: string | null; betrag: number; link_code: string | null }[];
+  /** herkunft: 'ki' = Kostenart von der KI (Belegautomatik), 'pruefen' = KI unsicher, nicht umlagefähig gebucht */
+  belege: { rechnungsnummer: string | null; betrag: number; link_code: string | null; herkunft?: 'ki' | 'pruefen' }[];
 }
 
 export interface EinheitAbrechnung {
@@ -219,7 +220,7 @@ export async function abrechnungAnsicht(
       ORDER BY read_at`, [zaehler.map(z => z.id), von, bis]);
 
   const { rows: buchungen } = await dbQuery<any>(
-    `SELECT eb.id, eb.invoice_number, eb.amount_gross, eb.cost_category_id
+    `SELECT eb.id, eb.invoice_number, eb.amount_gross, eb.cost_category_id, eb.notes
        FROM expense_bookings eb
       WHERE eb.property_id = $1 AND eb.archived_at IS NULL`, [objekt.id]);
   const buchungNachId = new Map(buchungen.map(b => [b.id, b]));
@@ -262,6 +263,9 @@ export async function abrechnungAnsicht(
             rechnungsnummer: b.invoice_number,
             betrag: parseFloat(b.amount_gross),
             link_code: b.invoice_number ? belegCode.get(b.invoice_number) || null : null,
+            // Marke der Belegautomatik in den Notizen (belegautomatik.ts buchen())
+            herkunft: /Kostenart prüfen \(KI/.test(b.notes ?? '') ? 'pruefen' as const
+              : /Kostenart KI\./.test(b.notes ?? '') ? 'ki' as const : undefined,
           }));
         return {
           kostenart: art?.code || 'heizung_warmwasser',

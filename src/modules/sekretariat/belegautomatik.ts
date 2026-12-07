@@ -27,6 +27,10 @@
  * Audit-Protokoll und lässt sich zurücknehmen (`rueckgaengig`: archiviert, löscht nicht).
  * Den Abschluss der NK-Abrechnung macht weiterhin der Owner.
  */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { query, getClient } from '../../shared/db/index.js';
 import * as audit from '../../shared/audit/index.js';
 import { graphToken } from '../../shared/m365/index.js';
@@ -34,6 +38,8 @@ import { ladeRegeln, verwirf, bestaetige, type AusgabenRegel } from '../assets/i
 import { upsertSingleFileAfterUpload } from '../sharepoint/index.js';
 import { originalAnsicht, originalDatei } from './original.js';
 import { aendereVorgang } from './speicher.js';
+import { kostenUsd, type KiClient } from './ki.js';
+import { maskiere } from '../mail-register/relevanz.js';
 import type { ElementStand, Vorgang } from './lauf.js';
 
 /** Obergrenze je Rechnung (Owner-Plan 07.12.2026); darüber bleibt es eine Frage an den Owner. */
@@ -181,6 +187,119 @@ export function kostenartBestimmen(
   return { kostenart: art, umlagefaehig: umlage === 'true', lieferant: name, grundlage: `${passend.length} frühere Buchungen ${name}` };
 }
 
+/* ── KI-Kostenart (Owner-Freigabe „KI-Kostenart ok“, 07.12.2026) ─────────────────
+ *
+ * Reichen Regel und Historie nicht, liest die KI den ganzen Rechnungstext und teilt den Betrag auf
+ * Kostenarten auf (Jahresabrechnungen nach ihren Zeilen, wie bisher von Hand). Die Antwort wird
+ * nicht geglaubt, sondern geprüft: bekannte Kostenarten, gültige Zeiträume, Summe der Positionen
+ * = Bruttobetrag. Instandhaltung, Modernisierung, Verwaltung u. ä. sind nach BetrKV nie umlagefähig —
+ * das setzt der Code, nicht die KI. Ist die KI unsicher, wird nicht umlagefähig gebucht und als
+ * „Kostenart prüfen“ markiert: Im Zweifel landet nichts bei den Mietern.
+ */
+
+/** Nach § 1 Abs. 2 BetrKV keine Betriebskosten — unabhängig davon, was die KI meint. */
+export const NIE_UMLAGEFAEHIG = new Set(['instandhaltung', 'modernisierung', 'verwaltung', 'schuldzinsen', 'afa', 'leerstand']);
+/** Höchstens so viele KI-Aufrufe je Stundenlauf (Kosten); der Rest folgt im nächsten Lauf. */
+export const KI_JE_LAUF = 20;
+
+export interface Position { kostenart: string; umlagefaehig: boolean; betrag: number; von: string; bis: string; grund?: string }
+export interface KiAntwort {
+  rechnung: boolean; lieferant: string; rechnungsnummer: string; rechnungsdatum: string; brutto: number;
+  positionen: Position[]; sicher: boolean; hinweis: string;
+}
+
+export function kiSystem(kategorien: Array<{ code: string; name: string }>): string {
+  return [
+    'Du ordnest eine Eingangsrechnung für ein vermietetes Objekt von Jürgen Bickel den Kostenarten zu.',
+    'Kostenarten (Code: Bezeichnung):',
+    ...kategorien.map((k) => `- ${k.code}: ${k.name}`),
+    'Regeln:',
+    '- Betriebskosten nach BetrKV sind umlagefähig; Reparatur/Instandhaltung, Modernisierung, Verwaltung sind es nie.',
+    '- Wartung (Heizung, Aufzug, Brandschutz) ist umlagefähig; der Austausch defekter Teile ist Instandhaltung.',
+    '- Jahres-/Verbrauchsabrechnung: je Kostenart eine Position mit den BRUTTO-Kosten des Abrechnungszeitraums (nicht Nachzahlung, nicht Abschläge, kein Guthaben); brutto = Summe der Positionen.',
+    '- Normale Rechnung: brutto = Rechnungsbetrag; von/bis = Leistungszeitraum oder Leistungsdatum (sonst Rechnungsdatum).',
+    '- Gutschrift, Mahnung, Angebot, Abrechnung an Mieter, Einspeisevergütung oder keine Kostenrechnung: rechnung=false.',
+    '- sicher=false, wenn die Zuordnung zur Kostenart oder zum Objekt nicht klar aus dem Text folgt.',
+    '- Enthält das Dokument mehrere Rechnungen (verschiedene Rechnungsnummern): rechnung=false, hinweis „mehrere Rechnungen“.',
+    '- hinweis höchstens 25 Wörter, grund höchstens 10 Wörter.',
+    'Antworte ausschließlich mit dem JSON-Objekt, ohne Vorrede, ohne Herleitung, ohne Markdown: {"rechnung":bool,"lieferant":"…","rechnungsnummer":"…","rechnungsdatum":"JJJJ-MM-TT","brutto":Zahl,',
+    '"positionen":[{"kostenart":"code","umlagefaehig":bool,"betrag":Zahl,"von":"JJJJ-MM-TT","bis":"JJJJ-MM-TT","grund":"kurz"}],"sicher":bool,"hinweis":"ein Satz"}',
+  ].join('\n');
+}
+
+const ISO = /^20\d\d-[01]\d-[0-3]\d$/;
+const tage = (von: string, bis: string) => (Date.parse(bis) - Date.parse(von)) / 86_400_000;
+
+/**
+ * Das JSON-Objekt aus der Antwort: Trotz Anweisung stellt das Modell bei langen Belegen manchmal eine
+ * Herleitung voran (Befund Trockenlauf 07.12.2026, 16 von 37). Genommen wird der letzte ```json-Block,
+ * sonst der Text von der ersten „{“ bis zur letzten „}“. Ist die Antwort abgeschnitten, scheitert JSON.parse.
+ */
+export function jsonAus(roh: string): string {
+  const bloecke = [...roh.matchAll(/```(?:json)?\s*([\s\S]*?)```/g)];
+  if (bloecke.length) return bloecke[bloecke.length - 1][1].trim();
+  const a = roh.indexOf('{');
+  const e = roh.lastIndexOf('}');
+  return a >= 0 && e > a ? roh.slice(a, e + 1) : roh;
+}
+
+/** Prüft die KI-Antwort deterministisch; bei Fehlern ein Grund statt einer Buchung. */
+export function kiAntwortPruefen(roh: string, codes: Set<string>): { antwort: KiAntwort } | { grund: string } {
+  let a: any;
+  try { a = JSON.parse(jsonAus(roh)); } catch { return { grund: 'KI-Antwort nicht lesbar' }; }
+  if (!a || a.rechnung !== true) return { grund: `laut KI keine Kostenrechnung${a?.hinweis ? `: ${String(a.hinweis).slice(0, 120)}` : ''}` };
+  const brutto = Math.round(Number(a.brutto) * 100) / 100;
+  if (!(brutto > 0)) return { grund: 'Bruttobetrag nicht lesbar' };
+  if (brutto >= AUTO_GRENZE) return { grund: `Betrag ${brutto.toFixed(2)} € über der Grenze von ${AUTO_GRENZE} €` };
+  const nr = String(a.rechnungsnummer ?? '').trim();
+  if (nrNorm(nr).length < 3) return { grund: 'Rechnungsnummer nicht lesbar' };
+  if (!ISO.test(String(a.rechnungsdatum ?? ''))) return { grund: 'Rechnungsdatum nicht lesbar' };
+  if (!Array.isArray(a.positionen) || !a.positionen.length || a.positionen.length > 8) return { grund: 'keine gültigen Positionen' };
+  const positionen: Position[] = [];
+  for (const x of a.positionen) {
+    const betrag = Math.round(Number(x.betrag) * 100) / 100;
+    if (!codes.has(x.kostenart)) return { grund: `unbekannte Kostenart „${String(x.kostenart).slice(0, 30)}“` };
+    if (!(betrag > 0)) return { grund: 'Position ohne positiven Betrag' };
+    if (!ISO.test(String(x.von)) || !ISO.test(String(x.bis)) || tage(x.von, x.bis) < 0 || tage(x.von, x.bis) > 400) return { grund: 'Leistungszeitraum ungültig' };
+    positionen.push({ kostenart: x.kostenart, umlagefaehig: x.umlagefaehig === true && !NIE_UMLAGEFAEHIG.has(x.kostenart), betrag, von: x.von, bis: x.bis, grund: String(x.grund ?? '').slice(0, 120) });
+  }
+  const summe = Math.round(positionen.reduce((s, x) => s + x.betrag, 0) * 100) / 100;
+  if (Math.abs(summe - brutto) > 0.02) return { grund: `Positionen (${summe.toFixed(2)} €) ergeben nicht den Bruttobetrag (${brutto.toFixed(2)} €)` };
+  const sicher = a.sicher === true;
+  // Unsicher: nicht umlagefähig buchen — im Zweifel nichts zu Lasten der Mieter (Owner 07.12.2026).
+  if (!sicher) for (const x of positionen) x.umlagefaehig = false;
+  return { antwort: { rechnung: true, lieferant: String(a.lieferant ?? '').slice(0, 120) || 'unbekannt', rechnungsnummer: nr.slice(0, 60),
+    rechnungsdatum: a.rechnungsdatum, brutto, positionen, sicher, hinweis: String(a.hinweis ?? '').slice(0, 200) } };
+}
+
+/** PDF-Text über pdftotext (wie doc-register); leer, wenn es keine Textebene gibt. */
+function pdfText(pdf: Buffer, seiten = 6): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'beleg-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'b.pdf'), pdf);
+    const r = spawnSync('pdftotext', ['-f', '1', '-l', String(seiten), '-layout', '-q', path.join(dir, 'b.pdf'), '-'], { timeout: 20_000, encoding: 'utf-8' });
+    return r.error ? '' : String(r.stdout ?? '');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+export type TextLesen = (e: ElementStand) => Promise<string>;
+
+/** Volltext eines Belegs: PDF-Text, bei Mail Mailtext plus der eine PDF-Anhang. Nur lesend aus der Quelle. */
+export const belegText: TextLesen = async (e) => {
+  if (e.typ === 'mail') {
+    const a = await originalAnsicht(e.kennung);
+    let t = a.text ?? '';
+    const pdfs = a.anhaenge.filter((x) => /\.pdf$/i.test(x.name));
+    if (pdfs.length === 1) {
+      const d = await originalDatei(e.kennung, pdfs[0].nr);
+      t += `\n\n--- Anhang ${d.name} ---\n${pdfText(d.inhalt)}`;
+    }
+    return t;
+  }
+  const d = await originalDatei(e.kennung);
+  return /\.pdf$/i.test(d.name) ? pdfText(d.inhalt) : '';
+};
+
 /* ── Prüfung eines Belegs gegen die Datenbank ───────────────────────────────── */
 
 export interface Pruefung {
@@ -191,16 +310,24 @@ export interface Pruefung {
   ergebnis: 'buchen' | 'bereits-gebucht' | 'offen' | 'nicht-betroffen';
   grund: string;
   buchung?: {
-    property_id: number; cost_category_id: number; kostenart: string; umlagefaehig: boolean;
-    lieferant: string; nr: string; datum: string; betrag: number; grundlage: string;
+    property_id: number; lieferant: string; nr: string; datum: string; betrag: number; grundlage: string;
+    /** KI hat die Kostenart bestimmt; `pruefen`: KI war unsicher (nicht umlagefähig gebucht). */
+    ki: boolean; pruefen: boolean;
+    positionen: Array<Position & { cost_category_id: number }>;
   };
   vorhandeneBuchung?: number;
   bankvorschlag?: number;
+  /** KI aufgerufen (für Kostendeckel und Kostenprotokoll) */
+  kiKosten?: number;
 }
 
 const EIGENE_ABSENDER = /^(juergen\.bickel|data|rechnung|hans\.dampf|matthias\.bauser|doris\.[a-z]+)@bikolino\.com$/i;
+/** Ausschlüsse, bei denen auch die KI nicht weiterhilft: Das ist keine Kostenrechnung an das Objekt. */
+const HARTER_AUSSCHLUSS = /Gutschrift|Nebenkostenabrechnung an Mieter|Ausgangsrechnung|Mahnung|Angebot/;
 
-export async function pruefeBeleg(e: ElementStand, regeln: AusgabenRegel[]): Promise<Pruefung> {
+export interface KiZugang { ki: KiClient; textLesen?: TextLesen }
+
+export async function pruefeBeleg(e: ElementStand, regeln: AusgabenRegel[], kiZugang?: KiZugang): Promise<Pruefung> {
   const b = e.bewertung;
   const objekt = String(b?.objekt ?? '').toLowerCase() || null;
   const basis: Pruefung = { element: e.kennung, vorgang: e.vorgang ?? null, objekt, titel: e.titel, ergebnis: 'nicht-betroffen', grund: '' };
@@ -209,64 +336,142 @@ export async function pruefeBeleg(e: ElementStand, regeln: AusgabenRegel[]): Pro
 
   const { rows: prop } = await query<{ id: number }>('SELECT id FROM properties WHERE code = $1', [objekt]);
   if (!prop[0]) return offen(`Objekt ${objekt.toUpperCase()} nicht in den Stammdaten`);
+  const propertyId = prop[0].id;
 
   const text = `${e.titel} ${e.beleg} ${EIGENE_ABSENDER.test(e.von) ? '' : e.von}`;
   const nr = rechnungsnummerAus(b.fakten?.nummern ?? [], e.titel);
 
   // Doppelbuchung zuerst: Eine weitergeleitete Mail zur schon gebuchten Rechnung ist erledigt, auch ohne Betrag.
   if (nr) {
-    const { rows } = await query<{ id: number }>(
-      `SELECT id FROM expense_bookings WHERE archived_at IS NULL AND property_id = $1
-          AND regexp_replace(lower(coalesce(invoice_number, '')), '[^a-z0-9]', '', 'g') = $2 LIMIT 1`,
-      [prop[0].id, nrNorm(nr)]);
-    if (rows[0]) return { ...basis, ergebnis: 'bereits-gebucht', grund: `Rechnung ${nr} ist bereits gebucht`, vorhandeneBuchung: rows[0].id };
+    const schon = await buchungMitNummer(propertyId, nr);
+    if (schon) return { ...basis, ergebnis: 'bereits-gebucht', grund: `Rechnung ${nr} ist bereits gebucht`, vorhandeneBuchung: schon };
   }
 
   // Die Bezeichnungen der Beträge zählen nur für die Jahresabrechnung („abzüglich Abschläge“, „Guthaben“).
   const aus = ausschlussGrund(`${e.titel} ${e.beleg}`, (b.fakten?.betraege ?? []).map((x) => x.bezeichnung));
-  if (aus) return offen(aus);
-  const betrag = bruttoAus(b.fakten?.betraege ?? []);
-  if (betrag == null) return offen('Bruttobetrag nicht eindeutig');
-  if (betrag <= 0) return offen('Betrag ≤ 0 (Gutschrift?)');
-  if (betrag >= AUTO_GRENZE) return offen(`Betrag ${betrag.toFixed(2)} € über der Grenze von ${AUTO_GRENZE} €`);
-  if (!nr) return offen('Rechnungsnummer nicht eindeutig');
-  const datum = rechnungsdatumAus(e);
-  if (!datum) return offen('Rechnungsdatum fehlt');
+  if (aus && HARTER_AUSSCHLUSS.test(aus)) return offen(aus);
 
   const { rows: hist } = await query<FruehereBuchung>(
     `SELECT b.vendor_name AS lieferant, c.code AS kostenart, b.umlagefaehig
        FROM expense_bookings b JOIN cost_categories c ON c.id = b.cost_category_id
-      WHERE b.archived_at IS NULL AND b.property_id = $1 AND b.vendor_name IS NOT NULL`, [prop[0].id]);
-  const k = kostenartBestimmen(text, objekt, betrag, datum, regeln, hist);
-  if ('grund' in k) return offen(k.grund);
+      WHERE b.archived_at IS NULL AND b.property_id = $1 AND b.vendor_name IS NOT NULL`, [propertyId]);
 
-  const { rows: kat } = await query<{ id: number }>('SELECT id FROM cost_categories WHERE code = $1', [k.kostenart]);
-  if (!kat[0]) return offen(`Kostenart ${k.kostenart} unbekannt`);
+  /* 1. Fester Weg: Regel oder einheitliche Historie. */
+  let grundFest = aus;
+  if (!grundFest) {
+    const betrag = bruttoAus(b.fakten?.betraege ?? []);
+    const datum = rechnungsdatumAus(e);
+    if (betrag == null) grundFest = 'Bruttobetrag nicht eindeutig';
+    else if (betrag <= 0) return offen('Betrag ≤ 0 (Gutschrift?)');
+    else if (betrag >= AUTO_GRENZE) return offen(`Betrag ${betrag.toFixed(2)} € über der Grenze von ${AUTO_GRENZE} €`);
+    else if (!nr) grundFest = 'Rechnungsnummer nicht eindeutig';
+    else if (!datum) grundFest = 'Rechnungsdatum fehlt';
+    else {
+      const k = kostenartBestimmen(text, objekt, betrag, datum, regeln, hist);
+      if ('grund' in k) grundFest = k.grund;
+      else {
+        const katId = await kostenartId(k.kostenart);
+        if (!katId) return offen(`Kostenart ${k.kostenart} unbekannt`);
+        return abschliessen(basis, propertyId, {
+          lieferant: k.lieferant, nr, datum, betrag, grundlage: k.grundlage, ki: false, pruefen: false,
+          positionen: [{ kostenart: k.kostenart, umlagefaehig: k.umlagefaehig, betrag, von: datum, bis: datum, cost_category_id: katId }],
+        });
+      }
+    }
+  }
 
-  const { rows: gleich } = await query<{ id: number }>(
-    `SELECT id FROM expense_bookings WHERE archived_at IS NULL AND property_id = $1 AND cost_category_id = $2
-        AND abs(amount_gross - $3) < 0.005
-        AND coalesce(invoice_date, payment_date, service_period_start) BETWEEN $4::date - 60 AND $4::date + 60 LIMIT 1`,
-    [prop[0].id, kat[0].id, betrag, datum]);
-  if (gleich[0]) return { ...basis, ergebnis: 'bereits-gebucht', grund: `gleicher Betrag ${betrag.toFixed(2)} € schon gebucht (#${gleich[0].id})`, vorhandeneBuchung: gleich[0].id };
+  /* 2. KI-Weg: ganzer Rechnungstext, Antwort deterministisch geprüft. */
+  if (!kiZugang) return offen(grundFest!);
+  const volltext = (await (kiZugang.textLesen ?? belegText)(e)).replace(/[ \t]+/g, ' ').trim();
+  if (volltext.length < 40) return offen(`${grundFest} — Rechnungstext nicht lesbar (Scan ohne Text?)`);
+  const { rows: kats } = await query<{ id: number; code: string; name: string }>('SELECT id, code, name FROM cost_categories WHERE active ORDER BY id');
+  const bisher = [...new Set(hist.map((h) => `${h.lieferant}: ${h.kostenart}${h.umlagefaehig ? '' : ' (nicht umlagefähig)'}`))].slice(0, 40);
+  const nutzer = [
+    `Objekt: ${objekt.toUpperCase()}`,
+    bisher.length ? `Bisherige Buchungen an diesem Objekt (Lieferant: Kostenart):\n${bisher.join('\n')}` : '',
+    `Dateiname/Betreff: ${maskiere(e.titel)}`,
+    'Rechnungstext:',
+    maskiere(volltext).slice(0, 15_000),
+  ].filter(Boolean).join('\n\n');
+  const antwort = await kiZugang.ki(kiSystem(kats), nutzer);
+  const kiKosten = kostenUsd(antwort.tokensEin, antwort.tokensAus, antwort.cacheLesen, antwort.cacheSchreiben);
+  const g = kiAntwortPruefen(antwort.text, new Set(kats.map((k) => k.code)));
+  if ('grund' in g) return { ...offen(`KI: ${g.grund}`), kiKosten };
+  const a = g.antwort;
 
-  if (await abrechnungAbgeschlossen(prop[0].id, Number(datum.slice(0, 4)))) return offen(`NK-Abrechnung ${datum.slice(0, 4)} ist bereits abgeschlossen`);
-  const zurueck = await zurueckgenommeneBuchung(prop[0].id, betrag, datum);
+  const schon = await buchungMitNummer(propertyId, a.rechnungsnummer);
+  if (schon) return { ...basis, ergebnis: 'bereits-gebucht', grund: `Rechnung ${a.rechnungsnummer} ist bereits gebucht`, vorhandeneBuchung: schon, kiKosten };
+  const idNach = new Map(kats.map((k) => [k.code, k.id]));
+  const p = await abschliessen(basis, propertyId, {
+    lieferant: a.lieferant, nr: a.rechnungsnummer, datum: a.rechnungsdatum, betrag: a.brutto,
+    grundlage: a.sicher ? `KI aus dem Rechnungstext${a.hinweis ? ` (${a.hinweis})` : ''}` : `KI unsicher — Kostenart prüfen${a.hinweis ? ` (${a.hinweis})` : ''}`,
+    ki: true, pruefen: !a.sicher,
+    positionen: a.positionen.map((x) => ({ ...x, cost_category_id: idNach.get(x.kostenart)! })),
+  });
+  return { ...p, kiKosten };
+}
+
+async function kostenartId(code: string): Promise<number | null> {
+  const { rows } = await query<{ id: number }>('SELECT id FROM cost_categories WHERE code = $1', [code]);
+  return rows[0]?.id ?? null;
+}
+
+async function buchungMitNummer(propertyId: number, nr: string): Promise<number | null> {
+  const { rows } = await query<{ id: number }>(
+    `SELECT id FROM expense_bookings WHERE archived_at IS NULL AND property_id = $1
+        AND regexp_replace(lower(coalesce(invoice_number, '')), '[^a-z0-9]', '', 'g') = $2 LIMIT 1`,
+    [propertyId, nrNorm(nr)]);
+  return rows[0]?.id ?? null;
+}
+
+/**
+ * Gemeinsame Schlussprüfung beider Wege: Doppelbuchung je Position, abgeschlossenes NK-Jahr,
+ * früher zurückgenommen, passender offener Bankvorschlag.
+ *
+ * Doppelt ist eine Position bei gleicher Kostenart und gleichem Betrag (±60 Tage) oder bei
+ * überlappendem Zeitraum, wenn BEIDE Zeiträume mindestens 28 Tage umfassen — sonst würde eine
+ * eintägige Reparatur mit einem Jahreswartungsvertrag derselben Kostenart „kollidieren“.
+ */
+async function abschliessen(basis: Pruefung, propertyId: number, ohneObjekt: Omit<NonNullable<Pruefung['buchung']>, 'property_id'>): Promise<Pruefung> {
+  const buchung = { ...ohneObjekt, property_id: propertyId };
+  const offen = (grund: string): Pruefung => ({ ...basis, ergebnis: 'offen', grund });
+  /* Dieselbe Rechnung (Nummer und Betrag) bei einem ANDEREN Objekt: Das Sekretariat hat zwei Belege
+     verschiedenen Objekten zugeordnet (Befund 07.12.2026: Maurer 26115558 bei N24 und D4). Welches
+     stimmt, entscheidet der Owner — gebucht wird nicht. */
+  const { rows: anderes } = await query<{ code: string }>(
+    `SELECT p.code FROM expense_bookings b JOIN properties p ON p.id = b.property_id
+      WHERE b.archived_at IS NULL AND b.property_id <> $1 AND abs(b.amount_gross - $3) < 0.005
+        AND regexp_replace(lower(coalesce(b.invoice_number, '')), '[^a-z0-9]', '', 'g') = $2 LIMIT 1`,
+    [propertyId, nrNorm(buchung.nr), buchung.betrag]);
+  if (anderes[0]) return offen(`dieselbe Rechnung ist schon bei Objekt ${anderes[0].code.toUpperCase()} gebucht — Objekt prüfen`);
+  const doppelt: number[] = [];
+  for (const x of buchung.positionen) {
+    const { rows } = await query<{ id: number }>(
+      `SELECT id FROM expense_bookings WHERE archived_at IS NULL AND property_id = $1 AND cost_category_id = $2
+          AND ((abs(amount_gross - $3) < 0.005
+                AND coalesce(invoice_date, payment_date, service_period_start) BETWEEN $4::date - 60 AND $4::date + 60)
+            OR ($6::date - $5::date >= 27 AND service_period_end - service_period_start >= 27
+                AND daterange(service_period_start, service_period_end, '[]') && daterange($5::date, $6::date, '[]')))
+        LIMIT 1`,
+      [propertyId, x.cost_category_id, x.betrag, buchung.datum, x.von, x.bis]);
+    if (rows[0]) doppelt.push(rows[0].id);
+  }
+  if (doppelt.length === buchung.positionen.length) {
+    return { ...basis, ergebnis: 'bereits-gebucht', grund: `schon gebucht (#${doppelt[0]})`, vorhandeneBuchung: doppelt[0] };
+  }
+  if (doppelt.length) return offen(`teilweise schon gebucht (#${doppelt.join(', #')}) — bitte prüfen`);
+  for (const jahr of new Set(buchung.positionen.map((x) => Number(x.bis.slice(0, 4))))) {
+    if (await abrechnungAbgeschlossen(propertyId, jahr)) return offen(`NK-Abrechnung ${jahr} ist bereits abgeschlossen`);
+  }
+  const zurueck = await zurueckgenommeneBuchung(propertyId, buchung.betrag, buchung.datum);
   if (zurueck) return offen(`gleicher Betrag wurde schon einmal gebucht und zurückgenommen (#${zurueck}) — Ihre Entscheidung`);
 
   const { rows: bank } = await query<{ id: number }>(
     `SELECT id FROM expense_booking_proposals WHERE status = 'offen' AND property_id = $1
         AND abs(amount_gross - $2) < 0.005 AND booking_date BETWEEN $3::date - 10 AND $3::date + 60
-      ORDER BY abs(booking_date - $3::date) LIMIT 1`, [prop[0].id, betrag, datum]);
-
-  return {
-    ...basis, ergebnis: 'buchen', grund: `${k.kostenart} über ${k.grundlage}`,
-    buchung: {
-      property_id: prop[0].id, cost_category_id: kat[0].id, kostenart: k.kostenart, umlagefaehig: k.umlagefaehig,
-      lieferant: k.lieferant, nr, datum, betrag, grundlage: k.grundlage,
-    },
-    bankvorschlag: bank[0]?.id,
-  };
+      ORDER BY abs(booking_date - $3::date) LIMIT 1`, [propertyId, buchung.betrag, buchung.datum]);
+  const arten = buchung.positionen.map((x) => x.kostenart).join(' + ');
+  return { ...basis, ergebnis: 'buchen', grund: `${arten} über ${buchung.grundlage}`, buchung, bankvorschlag: bank[0]?.id };
 }
 
 /** Ist die NK-Abrechnung dieses Objekts für das Jahr schon abgeschlossen? Dann bucht die Automatik nichts mehr hinein. */
@@ -360,38 +565,53 @@ export async function ablegen(e: ElementStand, objekt: string, lieferant: string
 
 /* ── Buchen ─────────────────────────────────────────────────────────────────── */
 
-/** Bucht genau einmal (eindeutiger `source_key`); liefert die Buchungsnummer. */
-export async function buchen(p: Pruefung, ablagePfad: string | null): Promise<{ id: number; neu: boolean }> {
+/** Schlüssel einer Rechnung; bei mehreren Positionen je Position `:p1`, `:p2` … */
+export function buchungsSchluessel(objekt: string, nr: string, position: number, anzahl: number): string {
+  return `${AUTO_PRAEFIX}${objekt}:${nrNorm(nr)}${anzahl > 1 ? `:p${position + 1}` : ''}`;
+}
+
+/**
+ * Bucht jede Position genau einmal (eindeutiger `source_key`), alle Positionen einer Rechnung in einer
+ * Transaktion. Liefert die Buchungsnummern; `neu` = false, wenn schon alles gebucht war.
+ */
+export async function buchen(p: Pruefung, ablagePfad: string | null): Promise<{ ids: number[]; neu: boolean }> {
   const b = p.buchung!;
-  const key = `${AUTO_PRAEFIX}${p.objekt}:${nrNorm(b.nr)}`;
-  const notiz = `Automatisch gebucht (Belegautomatik) aus Vorgang ${p.vorgang ?? '–'}, Beleg ${p.element}; Kostenart über ${b.grundlage}.`;
+  const marke = b.pruefen ? ' Kostenart prüfen (KI unsicher, nicht umlagefähig gebucht).' : b.ki ? ' Kostenart KI.' : '';
+  const ids: number[] = [];
+  let neu = false;
   const c = await getClient();
   try {
     await c.query('BEGIN');
-    const ins = await c.query<{ id: number }>(
-      `INSERT INTO expense_bookings (source_key, property_id, cost_category_id, vendor_name, invoice_number, invoice_date,
-              service_period_start, service_period_end, amount_gross, umlagefaehig, document_path, notes)
-       VALUES ($1,$2,$3,$4,$5,$6,$6,$6,$7,$8,$9,$10)
-       ON CONFLICT (source_key) WHERE source_key IS NOT NULL DO NOTHING RETURNING id`,
-      [key, b.property_id, b.cost_category_id, b.lieferant, b.nr, b.datum, b.betrag, b.umlagefaehig, ablagePfad, notiz]);
-    if (!ins.rows[0]) {
+    for (const [i, x] of b.positionen.entries()) {
+      const key = buchungsSchluessel(p.objekt!, b.nr, i, b.positionen.length);
+      const notiz = `Automatisch gebucht (Belegautomatik) aus Vorgang ${p.vorgang ?? '–'}, Beleg ${p.element}; Kostenart über ${b.grundlage}.${marke}${x.grund ? ` Position: ${x.grund}.` : ''}`;
+      const ins = await c.query<{ id: number }>(
+        `INSERT INTO expense_bookings (source_key, property_id, cost_category_id, vendor_name, invoice_number, invoice_date,
+                service_period_start, service_period_end, amount_gross, umlagefaehig, document_path, notes)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+         ON CONFLICT (source_key) WHERE source_key IS NOT NULL DO NOTHING RETURNING id`,
+        [key, b.property_id, x.cost_category_id, b.lieferant, b.nr, b.datum, x.von, x.bis, x.betrag, x.umlagefaehig, ablagePfad, notiz]);
+      if (ins.rows[0]) { ids.push(ins.rows[0].id); neu = true; continue; }
       const { rows } = await c.query<{ id: number }>('SELECT id FROM expense_bookings WHERE source_key = $1', [key]);
-      await c.query('COMMIT');
-      return { id: rows[0].id, neu: false };
+      ids.push(rows[0].id);
     }
     await c.query('COMMIT');
-    await audit.log({
-      actor: AKTEUR, module: 'assets', action: 'expense_booking.auto',
-      entityType: 'expense_booking', entityId: String(ins.rows[0].id),
-      after: { source_key: key, objekt: p.objekt, kostenart: b.kostenart, betrag: b.betrag, nr: b.nr, vorgang: p.vorgang, element: p.element, grundlage: b.grundlage },
-    });
-    return { id: ins.rows[0].id, neu: true };
   } catch (err) {
     await c.query('ROLLBACK').catch(() => {});
     throw err;
   } finally {
     c.release();
   }
+  if (neu) {
+    await audit.log({
+      actor: AKTEUR, module: 'assets', action: 'expense_booking.auto',
+      entityType: 'expense_booking', entityId: ids.join(','),
+      after: { objekt: p.objekt, nr: b.nr, betrag: b.betrag, ki: b.ki, pruefen: b.pruefen, grundlage: b.grundlage,
+        positionen: b.positionen.map((x) => ({ kostenart: x.kostenart, umlagefaehig: x.umlagefaehig, betrag: x.betrag, von: x.von, bis: x.bis })),
+        vorgang: p.vorgang, element: p.element },
+    });
+  }
+  return { ids, neu };
 }
 
 /**
@@ -403,14 +623,20 @@ export async function buchen(p: Pruefung, ablagePfad: string | null): Promise<{ 
  * erkennt die Automatik, dass sie ihn nicht noch einmal bestätigen darf.
  */
 export async function rueckgaengig(zustand: string, buchungId: number, akteur = 'owner'): Promise<boolean> {
+  // Eine Rechnung mit mehreren Positionen (`…:p1`, `…:p2`) wird als Ganzes zurückgenommen.
+  const { rows: eine } = await query<{ source_key: string | null }>(
+    'SELECT source_key FROM expense_bookings WHERE id = $1 AND archived_at IS NULL', [buchungId]);
+  const basisKey = eine[0]?.source_key?.startsWith(AUTO_PRAEFIX) ? eine[0].source_key.replace(/:p\d+$/, '') : null;
   const { rows } = await query<{ id: number; source_key: string }>(
     `UPDATE expense_bookings SET archived_at = now(), updated_at = now(),
             source_key = source_key || ':zurueck-' || to_char(now(), 'YYYYMMDDHH24MISS'),
             notes = coalesce(notes, '') || ' Zurückgenommen am ' || to_char(now(), 'DD.MM.YYYY') || '.'
-      WHERE id = $1 AND archived_at IS NULL
-        AND (source_key LIKE $2 OR id IN (SELECT expense_booking_id FROM expense_booking_proposals WHERE entschieden_von = $3))
+      WHERE archived_at IS NULL
+        AND ((id = $1 AND id IN (SELECT expense_booking_id FROM expense_booking_proposals WHERE entschieden_von = $3))
+          OR (id = $1 AND source_key LIKE $2)
+          OR ($4::text IS NOT NULL AND (source_key = $4 OR source_key LIKE $4 || ':p%')))
       RETURNING id, source_key`,
-    [buchungId, `${AUTO_PRAEFIX}%`, AKTEUR]);
+    [buchungId, `${AUTO_PRAEFIX}%`, AKTEUR, basisKey]);
   if (!rows[0]) return false;
   await query(`UPDATE expense_booking_proposals SET status = 'offen', entschieden_am = now(), entschieden_von = $2,
                       notiz = 'Automatische Bestätigung zurückgenommen', updated_at = now()
@@ -431,12 +657,14 @@ export async function rueckgaengig(zustand: string, buchungId: number, akteur = 
 export async function autoBuchungen(tage: number): Promise<Array<{
   id: number; objekt: string; kostenart: string; lieferant: string | null; nr: string | null; datum: string | null;
   betrag: number; zurueckgenommen: boolean; vorgang: string | null; quelle: 'rechnung' | 'bank'; erstellt: string;
+  umlagefaehig: boolean; herkunft: 'regel' | 'ki' | 'pruefen';
 }>> {
   const { rows } = await query<any>(
     `SELECT b.id, upper(p.code) AS objekt, c.name AS kostenart, b.vendor_name, b.invoice_number,
             coalesce(b.invoice_date, b.payment_date)::text AS datum, b.amount_gross, b.archived_at IS NOT NULL AS zurueck,
-            b.source_key, b.created_at,
-            (SELECT v.id FROM sek_vorgaenge v WHERE (v.daten->'buchung'->>'buchungId')::int = b.id LIMIT 1) AS vorgang
+            b.source_key, b.created_at, b.umlagefaehig, b.notes,
+            (SELECT v.id FROM sek_vorgaenge v WHERE (v.daten->'buchung'->>'buchungId')::int = b.id
+                OR v.id = substring(b.notes from 'aus Vorgang (v-[0-9a-f]+)') LIMIT 1) AS vorgang
        FROM expense_bookings b JOIN properties p ON p.id = b.property_id LEFT JOIN cost_categories c ON c.id = b.cost_category_id
       WHERE b.created_at > now() - make_interval(days => $1)
         AND (b.source_key LIKE $2 OR b.id IN (SELECT expense_booking_id FROM expense_booking_proposals WHERE entschieden_von = $3))
@@ -445,12 +673,14 @@ export async function autoBuchungen(tage: number): Promise<Array<{
     id: r.id, objekt: r.objekt, kostenart: r.kostenart ?? '', lieferant: r.vendor_name, nr: r.invoice_number, datum: r.datum,
     betrag: Number(r.amount_gross), zurueckgenommen: r.zurueck, vorgang: r.vorgang,
     quelle: String(r.source_key ?? '').startsWith(AUTO_PRAEFIX) ? 'rechnung' : 'bank', erstellt: new Date(r.created_at).toISOString(),
+    umlagefaehig: r.umlagefaehig,
+    herkunft: /Kostenart prüfen \(KI/.test(r.notes ?? '') ? 'pruefen' : /Kostenart KI\./.test(r.notes ?? '') ? 'ki' : 'regel',
   }));
 }
 
 /* ── Lauf ───────────────────────────────────────────────────────────────────── */
 
-export interface LaufErgebnis { geprueft: number; gebucht: number; bereits: number; offen: number; fehler: number; zeilen: Pruefung[] }
+export interface LaufErgebnis { geprueft: number; gebucht: number; bereits: number; offen: number; fehler: number; zeilen: Pruefung[]; kiAufrufe: number; kostenUsd: number }
 
 /**
  * Prüft Objektrechnungen und bucht die eindeutigen.
@@ -461,6 +691,10 @@ export interface LaufErgebnis { geprueft: number; gebucht: number; bereits: numb
 export async function belegautomatik(o: {
   zustand: string; seit?: string; nurOffeneVorgaenge?: boolean; trocken?: boolean;
   hochladen?: Hochladen; log?: (s: string) => void;
+  /** KI-Kostenart (Owner 07.12.2026); ohne: nur Regel und Historie. */
+  ki?: KiZugang;
+  /** Höchstzahl KI-Aufrufe (Vorgabe KI_JE_LAUF; Nachlauf: unbegrenzt). */
+  kiGrenze?: number;
 }): Promise<LaufErgebnis> {
   const bedingungen = [`daten->'bewertung'->>'art' = 'rechnung'`, `lower(daten->'bewertung'->>'objekt') = ANY($1::text[])`];
   const werte: unknown[] = [Object.keys(OBJEKT_ORDNER)];
@@ -471,20 +705,32 @@ export async function belegautomatik(o: {
     `SELECT daten FROM sek_elemente WHERE ${bedingungen.join(' AND ')}
       ORDER BY (daten->>'typ' = 'mail'), daten->>'datum'`, werte);
   const regeln = await ladeRegeln();
-  const erg: LaufErgebnis = { geprueft: 0, gebucht: 0, bereits: 0, offen: 0, fehler: 0, zeilen: [] };
-  const geplant = new Set<string>();   // Trockenlauf: dieselbe Rechnung nicht zweimal als „buchen“ zählen
+  const erg: LaufErgebnis = { geprueft: 0, gebucht: 0, bereits: 0, offen: 0, fehler: 0, zeilen: [], kiAufrufe: 0, kostenUsd: 0 };
+  const kiGrenze = o.kiGrenze ?? KI_JE_LAUF;
+  /* Ein Vorgang, dessen Stand sich seit der letzten KI-Prüfung nicht geändert hat, wird nicht erneut
+     an die KI gegeben (Kosten): Sein Grund steht schon am Vorgang. */
+  const { rows: schonGeprueft } = await query<{ id: string }>(
+    `SELECT id FROM sek_vorgaenge WHERE daten->'buchung'->>'status' = 'offen' AND daten->'buchung'->>'ki' = 'true'
+        AND daten->'buchung'->>'zeit' >= daten->>'aktualisiert'`);
+  const kiErledigt = new Set(schonGeprueft.map((r) => r.id));
+  const geplant = new Map<string, string>();   // Trockenlauf: Rechnung → Objekt, damit dieselbe Rechnung nicht zweimal als „buchen“ zählt
 
   for (const { daten: e } of rows) {
     erg.geprueft++;
     let p: Pruefung;
-    try { p = await pruefeBeleg(e, regeln); } catch (err: any) {
+    const kiErlaubt = o.ki && erg.kiAufrufe < kiGrenze && !(e.vorgang && kiErledigt.has(e.vorgang) && !o.trocken);
+    try { p = await pruefeBeleg(e, regeln, kiErlaubt ? o.ki : undefined); } catch (err: any) {
       erg.fehler++; o.log?.(`[belegautomatik] ${e.kennung}: ${String(err?.message ?? err).slice(0, 160)}`); continue;
     }
     if (p.ergebnis === 'buchen' && o.trocken) {
-      const k = `${p.objekt}:${nrNorm(p.buchung!.nr)}`;
-      if (geplant.has(k)) p = { ...p, ergebnis: 'bereits-gebucht', grund: `Rechnung ${p.buchung!.nr} wird über einen anderen Beleg gebucht` };
-      geplant.add(k);
+      // Dieselbe Rechnung über zwei Belege — im echten Lauf fängt das die Datenbankprüfung ab.
+      const k = `${nrNorm(p.buchung!.nr)}:${p.buchung!.betrag.toFixed(2)}`;
+      const frueher = geplant.get(k);
+      if (frueher === p.objekt) p = { ...p, ergebnis: 'bereits-gebucht', grund: `Rechnung ${p.buchung!.nr} wird über einen anderen Beleg gebucht` };
+      else if (frueher) p = { ...p, ergebnis: 'offen', grund: `dieselbe Rechnung ist auch Objekt ${frueher.toUpperCase()} zugeordnet — Objekt prüfen` };
+      else geplant.set(k, p.objekt!);
     }
+    if (p.kiKosten != null) { erg.kiAufrufe++; erg.kostenUsd = Math.round((erg.kostenUsd + p.kiKosten) * 10000) / 10000; }
     erg.zeilen.push(p);
     if (p.ergebnis === 'offen') erg.offen++;
     if (p.ergebnis === 'bereits-gebucht') erg.bereits++;
@@ -502,21 +748,27 @@ export async function belegautomatik(o: {
         const gebucht = await buchen(p, ablage.pfad);
         if (gebucht.neu) erg.gebucht++; else erg.bereits++;
         if (p.bankvorschlag && gebucht.neu) {
-          await verwirf(p.bankvorschlag, `durch Rechnungsbuchung #${gebucht.id} erfasst (Belegautomatik)`, AKTEUR).catch(() => {});
+          await verwirf(p.bankvorschlag, `durch Rechnungsbuchung #${gebucht.ids.join(', #')} erfasst (Belegautomatik)`, AKTEUR).catch(() => {});
         }
+        const euro = (n: number) => n.toFixed(2).replace('.', ',') + ' €';
+        const arten = b.positionen.map((x) => `${x.kostenart}${b.positionen.length > 1 ? ` ${euro(x.betrag)}` : ''}${x.umlagefaehig ? '' : ' (nicht umlagefähig)'}`).join(' + ');
         marke = {
-          status: 'gebucht', zeit, buchungId: gebucht.id, betrag: b.betrag, kostenart: b.kostenart, ablage: ablage.pfad ?? undefined,
-          text: `${ablage.pfad ? '✓ abgelegt' : `Ablage offen (${ablage.grund})`} · ✓ gebucht: ${b.kostenart}, ${b.betrag.toFixed(2).replace('.', ',')} €, Rechnung ${b.nr}`,
+          status: 'gebucht', zeit, buchungId: gebucht.ids[0], betrag: b.betrag, kostenart: b.positionen.map((x) => x.kostenart).join(' + '),
+          ablage: ablage.pfad ?? undefined, ki: b.ki, pruefen: b.pruefen,
+          text: `${ablage.pfad ? '✓ abgelegt' : `Ablage offen (${ablage.grund})`} · ✓ gebucht: ${arten}, ${euro(b.betrag)}, Rechnung ${b.nr}`
+            + (b.pruefen ? ' · Kostenart bitte in der NK-Abrechnung prüfen (KI unsicher)' : b.ki ? ' · Kostenart von der KI' : ''),
         };
       } else if (p.ergebnis === 'bereits-gebucht') {
         marke = { status: 'gebucht', zeit, buchungId: p.vorhandeneBuchung, text: `✓ ${p.grund}` };
       } else {
-        marke = { status: 'offen', zeit, text: `Nicht automatisch gebucht: ${p.grund}` };
+        marke = { status: 'offen', zeit, text: `Nicht automatisch gebucht: ${p.grund}`, ki: p.kiKosten != null };
       }
       if (p.vorgang) {
         await aendereVorgang(o.zustand, p.vorgang, (v) => {
           // Eine Buchung, die schon steht, wird nicht von einem späteren „offen“ (z. B. der Mail dazu) verdeckt.
           if (v.buchung?.status === 'gebucht' && marke.status !== 'gebucht') return false;
+          // Der ausführliche Eintrag der Buchung (mit Betrag) bleibt; „bereits gebucht“ der Mail dazu ersetzt ihn nicht.
+          if (v.buchung?.status === 'gebucht' && v.buchung.betrag != null && marke.betrag == null) return false;
           if (v.buchung?.status === 'zurueckgenommen') return false;
           if (v.buchung?.text === marke.text) return false;
           v.buchung = marke;
@@ -540,7 +792,7 @@ export interface VorschlagPruefung { id: number; regel: string; betrag: number; 
  * mit der Jahresabrechnung, beides zu buchen wäre doppelt), 0 < Betrag < Grenze, und am Objekt liegt
  * für dieselbe Kostenart weder eine Buchung mit überlappendem Zeitraum noch derselbe Betrag binnen 60 Tagen.
  */
-export async function bankvorschlaegeAutomatik(o: { seit?: string; trocken?: boolean; log?: (s: string) => void }): Promise<{ zeilen: VorschlagPruefung[]; gebucht: number; fehler: number }> {
+export async function bankvorschlaegeAutomatik(o: { seit?: string; trocken?: boolean; log?: (s: string) => void; /** vom Owner ausgenommene Vorschläge (Nachlauf) */ ausser?: number[] }): Promise<{ zeilen: VorschlagPruefung[]; gebucht: number; fehler: number }> {
   const regeln = new Map((await ladeRegeln()).map((r) => [r.id, r]));
   const werte: unknown[] = [];
   let seit = '';
@@ -557,6 +809,7 @@ export async function bankvorschlaegeAutomatik(o: { seit?: string; trocken?: boo
     const datum = v.booking_date.toISOString().slice(0, 10);
     const z = (ergebnis: 'buchen' | 'offen', grund: string) => zeilen.push({ id: v.id, regel: v.rule_id, betrag, datum, ergebnis, grund });
     const regel = regeln.get(v.rule_id);
+    if (o.ausser?.includes(v.id)) { z('offen', 'vom Owner ausgenommen'); continue; }
     if (v.sicherheit !== 'hoch') { z('offen', `Regel mit Sicherheit „${v.sicherheit}“`); continue; }
     if (!regel) { z('offen', 'Regel nicht mehr vorhanden'); continue; }
     if (regel.service_period === 'rechnungsmonat') { z('offen', 'Abschlag: wird mit der Jahresabrechnung erfasst'); continue; }

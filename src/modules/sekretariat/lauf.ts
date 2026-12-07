@@ -93,7 +93,9 @@ export interface Vorgang {
    * einer Objektrechnung. `gebucht`: gebucht (und abgelegt, soweit möglich); `offen`: nicht eindeutig,
    * `text` nennt den Grund; `zurueckgenommen`: vom Owner zurückgenommen — die Automatik bucht nicht erneut.
    */
-  buchung?: { status: 'gebucht' | 'offen' | 'zurueckgenommen'; text: string; zeit: string; buchungId?: number; betrag?: number; kostenart?: string; ablage?: string };
+  buchung?: { status: 'gebucht' | 'offen' | 'zurueckgenommen'; text: string; zeit: string; buchungId?: number; betrag?: number; kostenart?: string; ablage?: string;
+    /** Kostenart von der KI bestimmt bzw. (bei offen) von der KI geprüft; `pruefen`: KI unsicher. */
+    ki?: boolean; pruefen?: boolean };
   /** Owner hat selbst geantwortet (gesendet.ts); Vorgang wartet auf die Gegenseite. */
   eigeneAntwort?: { zeit: string; element: string; postfach: string; vorherSchritt: string };
   verweis?: string;

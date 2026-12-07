@@ -710,10 +710,12 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
       /* Belegautomatik (Owner-Plan 07.12.2026): eindeutige Objektrechnungen und Bankvorschläge selbst buchen,
          neue Post ab AUTO_START; der Bestand nur über den freigegebenen Nachlauf. Ohne KI-Aufruf. */
       try {
-        const bl = await belegautomatik({ zustand: SEK_ZUSTAND, seit: AUTO_START, log });
+        // KI-Kostenart (Owner 07.12.2026) nur im KI-Modus des Sekretariats und mit Schlüssel.
+        const kiBeleg = sekEinstellungen().modus === 'ki' && env('ANTHROPIC_API_KEY') ? { ki: anthropicClient(env('ANTHROPIC_API_KEY')) } : undefined;
+        const bl = await belegautomatik({ zustand: SEK_ZUSTAND, seit: AUTO_START, log, ki: kiBeleg });
         const bk = await bankvorschlaegeAutomatik({ seit: AUTO_START, log });
-        if (bl.gebucht || bk.gebucht || bl.fehler || bk.fehler) {
-          log(`sekretariat-belegautomatik: ${bl.gebucht} Rechnung(en), ${bk.gebucht} Bankvorschlag/-vorschläge gebucht; ${bl.offen} offen; ${bl.fehler + bk.fehler} Fehler`);
+        if (bl.gebucht || bk.gebucht || bl.fehler || bk.fehler || bl.kiAufrufe) {
+          log(`sekretariat-belegautomatik: ${bl.gebucht} Rechnung(en), ${bk.gebucht} Bankvorschlag/-vorschläge gebucht; ${bl.offen} offen; ${bl.fehler + bk.fehler} Fehler; KI ${bl.kiAufrufe}× ≈ ${bl.kostenUsd} $`);
         }
         await schreibeAbbild(SEK_ZUSTAND);
       } catch (e: any) { warn(`neuheiten: Belegautomatik nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }

@@ -68,6 +68,8 @@ beforeAll(async () => {
   await p.query(`
     INSERT INTO properties (code, name, street, postal_code, city, property_type, owner) VALUES
       ('mg24', 'MG24', 'Marktgasse 24', '78532', 'Tuttlingen', 'residential', 'Test'), ('n24', 'N24', 'Nonnenburgstraße 24', '78532', 'Tuttlingen', 'mixed', 'Test');
+    -- wie Produktion (angelegt 11.10.2026 per Skript, nicht per Migration)
+    INSERT INTO cost_categories (code, name, umlagefaehig_default) VALUES ('niederschlagswasser', 'Niederschlagswasser', true) ON CONFLICT DO NOTHING;
     INSERT INTO system_settings (key, value) VALUES ('expense_rules', '[{"id":"test-dummy","property":"n24","match":{"counterparty":"nie-treffer"},"cost_category":"wasser","umlagefaehig":true,"service_period":"rechnungsmonat","anteil":1,"sicherheit":"hoch"}]');
   `);
   // Historie: Koch zweimal Heizung (eindeutig), Maurer mit zwei verschiedenen Kostenarten (nicht eindeutig).
@@ -266,5 +268,112 @@ describe('Bankvorschläge', () => {
     expect(await status(gut)).toBe('offen');
     const liste = await ba.autoBuchungen(60);
     expect(liste.some((x) => x.quelle === 'rechnung' && x.zurueckgenommen)).toBe(true);
+  });
+});
+
+describe('KI-Kostenart (Owner 07.12.2026)', () => {
+  const codes = new Set(['heizung', 'wasser', 'entwaesserung', 'niederschlagswasser', 'instandhaltung', 'sonstige_betrkv']);
+  const antwort = (x: Record<string, unknown> = {}) => JSON.stringify({
+    rechnung: true, lieferant: 'H. Maurer GmbH & Co. KG', rechnungsnummer: 'RE 26115980', rechnungsdatum: '2026-12-04', brutto: 531.63,
+    positionen: [{ kostenart: 'instandhaltung', umlagefaehig: false, betrag: 531.63, von: '2026-03-08', bis: '2026-03-08', grund: 'Noteinsatz Zündung defekt' }],
+    sicher: true, hinweis: 'Reparatur', ...x,
+  });
+
+  test('Antwortprüfung: Summe, Codes, Zeitraum, BetrKV-Sperre, Unsicherheit', () => {
+    expect(ba.kiAntwortPruefen(antwort(), codes)).toMatchObject({ antwort: { brutto: 531.63, sicher: true } });
+    expect(ba.kiAntwortPruefen('```json\n' + antwort() + '\n```', codes)).toHaveProperty('antwort');
+    expect(ba.kiAntwortPruefen(antwort({ brutto: 600 }), codes)).toMatchObject({ grund: expect.stringMatching(/ergeben nicht den Bruttobetrag/) });
+    expect(ba.kiAntwortPruefen(antwort({ positionen: [{ kostenart: 'erfunden', umlagefaehig: true, betrag: 531.63, von: '2026-03-08', bis: '2026-03-08' }] }), codes))
+      .toMatchObject({ grund: expect.stringMatching(/unbekannte Kostenart/) });
+    expect(ba.kiAntwortPruefen(antwort({ positionen: [{ kostenart: 'instandhaltung', umlagefaehig: true, betrag: 531.63, von: '2026-03-08', bis: '2026-03-08' }] }), codes))
+      .toMatchObject({ antwort: { positionen: [{ umlagefaehig: false }] } });              // Reparatur nie umlagefähig, egal was die KI sagt
+    expect(ba.kiAntwortPruefen(antwort({ sicher: false, positionen: [{ kostenart: 'heizung', umlagefaehig: true, betrag: 531.63, von: '2026-03-08', bis: '2026-03-08' }] }), codes))
+      .toMatchObject({ antwort: { sicher: false, positionen: [{ umlagefaehig: false }] } }); // unsicher → nicht zu Lasten der Mieter
+    expect(ba.kiAntwortPruefen(antwort({ rechnung: false, hinweis: 'Gutschrift' }), codes)).toMatchObject({ grund: expect.stringMatching(/keine Kostenrechnung/) });
+    expect(ba.kiAntwortPruefen(antwort({ brutto: 15000, positionen: [{ kostenart: 'heizung', umlagefaehig: true, betrag: 15000, von: '2026-01-01', bis: '2026-01-01' }] }), codes))
+      .toMatchObject({ grund: expect.stringMatching(/Grenze/) });
+    expect(ba.kiAntwortPruefen(antwort({ positionen: [{ kostenart: 'heizung', umlagefaehig: true, betrag: 531.63, von: '2026-01-01', bis: '2027-06-30' }] }), codes))
+      .toMatchObject({ grund: expect.stringMatching(/Leistungszeitraum/) });
+    expect(ba.kiAntwortPruefen('kein json', codes)).toMatchObject({ grund: expect.stringMatching(/nicht lesbar/) });
+    expect(ba.kiAntwortPruefen('Ich analysiere die Rechnung:\n- Objekt MG24\n\n```json\n' + antwort() + '\n```', codes)).toHaveProperty('antwort');
+    expect(ba.kiAntwortPruefen('Herleitung … ' + antwort() + ' Ende.', codes)).toHaveProperty('antwort');
+    expect(ba.kiAntwortPruefen('Herleitung ' + antwort().slice(0, 80), codes)).toMatchObject({ grund: expect.stringMatching(/nicht lesbar/) });
+  });
+
+  /* Test-KI: liest nur den gemeinten Beleg; alle anderen offenen Belege der Testdatenbank haben „keinen Text“
+     und gehen deshalb nicht an die KI — sonst bekäme jeder Beleg dieselbe Antwort. */
+  const kiMit = (text: string, nur: string) => ({ ki: async () => ({ text, tokensEin: 1000, tokensAus: 200 }),
+    textLesen: async (e: any) => (e.kennung === nur ? 'Rechnung '.repeat(20) : '') });
+
+  test('Lieferant mit wechselnder Kostenart: KI bucht, Reparatur nicht umlagefähig, markiert', async () => {
+    await schreibe([vorgang('v-b0000040', ['d-b0000040'])],
+      [beleg('d-b0000040', 'v-b0000040', { titel: '2026-12-04_MG24_Fa. Maurer_RE26115980 Noteinsatz.pdf', beleg: 'sharepoint:/6-Marktgasse 24/2-Rechnungen/2026-12-04_Maurer.pdf', nummern: ['RE 26115980'], betraege: [{ betrag: 531.63, bezeichnung: 'Brutto RE 26115980' }] })]);
+    const ohneKi = await ba.belegautomatik({ zustand, trocken: true });
+    expect(ohneKi.zeilen.find((z) => z.element === 'd-b0000040')!.grund).toMatch(/verschiedenen Kostenarten/);
+    const r = await ba.belegautomatik({ zustand, hochladen: keinUpload, ki: kiMit(antwort(), 'd-b0000040') });
+    expect(r.kiAufrufe).toBe(1);
+    const b = (await db.query<any>(`SELECT * FROM expense_bookings WHERE source_key = 'auto-sek:mg24:re26115980'`)).rows[0];
+    expect(b).toMatchObject({ umlagefaehig: false, amount_gross: '531.63', invoice_number: 'RE 26115980' });
+    expect(b.notes).toMatch(/Kostenart KI/);
+    expect((await vorgangDaten('v-b0000040')).buchung).toMatchObject({ status: 'gebucht', ki: true });
+  });
+
+  test('Jahresabrechnung: Positionen je Kostenart; Rückgängig nimmt die ganze Rechnung zurück', async () => {
+    const jahr = antwort({ lieferant: 'Stadtwerke Tuttlingen GmbH', rechnungsnummer: '0001-ARV-2026-99999', rechnungsdatum: '2026-11-16', brutto: 2353.01,
+      positionen: [
+        { kostenart: 'wasser', umlagefaehig: true, betrag: 1214.01, von: '2026-01-01', bis: '2026-12-31' },
+        { kostenart: 'entwaesserung', umlagefaehig: true, betrag: 1005.10, von: '2026-01-01', bis: '2026-12-31' },
+        { kostenart: 'niederschlagswasser', umlagefaehig: true, betrag: 133.90, von: '2026-01-01', bis: '2026-12-31' },
+      ] });
+    await schreibe([vorgang('v-b0000050', ['d-b0000050'])],
+      [beleg('d-b0000050', 'v-b0000050', { titel: '2026-11-16_JB Stadtwerke 12-00 MG24.pdf', beleg: 'sharepoint:/6-Marktgasse 24/2-Rechnungen/2026-11-16_JB Stadtwerke.pdf', nummern: ['Rechnungsnummer 0001-ARV-2026-99999'],
+        betraege: [{ betrag: 2353.01, bezeichnung: 'Gesamtbetrag brutto' }, { betrag: -210, bezeichnung: 'abzüglich angeforderte Abschläge' }] })]);
+    await ba.belegautomatik({ zustand, hochladen: keinUpload, ki: kiMit(jahr, 'd-b0000050') });
+    const pos = (await db.query<any>(`SELECT * FROM expense_bookings WHERE source_key LIKE 'auto-sek:mg24:0001arv202699999%' ORDER BY source_key`)).rows;
+    expect(pos.map((x: any) => x.source_key)).toEqual(['auto-sek:mg24:0001arv202699999:p1', 'auto-sek:mg24:0001arv202699999:p2', 'auto-sek:mg24:0001arv202699999:p3']);
+    expect(pos.map((x: any) => Number(x.amount_gross))).toEqual([1214.01, 1005.1, 133.9]);
+
+    // dieselbe Abrechnung noch einmal (z. B. als Mail): Zeiträume überlappen → bereits gebucht, nichts doppelt
+    await schreibe([vorgang('v-b0000051', ['m-b0000051'])],
+      [beleg('m-b0000051', 'v-b0000051', { typ: 'mail', titel: 'Jahresabrechnung Wasser', beleg: 'm-b0000051 (m365)', nummern: [], betraege: [] })]);
+    const r = await ba.belegautomatik({ zustand, hochladen: keinUpload, ki: kiMit(jahr.replace('0001-ARV-2026-99999', 'ANDERE-NR-1'), 'm-b0000051') });
+    expect(r.zeilen.find((z) => z.element === 'm-b0000051')!.ergebnis).toBe('bereits-gebucht');
+    expect((await db.query(`SELECT 1 FROM expense_bookings WHERE invoice_number = 'ANDERE-NR-1'`)).rows).toHaveLength(0);
+
+    expect(await ba.rueckgaengig(zustand, pos[1].id, 'owner')).toBe(true);
+    const nachher = (await db.query<any>(`SELECT archived_at FROM expense_bookings WHERE id = ANY($1::int[])`, [pos.map((x: any) => x.id)])).rows;
+    expect(nachher.every((x: any) => x.archived_at !== null)).toBe(true);
+  });
+
+  test('Dieselbe Rechnung bei zwei Objekten: zweites Objekt bleibt offen', async () => {
+    await schreibe([vorgang('v-b0000080', ['d-b0000080'])],
+      [beleg('d-b0000080', 'v-b0000080', { objekt: 'n24', titel: '2026-12-04_N24_Fa. Maurer_RE26115980 Noteinsatz.pdf', beleg: 'sharepoint:/N24/2-Rechnungen/2026-12-04_Maurer.pdf', nummern: [], betraege: [] })]);
+    const r = await ba.belegautomatik({ zustand, trocken: true, ki: kiMit(antwort(), 'd-b0000080') });   // RE 26115980 ist bei MG24 gebucht
+    expect(r.zeilen.find((z) => z.element === 'd-b0000080')).toMatchObject({ ergebnis: 'offen', grund: expect.stringMatching(/Objekt MG24 gebucht/) });
+  });
+
+  test('KI unsicher: gebucht, aber nicht umlagefähig und „Kostenart prüfen“', async () => {
+    await schreibe([vorgang('v-b0000060', ['d-b0000060'])],
+      [beleg('d-b0000060', 'v-b0000060', { titel: '2026-12-05_MG24 ISTA Servicerechnung.pdf', beleg: 'sharepoint:/6-Marktgasse 24/2-Rechnungen/2026-12-05_ISTA.pdf', nummern: ['Rechnungsnummer 046799999'], betraege: [{ betrag: 256.53, bezeichnung: 'Rechnungsbetrag brutto' }] })]);
+    await ba.belegautomatik({ zustand, hochladen: keinUpload, ki: kiMit(antwort({ rechnungsnummer: '046799999', brutto: 256.53, sicher: false,
+      positionen: [{ kostenart: 'heizung', umlagefaehig: true, betrag: 256.53, von: '2026-01-01', bis: '2026-12-31' }] }), 'd-b0000060') });
+    const b = (await db.query<any>(`SELECT * FROM expense_bookings WHERE source_key = 'auto-sek:mg24:046799999'`)).rows[0];
+    expect(b.umlagefaehig).toBe(false);
+    expect(b.notes).toMatch(/Kostenart prüfen/);
+    expect((await vorgangDaten('v-b0000060')).buchung).toMatchObject({ pruefen: true });
+  });
+
+  test('Kein lesbarer Text, harter Ausschluss und KI-Deckel: keine KI-Buchung', async () => {
+    await schreibe([vorgang('v-b0000070', ['d-b0000070']), vorgang('v-b0000071', ['d-b0000071'])],
+      [beleg('d-b0000070', 'v-b0000070', { titel: '2026-12-06_MG24 Scan.pdf', nummern: [], betraege: [] }),
+        beleg('d-b0000071', 'v-b0000071', { titel: '2026-12-06_MG24 Gutschrift Maurer.pdf', nummern: ['RE 4242424'], betraege: [] })]);
+    let aufrufe = 0;
+    const ki = { ki: async () => { aufrufe++; return { text: antwort(), tokensEin: 1, tokensAus: 1 }; }, textLesen: async () => '' };
+    const r = await ba.belegautomatik({ zustand, trocken: true, ki });
+    expect(r.zeilen.find((z) => z.element === 'd-b0000070')!.grund).toMatch(/nicht lesbar/);
+    expect(r.zeilen.find((z) => z.element === 'd-b0000071')!.grund).toMatch(/Gutschrift/);
+    expect(aufrufe).toBe(0);
+    const gedeckelt = await ba.belegautomatik({ zustand, trocken: true, ki: kiMit(antwort(), 'd-b0000040'), kiGrenze: 0 });
+    expect(gedeckelt.kiAufrufe).toBe(0);
   });
 });
