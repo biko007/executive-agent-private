@@ -407,4 +407,22 @@ describe('KI-Kostenart (Owner 07.12.2026)', () => {
     const b = (await db.query<any>(`SELECT * FROM expense_bookings WHERE source_key = 'auto-sek:s28:ohnenr20261104'`)).rows[0];
     expect(b).toMatchObject({ amount_gross: '4860.00', umlagefaehig: true, invoice_number: 'ohne Nr. 2026-11-04' });
   });
+
+  test('Doppelprüfung: Monatsrechnungen gleichen Betrags sind kein Doppel; gleicher Betrag unter anderer Kostenart bleibt offen', async () => {
+    const monat = (nr: string, von: string, bis: string, datum: string) => antwort({ lieferant: 'Vodafone West GmbH', rechnungsnummer: nr, rechnungsdatum: datum, brutto: 77.97,
+      positionen: [{ kostenart: 'sonstige_betrkv', umlagefaehig: false, betrag: 77.97, von, bis }] });
+    await schreibe([vorgang('v-b00000a0', ['d-b00000a0']), vorgang('v-b00000a1', ['d-b00000a1'])],
+      [beleg('d-b00000a0', 'v-b00000a0', { titel: '2026-10-16_MG24 Vodafone.pdf', beleg: 'sharepoint:/6-Marktgasse 24/2-Rechnungen/vf-10.pdf', nummern: [], betraege: [] }),
+        beleg('d-b00000a1', 'v-b00000a1', { titel: '2026-11-17_MG24 Vodafone.pdf', beleg: 'sharepoint:/6-Marktgasse 24/2-Rechnungen/vf-11.pdf', nummern: [], betraege: [] })]);
+    await ba.belegautomatik({ zustand, hochladen: keinUpload, ki: kiMit(monat('VF-OKT-1', '2026-10-01', '2026-10-31', '2026-10-16'), 'd-b00000a0') });
+    const r = await ba.belegautomatik({ zustand, hochladen: keinUpload, ki: kiMit(monat('VF-NOV-1', '2026-11-01', '2026-11-30', '2026-11-17'), 'd-b00000a1') });
+    expect(r.zeilen.find((z) => z.element === 'd-b00000a1')!.ergebnis).toBe('buchen');
+
+    // Ersatzrechnung: gleicher Betrag wie die schon gebuchte Reparatur RE 26115980 (531,63 €), andere Kostenart
+    await schreibe([vorgang('v-b00000a2', ['d-b00000a2'])],
+      [beleg('d-b00000a2', 'v-b00000a2', { titel: '2026-12-03_MG24 Maurer Ersatz.pdf', beleg: 'sharepoint:/6-Marktgasse 24/2-Rechnungen/m.pdf', nummern: [], betraege: [] })]);
+    const e = await ba.belegautomatik({ zustand, trocken: true, ki: kiMit(antwort({ rechnungsnummer: 'RE 26115999',
+      positionen: [{ kostenart: 'heizung', umlagefaehig: false, betrag: 531.63, von: '2026-03-08', bis: '2026-03-08' }] }), 'd-b00000a2') });
+    expect(e.zeilen.find((z) => z.element === 'd-b00000a2')).toMatchObject({ ergebnis: 'offen', grund: expect.stringMatching(/anderer Kostenart/) });
+  });
 });
