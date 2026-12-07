@@ -147,6 +147,12 @@ const TESTREGEL = {
 };
 
 beforeAll(async () => {
+  // Wie banking/__tests__/test-db-setup.ts: duplicate_of kommt aus V042, die dieser
+  // Test nicht ausführt; der Vorschlagslauf filtert seit 07.12.2026 darauf.
+  await testPool.query(`ALTER TABLE banking_transactions
+       ADD COLUMN IF NOT EXISTS duplicate_of bigint REFERENCES banking_transactions(id) ON DELETE SET NULL`);
+  await testPool.query(`ALTER TABLE banking_transactions
+       ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now()`);
   // Stammdaten: ein Objekt und ein Bankkonto. Die Kostenarten bringt V024 mit.
   await testPool.query(
     `INSERT INTO properties (code, name, street, postal_code, city, property_type, owner)
@@ -186,6 +192,18 @@ describe('erzeugeVorschlaege', () => {
     expect(e.bereits_vorhanden).toBeGreaterThanOrEqual(1);
     expect(e.aktualisiert).toBe(0);
     expect(e.zurueckgezogen).toBe(0);
+  });
+
+  it('schlägt einen aus dem Auszug nachgetragenen Doppel-Umsatz nicht ein zweites Mal vor', async () => {
+    // Owner 07.12.2026 (NK 2026, hochgeladene Auszüge): pdf_import-Umsätze mit duplicate_of
+    // erzeugten einen zweiten offenen Vorschlag neben dem des FinTS-Originals.
+    const original = await seedUmsatz(-23, '2026-07-15', 'Stadtwerke Tuttlingen GmbH', '133224 DTAUS Rechnung 307008/Marktgasse 24');
+    const doppel = await seedUmsatz(-23, '2026-07-15', 'Stadtwerke Tuttlingen GmbH', '133224 DTAUS Rechnung 307008/Marktgasse 24');
+    await testPool.query('UPDATE banking_transactions SET duplicate_of = $1 WHERE id = $2', [original, doppel]);
+    await proposals.erzeugeVorschlaege({ actor: 'test' });
+    const { rows } = await testPool.query(
+      'SELECT transaction_id FROM expense_booking_proposals WHERE transaction_id = ANY($1)', [[original, doppel]]);
+    expect(rows.map((r) => Number(r.transaction_id))).toEqual([Number(original)]);
   });
 
   it('lässt einen Umsatz ohne Regeltreffer unbeachtet', async () => {

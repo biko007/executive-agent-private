@@ -4,6 +4,11 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+
+## 07.12.2026 — Buchungsvorschläge ohne Auszugs-Doppel
+
+- `assets/proposals.ts`: Der Vorschlagslauf liest nur Umsätze mit `duplicate_of IS NULL`. Aus PDF-/CSV-Auszügen nachgetragene Umsätze, die schon per FinTS vorliegen, ergaben bisher einen zweiten offenen Vorschlag (8 Fälle MG24, Juli–September 2026). Test in `expense-proposals.test.ts`.
+
 ## 2026-12-07 — Sekretariat liest PDF-Anhänge vor jeder Bewertung
 
 - Owner: „wir müssen immer die PDF-Anhänge lesen. Das geht NIE ohne.“ Bisher sah die Bewertung bei Mails nur Betreff, Mailtext und Anhangsnamen.

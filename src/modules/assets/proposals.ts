@@ -120,7 +120,8 @@ export async function erzeugeVorschlaege(
   const params: unknown[] = [];
   let sql = `SELECT id, booking_date, value_date, amount, counterparty_name, reference,
                     transaction_code
-               FROM banking_transactions WHERE amount < 0`;
+               FROM banking_transactions WHERE amount < 0
+                AND duplicate_of IS NULL`;  // aus Auszug nachgetragene Doppel (pdf_import) nicht zweimal vorschlagen (07.12.2026)
   if (opts.seit) { params.push(opts.seit); sql += ` AND booking_date >= $${params.length}`; }
   if (opts.accountIds && opts.accountIds.length > 0) {
     params.push(opts.accountIds); sql += ` AND account_id = ANY($${params.length})`;
