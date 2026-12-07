@@ -486,8 +486,9 @@ async function abschliessen(basis: Pruefung, propertyId: number, ohneObjekt: Omi
   for (const x of buchung.positionen) {
     /* „Zeiträume getrennt“: beide Buchungen umfassen ≥ 28 Tage und überlappen nicht — dann ist gleicher
        Betrag kein Doppel (Befund 07.12.2026: Vodafone 77,97 € im Oktober und im November). */
-    const { rows } = await query<{ id: number; gleicheArt: boolean }>(
-      `SELECT id, cost_category_id = $2 AS "gleicheArt" FROM expense_bookings
+    const { rows } = await query<{ id: number; gleicheArt: boolean; gleicherBetrag: boolean; mitNummer: boolean }>(
+      `SELECT id, cost_category_id = $2 AS "gleicheArt", abs(amount_gross - $3) < 0.005 AS "gleicherBetrag",
+              coalesce(invoice_number, '') <> '' AS "mitNummer" FROM expense_bookings
         WHERE archived_at IS NULL AND property_id = $1
           AND (
             (cost_category_id = $2 AND $6::date - $5::date >= 27 AND service_period_end - service_period_start >= 27
@@ -496,12 +497,20 @@ async function abschliessen(basis: Pruefung, propertyId: number, ohneObjekt: Omi
               AND coalesce(invoice_date, payment_date, service_period_start) BETWEEN $4::date - 60 AND $4::date + 60
               AND NOT ($6::date - $5::date >= 27 AND coalesce(service_period_end - service_period_start, 0) >= 27
                        AND NOT daterange(service_period_start, service_period_end, '[]') && daterange($5::date, $6::date, '[]'))))
-        ORDER BY (cost_category_id = $2) DESC LIMIT 1`,
+        ORDER BY (abs(amount_gross - $3) < 0.005) DESC, (coalesce(invoice_number, '') = '') DESC, (cost_category_id = $2) DESC LIMIT 1`,
       [propertyId, x.cost_category_id, x.betrag, buchung.datum, x.von, x.bis]);
     if (!rows[0]) continue;
     /* Gleicher Betrag unter einer ANDEREN Kostenart: Storno und Ersatzrechnung oder dieselbe Leistung
        anders eingeordnet (Befund 07.12.2026: Maurer 26115621 storniert, 26115817 gleicher Betrag). */
     if (!rows[0].gleicheArt) return offen(`gleicher Betrag ${x.betrag.toFixed(2)} € schon unter anderer Kostenart gebucht (#${rows[0].id}) — Storno/Ersatzrechnung? Bitte prüfen`);
+    /* Nur überlappender Zeitraum, anderer Betrag. Trägt die vorhandene Buchung eine Rechnungsnummer, ist
+       es eine andere Rechnung (gleiche Nummer fing `buchungMitNummer` ab) — z. B. ein zweiter Zähler
+       (Befund 07.12.2026: L19 hat mehrere Stromzähler mit eigener Jahresabrechnung): kein Doppel.
+       Ohne Nummer kann es eine anders aufgeteilte Handbuchung derselben Abrechnung sein: offen. */
+    if (!rows[0].gleicherBetrag) {
+      if (rows[0].mitNummer) continue;
+      return offen(`Zeitraum überlappt mit Buchung #${rows[0].id} gleicher Kostenart (ohne Rechnungsnummer), anderer Betrag — schon von Hand gebucht? Bitte prüfen`);
+    }
     doppelt.push(rows[0].id);
   }
   if (doppelt.length === buchung.positionen.length) {

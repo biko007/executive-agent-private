@@ -17,6 +17,7 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 - NK-Vorschau und „🧾 Automatisch gebucht“ zeigen „(Kostenart KI)“ bzw. „⚠️ Kostenart prüfen“.
 - Objekt aus Vorgang bzw. Lieferadresse, mehrere PDF-Anhänge, Rechnungen ohne Nummer; Nachlauf `--nur`, `--ohne-bank` (Befund Hilliger-Heizöl S28).
 - Doppelprüfung: gleicher Betrag bei getrennten Monatszeiträumen kein Doppel; gleicher Betrag unter anderer Kostenart → offen (Storno/Ersatzrechnung Maurer 26115621/26115817).
+- Überlappung mit anderem Betrag: nur gegen Handbuchungen ohne Rechnungsnummer „offen“, sonst gebucht (L19: mehrere Stromzähler; im Nachlauf fälschlich „schon gebucht“, korrigiert).
 - Befunde Trockenlauf: Modell stellte Herleitung vor das JSON (16/37) → JSON-Extraktion; Maurer 26115558 bei N24 und D4 zugeordnet → Doppelprüfung über Objekte.
 
 ## 2026-12-07 — Belegautomatik: eindeutige Objektrechnungen ohne Owner-Klick buchen

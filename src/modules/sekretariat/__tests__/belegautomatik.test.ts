@@ -425,4 +425,24 @@ describe('KI-Kostenart (Owner 07.12.2026)', () => {
       positionen: [{ kostenart: 'heizung', umlagefaehig: false, betrag: 531.63, von: '2026-03-08', bis: '2026-03-08' }] }), 'd-b00000a2') });
     expect(e.zeilen.find((z) => z.element === 'd-b00000a2')).toMatchObject({ ergebnis: 'offen', grund: expect.stringMatching(/anderer Kostenart/) });
   });
+
+  test('Überlappender Zeitraum, anderer Betrag: zweiter Zähler wird gebucht, Handbuchung ohne Nummer bleibt offen', async () => {
+    const strom = (nr: string, betrag: number) => antwort({ lieferant: 'Stadtwerke Tuttlingen GmbH', rechnungsnummer: nr, rechnungsdatum: '2026-08-17', brutto: betrag,
+      positionen: [{ kostenart: 'heizung', umlagefaehig: false, betrag, von: '2025-08-01', bis: '2026-07-31' }] });
+    await schreibe([vorgang('v-b00000b0', ['d-b00000b0']), vorgang('v-b00000b1', ['d-b00000b1'])],
+      [beleg('d-b00000b0', 'v-b00000b0', { titel: '2026-08-17_MG24 SWT Zähler 1.pdf', beleg: 'sharepoint:/6-Marktgasse 24/2-Rechnungen/z1.pdf', nummern: [], betraege: [] }),
+        beleg('d-b00000b1', 'v-b00000b1', { titel: '2026-08-17_MG24 SWT Zähler 2.pdf', beleg: 'sharepoint:/6-Marktgasse 24/2-Rechnungen/z2.pdf', nummern: [], betraege: [] })]);
+    await ba.belegautomatik({ zustand, hochladen: keinUpload, ki: kiMit(strom('ARV-Z1', 263.48), 'd-b00000b0') });
+    const r = await ba.belegautomatik({ zustand, hochladen: keinUpload, ki: kiMit(strom('ARV-Z2', 560.05), 'd-b00000b1') });
+    expect(r.zeilen.find((z) => z.element === 'd-b00000b1')!.ergebnis).toBe('buchen');   // andere Rechnungsnummer: zweiter Zähler
+
+    // Handbuchung ohne Rechnungsnummer im selben Zeitraum: könnte dieselbe Abrechnung sein → offen
+    await db.query(`INSERT INTO expense_bookings (source_key, property_id, cost_category_id, vendor_name, service_period_start, service_period_end, amount_gross, umlagefaehig)
+                    VALUES ('hand-test-ohne-nr', (SELECT id FROM properties WHERE code = 'mg24'), (SELECT id FROM cost_categories WHERE code = 'wasser'), 'Stadtwerke', '2025-01-01', '2025-12-31', 999, true)`);
+    await schreibe([vorgang('v-b00000b2', ['d-b00000b2'])],
+      [beleg('d-b00000b2', 'v-b00000b2', { titel: '2025-12-31_MG24 SWT Wasser.pdf', beleg: 'sharepoint:/6-Marktgasse 24/2-Rechnungen/w.pdf', nummern: [], betraege: [] })]);
+    const w = await ba.belegautomatik({ zustand, trocken: true, ki: kiMit(antwort({ lieferant: 'Stadtwerke', rechnungsnummer: 'ARV-W-2025', rechnungsdatum: '2026-01-20', brutto: 1000,
+      positionen: [{ kostenart: 'wasser', umlagefaehig: true, betrag: 1000, von: '2025-01-01', bis: '2025-12-31' }] }), 'd-b00000b2') });
+    expect(w.zeilen.find((z) => z.element === 'd-b00000b2')).toMatchObject({ ergebnis: 'offen', grund: expect.stringMatching(/ohne Rechnungsnummer/) });
+  });
 });
