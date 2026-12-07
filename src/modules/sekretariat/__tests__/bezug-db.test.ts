@@ -155,12 +155,15 @@ describe('Abschlussvermerk und Chronik', () => {
     expect(c.vorgaenge.map((v) => v.kennung)).toEqual(['v-0000000b']);
     expect(c.vorgaenge[0]).toMatchObject({ textArt: 'abschluss', text: 'HU bestanden, RDKS-Mangel erledigt.', betrag: 115 });
     expect(c.fachdaten[0].zeilen[0]).toContain('2026-11-24: pass, 94268 km · nächste 2028-11-30');
+    /* Belege direkt in der Akte (Owner 07.12.2026) */
+    expect(c.vorgaenge[0].belege).toEqual([expect.objectContaining({ kennung: 'e-v-0000000b', typ: 'mail', titel: 'HU-Bericht TUT-ZZ 59E' })]);
     expect(c.unterbezuege.map((u: any) => u.id)).toEqual(['vertrag:kfz-gothaer-36-703-718613']);
     const o = (await ch.chronik('objekt:mg24'))!;
     expect(o.vorgaenge.map((v) => v.kennung).sort()).toEqual(['v-0000000a', 'v-0000000c']);   // c über Einheit W2
     const md = ch.chronikMarkdown(c, new Date('2026-12-03T12:00:00Z'));
     expect(md).toContain('# Akte Tesla Model 3 (TUT-ZZ 59E)');
     expect(md).toContain('Ergebnis: HU bestanden, RDKS-Mangel erledigt.');
+    expect(md).toContain('HU-Bericht TUT-ZZ 59E');
     expect(md).not.toContain('Mustermieter');
     const vg = await ch.vorgeschichte('v-0000000a');
     expect(vg.some((z) => z.includes('K-v-0000000b') && z.includes('über Wasserschaden 2026'))).toBe(true);

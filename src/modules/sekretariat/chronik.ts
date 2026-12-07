@@ -20,7 +20,11 @@ const BETRAG_GRENZE = 100_000;
 export interface ChronikEintrag {
   kennung: string; kurz: string | null; titel: string; status: string; von: string; bis: string;
   text: string; textArt: 'abschluss' | 'stand'; betrag: number | null; ueber: string[];
+  /** Belege des Vorgangs (Mails, Dateien), neueste zuerst — in der Akte direkt zu öffnen (Owner 07.12.2026). */
+  belege: ChronikBeleg[];
 }
+
+export interface ChronikBeleg { kennung: string; typ: string; titel: string; datum: string | null; von: string | null }
 
 export async function chronik(id: string) {
   const { rows: br } = await query(`SELECT id, art, titel, quelle, oberbezug, merkmale, daten, status, ziel FROM sek_bezuege WHERE id = $1`, [id]);
@@ -40,6 +44,16 @@ export async function chronik(id: string) {
        FROM sek_vorgang_bezuege vb JOIN sek_vorgaenge v ON v.id = vb.vorgang
       WHERE vb.bezug = ANY($1::text[]) AND vb.entfernt_at IS NULL
       GROUP BY v.id, v.daten`, [ids, BETRAG_GRENZE]);
+  /* Belege in einem Zug für alle Vorgänge der Akte; Ordnung neueste zuerst wie die Vorgänge. */
+  const { rows: el } = await query<{ vorgang: string; kennung: string; typ: string | null; titel: string | null; datum: string | null; von: string | null }>(
+    `SELECT e.vorgang, e.id kennung, e.daten->>'typ' typ, e.daten->>'titel' titel, e.datum::text datum, e.daten->>'von' von
+       FROM sek_elemente e WHERE e.vorgang = ANY($1::text[]) ORDER BY e.datum DESC NULLS LAST, e.id`,
+    [rows.map((r) => r.daten.kennung)]);
+  const belegeVon = new Map<string, ChronikBeleg[]>();
+  for (const x of el) {
+    (belegeVon.get(x.vorgang) ?? belegeVon.set(x.vorgang, []).get(x.vorgang)!)
+      .push({ kennung: x.kennung, typ: x.typ ?? 'datei', titel: x.titel ?? '(ohne Titel)', datum: x.datum ? x.datum.slice(0, 10) : null, von: x.von });
+  }
   const eintraege: ChronikEintrag[] = rows.map(({ daten: v, ueber, erste, betrag }) => ({
     kennung: v.kennung, kurz: v.kurz ?? null, titel: v.titel, status: v.status,
     von: (erste ?? v.erstellt).slice(0, 10), bis: v.aktualisiert.slice(0, 10),
@@ -47,6 +61,7 @@ export async function chronik(id: string) {
     textArt: (v.abschluss ? 'abschluss' : 'stand') as ChronikEintrag['textArt'],
     betrag: betrag ? Number(betrag) : null,
     ueber: ueber.filter((u) => u !== b.id).map((u) => titelVon.get(u) ?? u),
+    belege: belegeVon.get(v.kennung) ?? [],
   })).sort((x, y) => (x.von < y.von ? 1 : x.von > y.von ? -1 : 0));
 
   return {
@@ -102,6 +117,7 @@ export function chronikMarkdown(c: NonNullable<Awaited<ReturnType<typeof chronik
     z.push(`### ${e.von}${e.bis !== e.von ? ` – ${e.bis}` : ''} · ${e.kurz ?? e.kennung} (${e.status})`, '',
       `${e.titel}${e.betrag ? ` · ${e.betrag.toLocaleString('de-DE', { minimumFractionDigits: 2 })} €` : ''}${e.ueber.length ? ` · ${e.ueber.join(', ')}` : ''}`,
       '', `${e.textArt === 'abschluss' ? 'Ergebnis' : 'Stand'}: ${e.text}`, '');
+    if (e.belege.length) z.push('Belege:', ...e.belege.map((x) => `- ${x.datum ?? '–'} ${x.titel}`), '');
   }
   return z.join('\n') + '\n';
 }
