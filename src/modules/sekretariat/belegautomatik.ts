@@ -220,6 +220,7 @@ export function kiSystem(kategorien: Array<{ code: string; name: string }>): str
     '- Normale Rechnung: brutto = Rechnungsbetrag; von/bis = Leistungszeitraum oder Leistungsdatum (sonst Rechnungsdatum).',
     '- Gutschrift, Mahnung, Angebot, Abrechnung an Mieter, Einspeisevergütung oder keine Kostenrechnung: rechnung=false.',
     '- sicher=false, wenn die Zuordnung zur Kostenart oder zum Objekt nicht klar aus dem Text folgt.',
+    '- Hat die Rechnung keine Rechnungsnummer (z. B. Privatverkauf): rechnungsnummer leer lassen.',
     '- Enthält das Dokument mehrere Rechnungen (verschiedene Rechnungsnummern): rechnung=false, hinweis „mehrere Rechnungen“.',
     '- hinweis höchstens 25 Wörter, grund höchstens 10 Wörter.',
     'Antworte ausschließlich mit dem JSON-Objekt, ohne Vorrede, ohne Herleitung, ohne Markdown: {"rechnung":bool,"lieferant":"…","rechnungsnummer":"…","rechnungsdatum":"JJJJ-MM-TT","brutto":Zahl,',
@@ -251,9 +252,11 @@ export function kiAntwortPruefen(roh: string, codes: Set<string>): { antwort: Ki
   const brutto = Math.round(Number(a.brutto) * 100) / 100;
   if (!(brutto > 0)) return { grund: 'Bruttobetrag nicht lesbar' };
   if (brutto >= AUTO_GRENZE) return { grund: `Betrag ${brutto.toFixed(2)} € über der Grenze von ${AUTO_GRENZE} €` };
-  const nr = String(a.rechnungsnummer ?? '').trim();
-  if (nrNorm(nr).length < 3) return { grund: 'Rechnungsnummer nicht lesbar' };
   if (!ISO.test(String(a.rechnungsdatum ?? ''))) return { grund: 'Rechnungsdatum nicht lesbar' };
+  /* Ohne Rechnungsnummer (Privatverkauf, Befund Hilliger 07.12.2026): Ersatznummer aus dem Datum.
+     Doppelt gebucht wird trotzdem nicht — die Prüfung auf gleichen Betrag (±60 Tage) greift. */
+  const gelesen = String(a.rechnungsnummer ?? '').trim();
+  const nr = nrNorm(gelesen).length >= 3 ? gelesen : `ohne Nr. ${a.rechnungsdatum}`;
   if (!Array.isArray(a.positionen) || !a.positionen.length || a.positionen.length > 8) return { grund: 'keine gültigen Positionen' };
   const positionen: Position[] = [];
   for (const x of a.positionen) {
@@ -284,14 +287,54 @@ function pdfText(pdf: Buffer, seiten = 6): string {
 
 export type TextLesen = (e: ElementStand) => Promise<string>;
 
+/** Adresse in Vergleichsform: klein, ß→ss, „Straße/Str.“ gleich, ohne Leerzeichen und Satzzeichen
+ *  (PDFs liefern Sperrschrift wie „S ch ö n h a l d e 2 8“). */
+export function adressNorm(s: string): string {
+  return s.toLowerCase().replace(/ß/g, 'ss').replace(/strasse|str\./g, 'str').replace(/[^a-z0-9äöü]/g, '');
+}
+
+/** Liefer-/Leistungsort-Zeilen nennen das Objekt; die Anschrift des Empfängers (Zelterweg 5) nicht. */
+const ORT_ZEILE = /liefer(ort|adresse|anschrift|stelle)|verbrauchsstelle|abnahmestelle|leistungsort|einsatzort|baustelle|objekt|liegenschaft|grundstück/i;
+
+/**
+ * Objekt aus der Adresse im Belegtext — deterministisch, nie geraten (Owner-Plan: „Objekt sicher:
+ * Objektadresse“). Zuerst Liefer-/Leistungsort-Zeilen (mit Folgezeile), sonst der ganze Text; nur wenn
+ * genau ein Objekt passt. Nach der Hausnummer darf keine weitere Ziffer folgen, außer Postleitzahl oder Stockwerk.
+ */
+export function objektAusAdresse(text: string, objekte: Array<{ code: string; street: string | null; postal_code: string | null }>): string | null {
+  const treffer = (stelle: string): string[] => {
+    const n = adressNorm(stelle);
+    return objekte.filter((o) => {
+      if (!o.street) return false;
+      const k = adressNorm(o.street);
+      for (let i = n.indexOf(k); i >= 0; i = n.indexOf(k, i + 1)) {
+        const rest = n.slice(i + k.length);
+        // „Marktgasse 245“ ist nicht „Marktgasse 24“; erlaubt sind Postleitzahl und Stockwerk („19, 2.OG“).
+        if (!/^\d/.test(rest) || /^\d{5}(\D|$)/.test(rest) || /^\d{1,2}(og|eg|dg|ug|ob|stock|etage|whg|wohnung)/.test(rest)) return true;
+      }
+      return false;
+    }).map((o) => o.code);
+  };
+  const zeilen = text.split('\n');
+  const ort = new Set<string>();
+  zeilen.forEach((z, i) => { if (ORT_ZEILE.test(z)) for (const c of treffer(`${z} ${zeilen[i + 1] ?? ''}`)) ort.add(c); });
+  if (ort.size === 1) return [...ort][0];
+  if (ort.size > 1) return null;
+  const ganz = new Set(treffer(text));
+  return ganz.size === 1 ? [...ganz][0] : null;
+}
+
 /** Volltext eines Belegs: PDF-Text, bei Mail Mailtext plus der eine PDF-Anhang. Nur lesend aus der Quelle. */
 export const belegText: TextLesen = async (e) => {
   if (e.typ === 'mail') {
     const a = await originalAnsicht(e.kennung);
     let t = a.text ?? '';
+    /* Mehrere PDFs (Befund 07.12.2026 Hilliger: Rechnung + Prüfbericht): die mit „Rechnung“ im Namen,
+       sonst alle — höchstens drei. Die KI lehnt ab, wenn darin mehrere Rechnungen stehen. */
     const pdfs = a.anhaenge.filter((x) => /\.pdf$/i.test(x.name));
-    if (pdfs.length === 1) {
-      const d = await originalDatei(e.kennung, pdfs[0].nr);
+    const rechnungen = pdfs.filter((x) => /rechnung|invoice|faktura/i.test(x.name));
+    for (const x of (rechnungen.length ? rechnungen : pdfs).slice(0, 3)) {
+      const d = await originalDatei(e.kennung, x.nr);
       t += `\n\n--- Anhang ${d.name} ---\n${pdfText(d.inhalt)}`;
     }
     return t;
@@ -327,9 +370,26 @@ const HARTER_AUSSCHLUSS = /Gutschrift|Nebenkostenabrechnung an Mieter|Ausgangsre
 
 export interface KiZugang { ki: KiClient; textLesen?: TextLesen }
 
-export async function pruefeBeleg(e: ElementStand, regeln: AusgabenRegel[], kiZugang?: KiZugang): Promise<Pruefung> {
+export async function pruefeBeleg(e: ElementStand, regeln: AusgabenRegel[], kiZugang?: KiZugang, o: { adresseSuchen?: boolean } = {}): Promise<Pruefung> {
   const b = e.bewertung;
-  const objekt = String(b?.objekt ?? '').toLowerCase() || null;
+  let objekt = String(b?.objekt ?? '').toLowerCase() || null;
+  let objektGrund = '';
+  let volltextVorab: string | null = null;
+  if (b?.art === 'rechnung' && !objekt) {
+    /* Ohne Objekt in der Bewertung: erst das vom Owner am Vorgang gesetzte Objekt, dann die Adresse im
+       Beleg (Befund 07.12.2026: Hilliger-Heizöl, Lieferort Schönhalde 28 nur im PDF-Anhang). */
+    if (e.vorgang) {
+      const { rows } = await query<{ objekt: string | null }>(`SELECT lower(daten->>'objekt') AS objekt FROM sek_vorgaenge WHERE id = $1`, [e.vorgang]);
+      if (rows[0]?.objekt) { objekt = rows[0].objekt; objektGrund = ' (Objekt vom Vorgang)'; }
+    }
+    if (!objekt && kiZugang && o.adresseSuchen) {
+      volltextVorab = await (kiZugang.textLesen ?? belegText)(e);
+      const { rows: objekte } = await query<{ code: string; street: string | null; postal_code: string | null }>(
+        'SELECT code, street, postal_code FROM properties WHERE code = ANY($1::text[])', [Object.keys(OBJEKT_ORDNER)]);
+      objekt = objektAusAdresse(volltextVorab, objekte);
+      if (objekt) objektGrund = ' (Objekt aus der Lieferadresse)';
+    }
+  }
   const basis: Pruefung = { element: e.kennung, vorgang: e.vorgang ?? null, objekt, titel: e.titel, ergebnis: 'nicht-betroffen', grund: '' };
   if (!b || b.art !== 'rechnung' || !objekt || !OBJEKT_ORDNER[objekt]) return { ...basis, grund: 'keine Objektrechnung' };
   const offen = (grund: string): Pruefung => ({ ...basis, ergebnis: 'offen', grund });
@@ -373,7 +433,7 @@ export async function pruefeBeleg(e: ElementStand, regeln: AusgabenRegel[], kiZu
         const katId = await kostenartId(k.kostenart);
         if (!katId) return offen(`Kostenart ${k.kostenart} unbekannt`);
         return abschliessen(basis, propertyId, {
-          lieferant: k.lieferant, nr, datum, betrag, grundlage: k.grundlage, ki: false, pruefen: false,
+          lieferant: k.lieferant, nr, datum, betrag, grundlage: k.grundlage + objektGrund, ki: false, pruefen: false,
           positionen: [{ kostenart: k.kostenart, umlagefaehig: k.umlagefaehig, betrag, von: datum, bis: datum, cost_category_id: katId }],
         });
       }
@@ -382,7 +442,7 @@ export async function pruefeBeleg(e: ElementStand, regeln: AusgabenRegel[], kiZu
 
   /* 2. KI-Weg: ganzer Rechnungstext, Antwort deterministisch geprüft. */
   if (!kiZugang) return offen(grundFest!);
-  const volltext = (await (kiZugang.textLesen ?? belegText)(e)).replace(/[ \t]+/g, ' ').trim();
+  const volltext = (volltextVorab ?? await (kiZugang.textLesen ?? belegText)(e)).replace(/[ \t]+/g, ' ').trim();
   if (volltext.length < 40) return offen(`${grundFest} — Rechnungstext nicht lesbar (Scan ohne Text?)`);
   const { rows: kats } = await query<{ id: number; code: string; name: string }>('SELECT id, code, name FROM cost_categories WHERE active ORDER BY id');
   const bisher = [...new Set(hist.map((h) => `${h.lieferant}: ${h.kostenart}${h.umlagefaehig ? '' : ' (nicht umlagefähig)'}`))].slice(0, 40);
@@ -404,7 +464,7 @@ export async function pruefeBeleg(e: ElementStand, regeln: AusgabenRegel[], kiZu
   const idNach = new Map(kats.map((k) => [k.code, k.id]));
   const p = await abschliessen(basis, propertyId, {
     lieferant: a.lieferant, nr: a.rechnungsnummer, datum: a.rechnungsdatum, betrag: a.brutto,
-    grundlage: a.sicher ? `KI aus dem Rechnungstext${a.hinweis ? ` (${a.hinweis})` : ''}` : `KI unsicher — Kostenart prüfen${a.hinweis ? ` (${a.hinweis})` : ''}`,
+    grundlage: (a.sicher ? `KI aus dem Rechnungstext${a.hinweis ? ` (${a.hinweis})` : ''}` : `KI unsicher — Kostenart prüfen${a.hinweis ? ` (${a.hinweis})` : ''}`) + objektGrund,
     ki: true, pruefen: !a.sicher,
     positionen: a.positionen.map((x) => ({ ...x, cost_category_id: idNach.get(x.kostenart)! })),
   });
@@ -695,10 +755,14 @@ export async function belegautomatik(o: {
   ki?: KiZugang;
   /** Höchstzahl KI-Aufrufe (Vorgabe KI_JE_LAUF; Nachlauf: unbegrenzt). */
   kiGrenze?: number;
+  /** Nachlauf: nur diese Belege (vom Owner freigegebene Liste aus dem Trockenlauf). */
+  nurElemente?: string[];
 }): Promise<LaufErgebnis> {
-  const bedingungen = [`daten->'bewertung'->>'art' = 'rechnung'`, `lower(daten->'bewertung'->>'objekt') = ANY($1::text[])`];
+  const bedingungen = [`daten->'bewertung'->>'art' = 'rechnung'`,
+    `(lower(daten->'bewertung'->>'objekt') = ANY($1::text[]) OR coalesce(daten->'bewertung'->>'objekt', '') = '')`];
   const werte: unknown[] = [Object.keys(OBJEKT_ORDNER)];
   if (o.seit) { werte.push(o.seit); bedingungen.push(`daten->>'datum' >= $${werte.length}`); }
+  if (o.nurElemente) { werte.push(o.nurElemente); bedingungen.push(`daten->>'kennung' = ANY($${werte.length}::text[])`); }
   if (o.nurOffeneVorgaenge) bedingungen.push(`daten->>'vorgang' IN (SELECT id FROM sek_vorgaenge WHERE status IN ('offen','wartet','ruhend'))`);
   // Dokumente vor Mails: Die weitergeleitete Mail zur selben Rechnung findet dann die Buchung schon vor.
   const { rows } = await query<{ daten: ElementStand }>(
@@ -719,7 +783,10 @@ export async function belegautomatik(o: {
     erg.geprueft++;
     let p: Pruefung;
     const kiErlaubt = o.ki && erg.kiAufrufe < kiGrenze && !(e.vorgang && kiErledigt.has(e.vorgang) && !o.trocken);
-    try { p = await pruefeBeleg(e, regeln, kiErlaubt ? o.ki : undefined); } catch (err: any) {
+    /* Adresse lesen kostet einen Abruf aus der Quelle: im Stundenlauf nur für Belege der letzten 3 Tage,
+       im Nachlauf (ohne `seit`) immer. Private Rechnungen ohne Objekt bleiben so nicht ewig im Lauf. */
+    const adresseSuchen = !o.seit || Date.parse(e.datum) > Date.now() - 3 * 86_400_000;
+    try { p = await pruefeBeleg(e, regeln, kiErlaubt ? o.ki : undefined, { adresseSuchen }); } catch (err: any) {
       erg.fehler++; o.log?.(`[belegautomatik] ${e.kennung}: ${String(err?.message ?? err).slice(0, 160)}`); continue;
     }
     if (p.ergebnis === 'buchen' && o.trocken) {

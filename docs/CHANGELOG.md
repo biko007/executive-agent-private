@@ -9,6 +9,7 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 - `sekretariat/belegautomatik.ts`: KI-Weg (`kiSystem`, `jsonAus`, `kiAntwortPruefen`, `belegText`), Positionen je Kostenart (`source_key …:pN`), Rückgängig je Rechnung, Doppelprüfung über Objekte hinweg, KI-Deckel 20 je Lauf.
 - Stundenlauf übergibt die KI nur im Sekretariat-Modus `ki`; Nachlauf-Skript `--ki`.
 - NK-Vorschau und „🧾 Automatisch gebucht“ zeigen „(Kostenart KI)“ bzw. „⚠️ Kostenart prüfen“.
+- Objekt aus Vorgang bzw. Lieferadresse, mehrere PDF-Anhänge, Rechnungen ohne Nummer; Nachlauf `--nur`, `--ohne-bank` (Befund Hilliger-Heizöl S28).
 - Befunde Trockenlauf: Modell stellte Herleitung vor das JSON (16/37) → JSON-Extraktion; Maurer 26115558 bei N24 und D4 zugeordnet → Doppelprüfung über Objekte.
 
 ## 2026-12-07 — Belegautomatik: eindeutige Objektrechnungen ohne Owner-Klick buchen

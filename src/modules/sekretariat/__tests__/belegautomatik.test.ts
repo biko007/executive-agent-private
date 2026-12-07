@@ -376,4 +376,35 @@ describe('KI-Kostenart (Owner 07.12.2026)', () => {
     const gedeckelt = await ba.belegautomatik({ zustand, trocken: true, ki: kiMit(antwort(), 'd-b0000040'), kiGrenze: 0 });
     expect(gedeckelt.kiAufrufe).toBe(0);
   });
+
+  test('Objekt aus der Lieferadresse (Sperrschrift, Empfänger ≠ Lieferort, Postleitzahl)', () => {
+    const objekte = [
+      { code: 's28', street: 'Schönhalde 28', postal_code: '78532' }, { code: 'zz5', street: 'Zelterweg 5', postal_code: '78532' },
+      { code: 'l19', street: 'Leutenbergstraße 19', postal_code: '78532' }, { code: 'mg24', street: 'Marktgasse 24', postal_code: '78532' },
+    ];
+    const hilliger = 'Herr\nZelterweg 5\n78532 Tuttlingen\nLieferort:   S ch ö n h a l d e 2 8 7 8 5 3 2 M ö h r i n g e n\nHeizöl 3600 l';
+    expect(ba.objektAusAdresse(hilliger, objekte)).toBe('s28');
+    expect(ba.objektAusAdresse('Verbrauchsstelle: Leutenbergstr. 19, 2.OG', objekte)).toBe('l19');
+    expect(ba.objektAusAdresse('Rechnung an Zelterweg 5, Tuttlingen', objekte)).toBe('zz5');           // nur eine Adresse im Text
+    expect(ba.objektAusAdresse('Zelterweg 5 … Marktgasse 24', objekte)).toBeNull();                      // zwei Adressen, kein Lieferort
+    expect(ba.objektAusAdresse('Lieferort: Marktgasse 245', objekte)).toBeNull();                        // andere Hausnummer
+  });
+
+  test('Rechnung ohne Objekt und ohne Nummer (Hilliger): Objekt aus dem Lieferort, Ersatznummer, gebucht', async () => {
+    await schreibe([{ ...vorgang('v-b0000090', ['m-b0000090']), objekt: null }],   // wie im echten Fall: Vorgang ohne Objekt
+      [beleg('m-b0000090', 'v-b0000090', { typ: 'mail', objekt: null, titel: 'Rechnung Heizöl', beleg: 'm-b0000090 (m365)', nummern: ['3406115'], betraege: [] })]);
+    await db.query(`INSERT INTO properties (code, name, street, postal_code, city, property_type, owner)
+                    VALUES ('s28', 'S28', 'Schönhalde 28', '78532', 'Tuttlingen', 'residential', 'Test') ON CONFLICT DO NOTHING`);
+    const text = 'Herr\nZelterweg 5\n78532 Tuttlingen\nRechnung über Privatverkauf\nLieferort: Schönhalde 28 78532 Möhringen\nLieferdatum 13.11.2026\nHeizöl 3600 l 1,35 € 4860,00 €';
+    const ki = { ki: async () => ({ text: antwort({ lieferant: 'Daniela Sambale (Privatverkauf)', rechnungsnummer: '', rechnungsdatum: '2026-11-04', brutto: 4860,
+      positionen: [{ kostenart: 'heizung', umlagefaehig: true, betrag: 4860, von: '2026-11-13', bis: '2026-11-13' }] }), tokensEin: 1, tokensAus: 1 }),
+      textLesen: async (e: any) => (e.kennung === 'm-b0000090' ? text : '') };
+    const r = await ba.belegautomatik({ zustand, hochladen: keinUpload, ki, nurElemente: ['m-b0000090'] });
+    expect(r.geprueft).toBe(1);
+    const z = r.zeilen[0];
+    expect(z).toMatchObject({ objekt: 's28', ergebnis: 'buchen' });
+    expect(z.grund).toMatch(/Lieferadresse/);
+    const b = (await db.query<any>(`SELECT * FROM expense_bookings WHERE source_key = 'auto-sek:s28:ohnenr20261104'`)).rows[0];
+    expect(b).toMatchObject({ amount_gross: '4860.00', umlagefaehig: true, invoice_number: 'ohne Nr. 2026-11-04' });
+  });
 });

@@ -5,6 +5,9 @@
  *   bun run scripts/belegautomatik-nachlauf.ts --ausfuehren --freigabe-liegt-vor [--ausser 15,16]
  *                                         bucht die eindeutigen (nur nach Owner-Freigabe „Nachlauf ok“);
  *                                         --ausser: Bankvorschläge, die der Owner ausgenommen hat
+ *   --ki                                  Kostenart von der KI (Owner 07.12.2026)
+ *   --nur d-…,m-…                         nur diese Belege (freigegebene Liste aus dem Trockenlauf)
+ *   --ohne-bank                           Bankvorschläge nicht anfassen
  *
  * --ausfuehren ist eine Produktiv-Mutation (C2): vorher frischer Dump, Rücknahme über
  * POST /api/sekretariat/buchungen/<id>/rueckgaengig je Buchung (archiviert, löscht nicht).
@@ -26,13 +29,16 @@ if (!trocken && !process.argv.includes('--freigabe-liegt-vor')) {
 const zustand = path.join(os.homedir(), '.openclaw', 'workspace', 'artifacts', 'personal', 'sekretariat');
 const ausserArg = process.argv[process.argv.indexOf('--ausser') + 1];
 const ausser = process.argv.includes('--ausser') ? ausserArg.split(',').map(Number).filter(Number.isInteger) : [];
+const nurArg = process.argv.includes('--nur') ? process.argv[process.argv.indexOf('--nur') + 1] : null;
+const nurElemente = nurArg ? nurArg.split(',').map((x) => x.trim()).filter(Boolean) : undefined;
+const ohneBank = process.argv.includes('--ohne-bank');
 const euro = (n: number) => n.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
 
 try {
   // --ki: Kostenart von der KI (Owner „KI-Kostenart ok“ 07.12.2026); ohne Deckel, Kosten stehen am Ende.
   const ki = process.argv.includes('--ki') && process.env.ANTHROPIC_API_KEY ? { ki: anthropicClient(process.env.ANTHROPIC_API_KEY) } : undefined;
-  const r = await belegautomatik({ zustand, nurOffeneVorgaenge: true, trocken, ki, kiGrenze: 500, log: console.error });
-  const b = await bankvorschlaegeAutomatik({ trocken, ausser, log: console.error });
+  const r = await belegautomatik({ zustand, nurOffeneVorgaenge: true, trocken, ki, kiGrenze: 500, nurElemente, log: console.error });
+  const b = ohneBank ? { zeilen: [], gebucht: 0, fehler: 0 } : await bankvorschlaegeAutomatik({ trocken, ausser, log: console.error });
   if (!trocken) await schreibeAbbild(zustand);
 
   const zeilen: string[] = [];
@@ -40,11 +46,11 @@ try {
   zeilen.push(`${trocken ? 'würde buchen' : 'gebucht'}: ${r.gebucht} · bereits gebucht: ${r.bereits} · bleibt offen: ${r.offen} · Fehler: ${r.fehler}`, '');
   const buchen = r.zeilen.filter((z) => z.ergebnis === 'buchen');
   if (buchen.length) {
-    zeilen.push('| Objekt | Lieferant | Rechnung | Datum | Betrag | Kostenart (Zeitraum) | Grundlage |', '|---|---|---|---|---|---|---|');
+    zeilen.push('| Beleg | Objekt | Lieferant | Rechnung | Datum | Betrag | Kostenart (Zeitraum) | Grundlage |', '|---|---|---|---|---|---|---|---|');
     for (const z of buchen) {
       const x = z.buchung!;
       const arten = x.positionen.map((q) => `${q.kostenart}${q.umlagefaehig ? '' : ' (n. uml.)'} ${euro(q.betrag)}${q.von !== q.bis ? ` ${q.von}–${q.bis}` : ''}`).join('<br>');
-      zeilen.push(`| ${z.objekt!.toUpperCase()} | ${x.lieferant} | ${x.nr} | ${x.datum} | ${euro(x.betrag)} | ${arten} | ${x.pruefen ? '⚠️ ' : ''}${x.grundlage.replace(/\|/g, '/')} |`);
+      zeilen.push(`| ${z.element} | ${z.objekt!.toUpperCase()} | ${x.lieferant} | ${x.nr} | ${x.datum} | ${euro(x.betrag)} | ${arten} | ${x.pruefen ? '⚠️ ' : ''}${x.grundlage.replace(/\|/g, '/')} |`);
     }
     zeilen.push('');
   }
