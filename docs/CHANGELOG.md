@@ -4,6 +4,21 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 2026-12-07 — Belegautomatik: eindeutige Objektrechnungen ohne Owner-Klick buchen
+
+Seit Oktober lagen 72 Buchungsvorschläge offen, die letzte Kostenbuchung stammte vom 05.11.;
+„Erledigt“ im Sekretariat führte den vorgeschlagenen Schritt nie aus. Owner-Plan 07.12.2026:
+Eindeutiges wird automatisch gebucht und abgelegt. Neu `sekretariat/belegautomatik.ts` im
+Stundenlauf (ab 08.12.2026, Bestand nur per `scripts/belegautomatik-nachlauf.ts`), Karte „🧾 Beleg“
+im Vorgang, Liste „🧾 Automatisch gebucht“ mit „Rückgängig“ (archiviert). Befunde beim Bau: Die
+Erkennung der Rechnungsnummer blieb am „Re“ von „Rechnungsnummer“ hängen; eine Pellet-Lieferung
+war am 14.10.2026 bewusst archiviert und wäre ohne Sperre für Zurückgenommenes wieder eingebucht
+worden; Buchungen aus Bestandsrechnungen tragen kein Zahldatum (Doppelprüfung über Leistungsbeginn).
+Trockenlauf Bestand: von 58 Objektrechnungen offener Vorgänge 1 eindeutig, von 72 Bankvorschlägen 2;
+Hauptgründe: Lieferanten mit wechselnder Kostenart (Maurer, Stadtwerke), Jahresabrechnungen, 60 Abschläge.
+
+---
+
 ## 2026-12-07 — Sekretariat: neue Themen erst ab zwei Vorgängen
 
 Die KI legte zu fast jedem Beleg ein eigenes Thema an (32 von 37 Themen automatisch, viele mit

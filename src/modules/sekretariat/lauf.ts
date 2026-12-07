@@ -88,6 +88,12 @@ export interface Vorgang {
    * (außer der Owner hat den Text geschrieben).
    */
   abschluss?: { text: string; zeit: string; quelle: 'ki' | 'owner'; stand: string };
+  /**
+   * Belegautomatik (Owner-Plan 07.12.2026, `belegautomatik.ts`): Stand der automatischen Buchung
+   * einer Objektrechnung. `gebucht`: gebucht (und abgelegt, soweit möglich); `offen`: nicht eindeutig,
+   * `text` nennt den Grund; `zurueckgenommen`: vom Owner zurückgenommen — die Automatik bucht nicht erneut.
+   */
+  buchung?: { status: 'gebucht' | 'offen' | 'zurueckgenommen'; text: string; zeit: string; buchungId?: number; betrag?: number; kostenart?: string; ablage?: string };
   /** Owner hat selbst geantwortet (gesendet.ts); Vorgang wartet auf die Gegenseite. */
   eigeneAntwort?: { zeit: string; element: string; postfach: string; vorherSchritt: string };
   verweis?: string;

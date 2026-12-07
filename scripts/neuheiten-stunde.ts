@@ -26,7 +26,7 @@ import path from 'node:path';
 import { dropboxZugang, dropboxVollzugang } from '../src/adapters/dropbox-zugang.js';
 import { graphGet, graphToken } from '../src/shared/m365/index.js';
 import { rueckmeldungen, graphEntwurfSuche } from '../src/modules/sekretariat/rueckmeldung.js';
-import { aktiverSpeicher } from '../src/modules/sekretariat/speicher.js';
+import { aktiverSpeicher, schreibeAbbild } from '../src/modules/sekretariat/speicher.js';
 import { ladeRegeln, regelnAnlegenFallsFehlend } from '../src/modules/mail-register/relevanz.js';
 import { mailLauf, mailZeile, MAIL_QUELLEN, QUELLE_ANZEIGE, POSTFACH, gmailKonfiguriert, regelnMitEigenenAdressen, type MailLaufErgebnis } from '../src/modules/neuheiten/mail-lauf.js';
 import {
@@ -55,6 +55,7 @@ import { fristAbgleich, type GesendeteMail } from '../src/modules/sekretariat/fr
 import { eigeneAntworten } from '../src/modules/sekretariat/gesendet.js';
 import { stammAbgleich, bezuegeAbgleichen } from '../src/modules/sekretariat/bezug.js';
 import { erzeugeAbschluesse } from '../src/modules/sekretariat/abschluss.js';
+import { belegautomatik, bankvorschlaegeAutomatik, AUTO_START } from '../src/modules/sekretariat/belegautomatik.js';
 import { zuordnungsFragen, vorgaengeSeitVorlauf, VORBRIEFING_DECKEL_USD } from '../src/modules/sekretariat/index.js';
 import { leseZeitplan, tagesplan, faelligerVorlauf, ZEITPLAN_ALT_STUNDEN } from '../src/modules/briefing/index.js';
 import type { VorbriefingStand } from '../src/modules/briefing/index.js';
@@ -705,6 +706,17 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
         const bz = await bezuegeAbgleichen({ log });
         log(`sekretariat-bezuege: ${n} Stammbezüge, ${bz.zuordnungen} neue Zuordnung(en), ${bz.neueBezuege} neue Bezüge`);
       } catch (e: any) { warn(`neuheiten: Bezüge nicht abgleichbar: ${String(e?.message ?? e).slice(0, 200)}`); }
+
+      /* Belegautomatik (Owner-Plan 07.12.2026): eindeutige Objektrechnungen und Bankvorschläge selbst buchen,
+         neue Post ab AUTO_START; der Bestand nur über den freigegebenen Nachlauf. Ohne KI-Aufruf. */
+      try {
+        const bl = await belegautomatik({ zustand: SEK_ZUSTAND, seit: AUTO_START, log });
+        const bk = await bankvorschlaegeAutomatik({ seit: AUTO_START, log });
+        if (bl.gebucht || bk.gebucht || bl.fehler || bk.fehler) {
+          log(`sekretariat-belegautomatik: ${bl.gebucht} Rechnung(en), ${bk.gebucht} Bankvorschlag/-vorschläge gebucht; ${bl.offen} offen; ${bl.fehler + bk.fehler} Fehler`);
+        }
+        await schreibeAbbild(SEK_ZUSTAND);
+      } catch (e: any) { warn(`neuheiten: Belegautomatik nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }
       if (sekEinstellungen().modus === 'ki' && env('ANTHROPIC_API_KEY')) {
         try {
           const ab = await erzeugeAbschluesse({ ki: anthropicClient(env('ANTHROPIC_API_KEY')), zustand: SEK_ZUSTAND, jetzt, log });

@@ -1,0 +1,58 @@
+/**
+ * Belegautomatik — einmaliger Nachlauf über den Bestand (Owner-Plan 07.12.2026, Abschnitt „Bestand“).
+ *
+ *   bun run scripts/belegautomatik-nachlauf.ts --trocken      Liste „würde buchen / bleibt offen, warum“, bucht nichts
+ *   bun run scripts/belegautomatik-nachlauf.ts --ausfuehren   bucht die eindeutigen (nur nach Owner-Freigabe „Nachlauf ok“)
+ *
+ * --ausfuehren ist eine Produktiv-Mutation (C2): vorher frischer Dump, Rücknahme über
+ * POST /api/sekretariat/buchungen/<id>/rueckgaengig je Buchung (archiviert, löscht nicht).
+ * Erfasst werden Objektrechnungen offener, wartender und ruhender Vorgänge sowie alle offenen Bankvorschläge.
+ */
+import { belegautomatik, bankvorschlaegeAutomatik } from '../src/modules/sekretariat/belegautomatik.js';
+import { schreibeAbbild } from '../src/modules/sekretariat/speicher.js';
+import { closePool } from '../src/shared/db/index.js';
+import path from 'node:path';
+import os from 'node:os';
+
+const trocken = !process.argv.includes('--ausfuehren');
+if (!trocken && !process.argv.includes('--freigabe-liegt-vor')) {
+  console.error('--ausfuehren nur mit --freigabe-liegt-vor (Owner „Nachlauf ok“ und frischer Dump, C2).');
+  process.exit(2);
+}
+// Wie neuheiten-stunde.ts (SEK_ZUSTAND): dort liegt das Lese-Abbild der Akte.
+const zustand = path.join(os.homedir(), '.openclaw', 'workspace', 'artifacts', 'personal', 'sekretariat');
+const euro = (n: number) => n.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
+
+try {
+  const r = await belegautomatik({ zustand, nurOffeneVorgaenge: true, trocken, log: console.error });
+  const b = await bankvorschlaegeAutomatik({ trocken, log: console.error });
+  if (!trocken) await schreibeAbbild(zustand);
+
+  const zeilen: string[] = [];
+  zeilen.push(`## Rechnungen in offenen Vorgängen (${r.geprueft} geprüft)`, '');
+  zeilen.push(`${trocken ? 'würde buchen' : 'gebucht'}: ${r.gebucht} · bereits gebucht: ${r.bereits} · bleibt offen: ${r.offen} · Fehler: ${r.fehler}`, '');
+  const buchen = r.zeilen.filter((z) => z.ergebnis === 'buchen');
+  if (buchen.length) {
+    zeilen.push('| Objekt | Lieferant | Rechnung | Datum | Betrag | Kostenart | Grundlage |', '|---|---|---|---|---|---|---|');
+    for (const z of buchen) {
+      const x = z.buchung!;
+      zeilen.push(`| ${z.objekt!.toUpperCase()} | ${x.lieferant} | ${x.nr} | ${x.datum} | ${euro(x.betrag)} | ${x.kostenart} | ${x.grundlage} |`);
+    }
+    zeilen.push('');
+  }
+  const gruende = new Map<string, number>();
+  for (const z of r.zeilen.filter((x) => x.ergebnis === 'offen')) {
+    const g = z.grund.replace(/\d[\d.,]*/g, 'n').replace(/\(#n\)/, '');
+    gruende.set(g, (gruende.get(g) ?? 0) + 1);
+  }
+  zeilen.push('Bleibt offen, Gründe:', '');
+  for (const [g, n] of [...gruende].sort((a, c) => c[1] - a[1])) zeilen.push(`- ${n} × ${g}`);
+  zeilen.push('', `## Bankvorschläge (${b.zeilen.length} offen geprüft)`, '');
+  for (const z of b.zeilen.filter((x) => x.ergebnis === 'buchen')) zeilen.push(`- ${trocken ? 'würde bestätigen' : 'bestätigt'}: #${z.id} ${z.regel} ${z.datum} ${euro(z.betrag)}`);
+  const bg = new Map<string, number>();
+  for (const z of b.zeilen.filter((x) => x.ergebnis === 'offen')) { const g = z.grund.replace(/#\d+/, '#'); bg.set(g, (bg.get(g) ?? 0) + 1); }
+  for (const [g, n] of [...bg].sort((a, c) => c[1] - a[1])) zeilen.push(`- bleibt offen: ${n} × ${g}`);
+  console.log(zeilen.join('\n'));
+} finally {
+  await closePool();
+}

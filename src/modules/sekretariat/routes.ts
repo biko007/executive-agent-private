@@ -25,6 +25,7 @@ import { aktualisieren, laufStatus } from './aktualisieren.js';
 import { BezugFehler, bezugListe, bezugZuordnen, bezugEntfernen, bezugUmbenennen, bezugZusammenfuehren } from './bezug.js';
 import { chronik, chronikMarkdown } from './chronik.js';
 import { abschlussSetzen } from './abschluss.js';
+import { autoBuchungen, rueckgaengig } from './belegautomatik.js';
 import { originalAnsicht, originalDatei } from './original.js';
 import { delegieren, DELEGATION_SCHLUESSEL } from './delegation.js';
 import { log as auditLog } from '../../shared/audit/index.js';
@@ -130,6 +131,8 @@ export function registerSekretariatHttpRoutes(api: any) {
           res.end(d.inhalt);
           return true;
         }
+        /* Belegautomatik (Owner-Plan 07.12.2026): automatisch gebuchte Rechnungen der letzten 60 Tage. */
+        if (methode === 'GET' && pfad === '/api/sekretariat/buchungen-auto') { json(res, 200, { buchungen: await autoBuchungen(60) }); return true; }
         const dm = pfad.match(new RegExp(`^/api/sekretariat/vorgaenge/${SCHLUESSEL}$`));
         if (methode === 'GET' && dm) {
           const d = await detail(dm[1]);
@@ -156,6 +159,13 @@ export function registerSekretariatHttpRoutes(api: any) {
           const r = await abschlussSetzen(am[1], (await leseKoerper(req))?.text, actor, u.zustand);
           await auditLog({ actor, module: 'sekretariat', action: 'vorgang.vermerk', entityType: 'vorgang', entityId: am[1], source: 'dashboard' });
           json(res, 200, r);
+          return true;
+        }
+        /* Automatische Buchung zurücknehmen: archiviert, löscht nicht; Audit in rueckgaengig(). */
+        const rbm = pfad.match(/^\/api\/sekretariat\/buchungen\/(\d{1,9})\/rueckgaengig$/);
+        if (rbm) {
+          const ok = await rueckgaengig(u.zustand, Number(rbm[1]), actor);
+          json(res, ok ? 200 : 404, ok ? { ok: true } : { error: 'Keine aktive automatische Buchung', code: 'BUCHUNG_UNBEKANNT' });
           return true;
         }
         const bam = pfad.match(new RegExp(`^/api/sekretariat/bezuege/${BEZUG}/(umbenennen|zusammenfuehren)$`));
