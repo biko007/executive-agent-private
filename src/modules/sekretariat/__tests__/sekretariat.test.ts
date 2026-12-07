@@ -183,6 +183,28 @@ describe('Verarbeiten: Vorgänge, Netz, Ablage, Deckel, Statuskette', () => {
     expect(w.wiedereroeffnet).toMatchObject({ element: 'm-b', vorherVerweis: 'Dashboard 2026-12-03' });
   });
 
+  test('PDF-Anhänge werden vor der Bewertung gelesen (Owner 07.12.2026: „das geht nie ohne“)', async () => {
+    const z = tmp();
+    const ki = fakeKi([bew()]);
+    const gelesen: string[] = [];
+    const anhangLesen = async (e: Element) => { gelesen.push(e.kennung); return '--- Anhang Rechnung.pdf ---\nLieferort: Schönhalde 28 · Heizöl 4860,00 €'; };
+    await verarbeite([
+      mail({ kennung: 'm-h1', messageId: '<h1@x>', titel: 'Rechnung Heizöl', text: 'hier ist die Rechnung', anhaenge: ['Rechnung Heizöl.pdf', 'Prüfbericht.pdf'] }),
+      mail({ kennung: 'm-h2', messageId: '<h2@x>', titel: 'Termin', text: 'ohne Anhang', anhaenge: ['foto.jpg'] }),
+    ], deps(z, ki, { anhangLesen }));
+    expect(gelesen).toEqual(['m-h1']);                       // nur, wo ein PDF hängt
+    expect(ki.aufrufe[0]).toMatch(/Lieferort: Schönhalde 28/);  // der Inhalt erreicht die Bewertung
+    expect(ki.aufrufe[1]).not.toMatch(/Anhang Rechnung/);
+  });
+
+  test('nicht lesbarer Anhang wird benannt, die Bewertung läuft trotzdem', async () => {
+    const z = tmp();
+    const ki = fakeKi([bew()]);
+    await verarbeite([mail({ kennung: 'm-h3', messageId: '<h3@x>', anhaenge: ['Rechnung.pdf'] })],
+      deps(z, ki, { anhangLesen: async () => { throw new Error('Graph 503'); } }));
+    expect(ki.aufrufe[0]).toMatch(/PDF-Anhänge nicht lesbar: Graph 503/);
+  });
+
   test('gleicher Titel und Objekt ohne Kennung → derselbe Vorgang', async () => {
     const z = tmp();
     await verarbeite([mail({ kennung: 'm-a' }), mail({ kennung: 'm-c', messageId: '<c@x>', datum: '2026-10-23T00:00:00Z' })], deps(z, fakeKi([bew()])));

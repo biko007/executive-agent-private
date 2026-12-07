@@ -141,7 +141,8 @@ export function nutzerPrompt(e: Element): string {
     e.anhaenge?.length ? `Anhänge: ${e.anhaenge.join(', ')}` : '',
     '',
     /* IBAN und Kontonummern verlassen den Server nicht (C5). */
-    e.text ? `Text (gekürzt):\n${ohneZugangsdaten(maskiere(e.text.slice(0, 3000)))}` : 'Text: (keiner lesbar)',
+    /* 12.000 Zeichen: Mailtext (≤ 3.000) plus Inhalt der PDF-Anhänge (Owner 07.12.2026). */
+    e.text ? `Text (gekürzt, mit Inhalt der PDF-Anhänge):\n${ohneZugangsdaten(maskiere(e.text.slice(0, 12_000)))}` : 'Text: (keiner lesbar)',
   ].filter((z) => z !== '').join('\n');
 }
 

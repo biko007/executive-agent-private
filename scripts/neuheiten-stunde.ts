@@ -57,6 +57,7 @@ import { stammAbgleich, bezuegeAbgleichen } from '../src/modules/sekretariat/bez
 import { erzeugeAbschluesse } from '../src/modules/sekretariat/abschluss.js';
 import { belegautomatik, bankvorschlaegeAutomatik, AUTO_START } from '../src/modules/sekretariat/belegautomatik.js';
 import { zuordnungsFragen, vorgaengeSeitVorlauf, VORBRIEFING_DECKEL_USD } from '../src/modules/sekretariat/index.js';
+import { pdfAnhaengeText } from '../src/modules/sekretariat/original.js';
 import { leseZeitplan, tagesplan, faelligerVorlauf, ZEITPLAN_ALT_STUNDEN } from '../src/modules/briefing/index.js';
 import type { VorbriefingStand } from '../src/modules/briefing/index.js';
 import { ImapFlow } from 'imapflow';
@@ -667,6 +668,8 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
     ergebnis = await verarbeite(elemente, {
       zustand: SEK_ZUSTAND, regeln, dokRegeln, ki: anthropicClient(env('ANTHROPIC_API_KEY')), kontext: ohneVorgaenge,
       deckelProStunde: nachlaufModus ? null : einst.deckelProStunde, jetzt, log,
+      // PDF-Anhänge vor der Bewertung lesen (Owner 07.12.2026: „das geht nie ohne“).
+      anhangLesen: (e) => pdfAnhaengeText(e as any),
       ...(vb ? { kostenDeckelUsd: VORBRIEFING_DECKEL_USD } : {}),
       bankVersicherer: /@([a-z0-9.-]*\.)?(ksk-tut\.de|vbsdn\.de|volksbank[a-z-]*\.de|vr-?bank[a-z-]*\.de|dzprivatbank\.com|comdirect\.de|revolut\.com|ubs\.com|gothaer\.(de|info)|allianz\.de|alte-leipziger\.de|standardlife\.de|ruv\.de|helvetia\.(de|ch)|pantaenius\.(de|com)|vohrer\.de|swisslife\.de|nuernberger\.de|debeka\.de|ergo\.de|axa\.de|hdi\.de)$/i,
     });

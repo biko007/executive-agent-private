@@ -17,6 +17,7 @@
  * Der Text ist Fremdtext; das Dashboard setzt ihn nur als Text ein.
  */
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { ImapFlow } from 'imapflow';
@@ -258,8 +259,9 @@ async function dateiHolen(e: ElementStand): Promise<OriginalDatei> {
 
 // ── Öffentlich ──────────────────────────────────────────────────────────
 
-export async function originalAnsicht(elementId: string): Promise<OriginalAnsicht> {
-  const e = await element(elementId);
+/** `elementId` oder das Element selbst (im Lauf ist es noch nicht gespeichert). */
+export async function originalAnsicht(elementId: string | ElementStand): Promise<OriginalAnsicht> {
+  const e = typeof elementId === 'string' ? await element(elementId) : elementId;
   const basis = { element: e.kennung, quelle: e.quelle, titel: e.titel };
   if (e.typ !== 'mail') {
     const name = path.basename(belegPfad(e)) || e.titel;
@@ -297,8 +299,8 @@ export async function originalAnsicht(elementId: string): Promise<OriginalAnsich
 }
 
 /** Datei (Dokument) oder Anhang Nr. `anhang` (ab 1) einer Mail. */
-export async function originalDatei(elementId: string, anhang?: number): Promise<OriginalDatei> {
-  const e = await element(elementId);
+export async function originalDatei(elementId: string | ElementStand, anhang?: number): Promise<OriginalDatei> {
+  const e = typeof elementId === 'string' ? await element(elementId) : elementId;
   if (e.typ !== 'mail') return dateiHolen(e);
   if (!anhang || anhang < 1) throw new OriginalFehler(400, 'ANHANG_FEHLT', 'Anhang-Nummer fehlt');
   if (MAIL_GRAPH[e.quelle]) {
@@ -344,4 +346,39 @@ export function istEigenerAbsender(von?: string | null): boolean {
 export function bezugsschreiben<T extends { datum: string; richtung?: string; von?: string }>(elemente: T[]): T | null {
   const ein = elemente.filter((e) => e.richtung !== 'gesendet' && !istEigenerAbsender(e.von)).sort((a, b) => (a.datum < b.datum ? 1 : -1));
   return ein[0] ?? null;
+}
+
+// ── PDF-Anhänge lesen (Owner 07.12.2026: „wir müssen immer die PDF-Anhänge lesen“) ──
+
+/** Text eines PDFs über pdftotext (erste `seiten` Seiten, Layout erhalten); leer ohne Textebene. */
+export function pdfText(pdf: Buffer | Uint8Array, seiten = 6): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anhang-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'a.pdf'), pdf);
+    const r = spawnSync('pdftotext', ['-f', '1', '-l', String(seiten), '-layout', '-q', path.join(dir, 'a.pdf'), '-'], { timeout: 20_000, encoding: 'utf-8' });
+    return r.error ? '' : String(r.stdout ?? '');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+/**
+ * Inhalt aller PDF-Anhänge einer Mail (höchstens `maxDateien`), je mit Kopfzeile „--- Anhang <Name> ---“.
+ * Befund 07.12.2026 (Hilliger-Heizöl): Die Bewertung sah nur „hier ist die Rechnung“, Lieferort, Betrag
+ * und Lieferant standen nur im PDF. Nur lesend aus der Quelle; ein nicht lesbarer Anhang wird benannt,
+ * damit die Bewertung weiß, dass etwas fehlt.
+ */
+export async function pdfAnhaengeText(e: ElementStand, o: { maxDateien?: number; seiten?: number } = {}): Promise<string> {
+  if (e.typ !== 'mail') return '';
+  const a = await originalAnsicht(e);
+  const pdfs = a.anhaenge.filter((x) => /\.pdf$/i.test(x.name) || /pdf/i.test(x.typ)).slice(0, o.maxDateien ?? 5);
+  const teile: string[] = [];
+  for (const x of pdfs) {
+    try {
+      const d = await originalDatei(e, x.nr);
+      const t = pdfText(d.inhalt, o.seiten ?? 6).replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
+      teile.push(`--- Anhang ${x.name} ---\n${t || '(PDF ohne Textebene — Scan, nicht lesbar)'}`);
+    } catch (err: any) {
+      teile.push(`--- Anhang ${x.name} ---\n(nicht lesbar: ${String(err?.message ?? err).slice(0, 80)})`);
+    }
+  }
+  return teile.join('\n\n');
 }

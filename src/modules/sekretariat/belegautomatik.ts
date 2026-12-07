@@ -27,16 +27,12 @@
  * Audit-Protokoll und lässt sich zurücknehmen (`rueckgaengig`: archiviert, löscht nicht).
  * Den Abschluss der NK-Abrechnung macht weiterhin der Owner.
  */
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { query, getClient } from '../../shared/db/index.js';
 import * as audit from '../../shared/audit/index.js';
 import { graphToken } from '../../shared/m365/index.js';
 import { ladeRegeln, verwirf, bestaetige, type AusgabenRegel } from '../assets/index.js';
 import { upsertSingleFileAfterUpload } from '../sharepoint/index.js';
-import { originalAnsicht, originalDatei } from './original.js';
+import { originalAnsicht, originalDatei, pdfText, pdfAnhaengeText } from './original.js';
 import { aendereVorgang } from './speicher.js';
 import { kostenUsd, type KiClient } from './ki.js';
 import { maskiere } from '../mail-register/relevanz.js';
@@ -275,16 +271,6 @@ export function kiAntwortPruefen(roh: string, codes: Set<string>): { antwort: Ki
     rechnungsdatum: a.rechnungsdatum, brutto, positionen, sicher, hinweis: String(a.hinweis ?? '').slice(0, 200) } };
 }
 
-/** PDF-Text über pdftotext (wie doc-register); leer, wenn es keine Textebene gibt. */
-function pdfText(pdf: Buffer, seiten = 6): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'beleg-'));
-  try {
-    fs.writeFileSync(path.join(dir, 'b.pdf'), pdf);
-    const r = spawnSync('pdftotext', ['-f', '1', '-l', String(seiten), '-layout', '-q', path.join(dir, 'b.pdf'), '-'], { timeout: 20_000, encoding: 'utf-8' });
-    return r.error ? '' : String(r.stdout ?? '');
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
-}
-
 export type TextLesen = (e: ElementStand) => Promise<string>;
 
 /** Adresse in Vergleichsform: klein, ß→ss, „Straße/Str.“ gleich, ohne Leerzeichen und Satzzeichen
@@ -324,20 +310,12 @@ export function objektAusAdresse(text: string, objekte: Array<{ code: string; st
   return ganz.size === 1 ? [...ganz][0] : null;
 }
 
-/** Volltext eines Belegs: PDF-Text, bei Mail Mailtext plus der eine PDF-Anhang. Nur lesend aus der Quelle. */
+/** Volltext eines Belegs: PDF-Text, bei Mail Mailtext plus alle PDF-Anhänge. Nur lesend aus der Quelle. */
 export const belegText: TextLesen = async (e) => {
   if (e.typ === 'mail') {
     const a = await originalAnsicht(e.kennung);
-    let t = a.text ?? '';
-    /* Mehrere PDFs (Befund 07.12.2026 Hilliger: Rechnung + Prüfbericht): die mit „Rechnung“ im Namen,
-       sonst alle — höchstens drei. Die KI lehnt ab, wenn darin mehrere Rechnungen stehen. */
-    const pdfs = a.anhaenge.filter((x) => /\.pdf$/i.test(x.name));
-    const rechnungen = pdfs.filter((x) => /rechnung|invoice|faktura/i.test(x.name));
-    for (const x of (rechnungen.length ? rechnungen : pdfs).slice(0, 3)) {
-      const d = await originalDatei(e.kennung, x.nr);
-      t += `\n\n--- Anhang ${d.name} ---\n${pdfText(d.inhalt)}`;
-    }
-    return t;
+    // Alle PDF-Anhänge (Owner 07.12.2026); mehrere Rechnungen darin lehnt die KI ab.
+    return `${a.text ?? ''}\n\n${await pdfAnhaengeText(e)}`;
   }
   const d = await originalDatei(e.kennung);
   return /\.pdf$/i.test(d.name) ? pdfText(d.inhalt) : '';
@@ -603,7 +581,10 @@ export async function ablegen(e: ElementStand, objekt: string, lieferant: string
   let datei: { name: string; inhalt: Buffer };
   if (e.typ === 'mail') {
     const ansicht = await originalAnsicht(e.kennung);
-    const pdfs = ansicht.anhaenge.filter((a) => /\.pdf$/i.test(a.name));
+    const alle = ansicht.anhaenge.filter((a) => /\.pdf$/i.test(a.name));
+    // Rechnung + Prüfbericht o. ä.: abgelegt wird das eine PDF mit „Rechnung“ im Namen.
+    const rechnung = alle.filter((a) => /rechnung|invoice|faktura/i.test(a.name));
+    const pdfs = alle.length > 1 && rechnung.length === 1 ? rechnung : alle;
     if (pdfs.length !== 1) return { pfad: null, grund: pdfs.length ? 'mehrere PDF-Anhänge — Ablage offen' : 'kein PDF-Anhang — Ablage offen' };
     datei = await originalDatei(e.kennung, pdfs[0].nr);
   } else {

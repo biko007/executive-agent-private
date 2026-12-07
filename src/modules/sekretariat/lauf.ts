@@ -141,6 +141,11 @@ export interface SekretariatDeps {
   probe?: boolean;
   bankVersicherer?: RegExp;
   log?: (m: string) => void;
+  /**
+   * Inhalt der PDF-Anhänge einer Mail — wird VOR der Bewertung an den Mailtext gehängt (Owner 07.12.2026:
+   * „wir müssen immer die PDF-Anhänge lesen, das geht nie ohne“). Im Stundenlauf `pdfAnhaengeText`.
+   */
+  anhangLesen?: (e: Element) => Promise<string>;
 }
 
 export interface Zaehler {
@@ -344,6 +349,16 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
     const perThread = e.typ === 'mail' ? vorgangPerThread(e, s) : null;
     const kontext: Kontext = { ...d.kontext, vorgaenge: vorgaengeStart,
       vorgaengeNeu: vorgangsListe({ ...s, vorgaenge: s.vorgaenge.filter((v) => beruehrt.has(v.kennung)) }, jetzt) };
+    /* PDF-Anhänge lesen, bevor bewertet wird: Lieferort, Betrag, Rechnungsnummer stehen oft nur dort.
+       Ohne PDF im Anhangsnamen kein Abruf; ein Abruffehler wird in den Text geschrieben, nicht verschwiegen. */
+    if (e.typ === 'mail' && d.anhangLesen && (e.anhaenge === undefined || e.anhaenge.some((n) => /\.pdf$/i.test(n)))) {
+      try {
+        const anhang = await d.anhangLesen(e);
+        if (anhang) e.text = `${e.text ?? ''}\n\n${anhang}`;
+      } catch (x: any) {
+        e.text = `${e.text ?? ''}\n\n(PDF-Anhänge nicht lesbar: ${String(x?.message ?? x).slice(0, 80)})`;
+      }
+    }
     let antwort;
     try {
       antwort = await bewerteMitKi(e, kontext, d.ki);

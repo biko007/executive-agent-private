@@ -4,6 +4,12 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 2026-12-07 — Sekretariat liest PDF-Anhänge vor jeder Bewertung
+
+- Owner: „wir müssen immer die PDF-Anhänge lesen. Das geht NIE ohne.“ Bisher sah die Bewertung bei Mails nur Betreff, Mailtext und Anhangsnamen.
+- `original.ts`: `pdfText`, `pdfAnhaengeText` (alle PDFs, bis 5, je 6 Seiten); `originalAnsicht`/`originalDatei` nehmen auch das Element selbst.
+- `lauf.ts`: `anhangLesen` vor `bewerteMitKi`; `ki.ts`: Text bis 12.000 Zeichen. Belegautomatik nutzt dieselbe Funktion; Ablage wählt bei Rechnung + Prüfbericht das Rechnungs-PDF.
+
 ## 2026-12-07 — Belegautomatik: KI-Kostenart und Aufteilung von Jahresabrechnungen
 
 - `sekretariat/belegautomatik.ts`: KI-Weg (`kiSystem`, `jsonAus`, `kiAntwortPruefen`, `belegText`), Positionen je Kostenart (`source_key …:pN`), Rückgängig je Rechnung, Doppelprüfung über Objekte hinweg, KI-Deckel 20 je Lauf.
