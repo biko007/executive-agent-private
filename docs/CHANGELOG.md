@@ -6,6 +6,11 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 
 
+## 08.12.2026 — Hausverwaltung N24/MG24: Entwürfe aus data@
+
+- Owner-Anweisung 08.12.2026 19:42: Mieterpost N24 → Absenderin La Perla GmbH, Signatur „Hausverwaltung N24 / La Perla GmbH“ (ohne GF-Nennung); MG24 → Signatur „Hausverwaltung MG24 im Auftrag von Jürgen Bickel“; beide aus `data@bikolino.com`.
+- `sekretariat/rueckmeldung.ts`: optionale Reportkopf-Zeile `postfach:` (nur eigene bikolino.com-Postfächer) bestimmt, wo die Entwurfssuche den Schritt abschließt (`entwurfPostfach`); ohne Zeile wie bisher A/B. Test `rueckmeldung-postfach.test.ts`.
+
 ## 08.12.2026 — Bereinigung aller Vorgänge
 
 - `scripts/vorgaenge-bereinigen.ts`: Gruppen je Gegenseite/Thema, KI-Prüfung der ganzen Akte (Plan + Probelauf), Anwenden nur „sicher“; Owner-Abschlüsse werden nie wieder geöffnet, ruhend nie auf offen. Lauf 08.12.2026: 31 Vorgänge zusammengeführt, 16 Status korrigiert (Plan `bereinigung/plan-20261208T1417.json`, Sicherung `openclaw-20261208-141748.dump`, `vorgaenge.json.vor-bereinigung-20261208T1418`).

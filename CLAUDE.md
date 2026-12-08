@@ -400,6 +400,7 @@ Gilt für Sekretariat, Nachfass-Logik und alle Mailentwürfe von cc.
 - **Postfach:** `hans.dampf@bikolino.com` (SharedMailbox, besteht seit vor 28.11.2026), Env `HANS_DAMPF_POSTFACH` gesetzt 28.11.2026. Der Stundenlauf liest seinen Posteingang nur lesend als Quelle `hans-dampf` (letzte 3 Tage, `absender/eingang.ts`) — Antworten auf B-Entwürfe landen so im Sekretariat.
 - Entwurf anlegen: `bun run scripts/mail-entwurf.ts --absender A|B --an … --betreff … --text-datei … [--antwort-auf <graph-id>] [--probe]` (nur `POST …/messages` bzw. `createReply`, Outlook-Kategorie „Absender …"; statischer Test: kein Versandaufruf). Yahoo-Entwürfe (A) wie bisher.
 - **Reportkopf:** Jeder Report mit Entwurf trägt zusätzlich `absender: A | B | B (Postfach fehlt)` (neben `betreff:`). Fehlt er bei „Entwurf …" in `aktion`, warnt der Bot.
+- **Hausverwaltung N24/MG24 (Owner 08.12.2026 19:42):** Mieterpost N24 und MG24 wird als Entwurf in **`data@bikolino.com`** angelegt (Antwort im Strang dort). N24: Absenderin La Perla GmbH, Gruß „Hausverwaltung N24 / La Perla GmbH“, **ohne** den Owner als GF zu nennen. MG24 (Owner privat Vermieter): Gruß „Hausverwaltung MG24 im Auftrag von Jürgen Bickel“. N24 und MG24 nie in einem Vorgang oder Entwurf mischen. Ton: äußerst freundlich, klar in der Sache. Report trägt dann `postfach: data@bikolino.com` — sonst findet die Rückmeldung den Entwurf nicht.
 
 **Die Postwege (Owner-Entscheidung 18.10.2026, erweitert 29.11.2026 um rechnung@ und Gmail):**
 

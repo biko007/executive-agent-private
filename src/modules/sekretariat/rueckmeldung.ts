@@ -28,6 +28,9 @@ export interface ReportKopf {
   auftrag?: string;
   betreff?: string;
   absender?: string;
+  /** Postfach, in dem der Entwurf liegt, wenn es nicht das des Absenders A/B ist (z. B. data@ für die
+   *  Hausverwaltung N24/MG24, Owner 08.12.2026). Nur eigene bikolino.com-Postfächer werden beachtet. */
+  postfach?: string;
   status?: string;
   titel?: string;
 }
@@ -40,13 +43,25 @@ export function leseReportKopf(datei: string, text: string): ReportKopf | null {
   if (ende < 1) return null;
   const k: ReportKopf = { datei };
   for (const z of zeilen.slice(1, ende)) {
-    const m = z.match(/^\s*(vorgang|auftrag|betreff|absender|status|titel)\s*:\s*(.*)$/);
+    const m = z.match(/^\s*(vorgang|auftrag|betreff|absender|postfach|status|titel)\s*:\s*(.*)$/);
     if (!m) continue;
     let w = m[2].trim();
     if ((w.startsWith('"') && w.endsWith('"')) || (w.startsWith("'") && w.endsWith("'"))) w = w.slice(1, -1);
     (k as any)[m[1]] = w;
   }
   return k;
+}
+
+/**
+ * In welchem Postfach der Entwurf zu suchen ist: `postfach:` aus dem Report, wenn es ein eigenes
+ * bikolino.com-Postfach ist (z. B. data@ für die Hausverwaltung N24/MG24, Owner 08.12.2026);
+ * sonst das Postfach des Absenders A/B wie bisher.
+ */
+export function entwurfPostfach(k: ReportKopf, hansDampf: string | null = hansDampfPostfach()): string {
+  const eigenes = (k.postfach ?? '').trim();
+  if (/^[^@\s]+@bikolino\.com$/i.test(eigenes)) return eigenes.toLowerCase();
+  if (/Postfach fehlt/.test(k.absender ?? '')) return entwurfZiel('A', null).postfach;
+  return entwurfZiel(/^A\b/.test(k.absender ?? '') ? 'A' : 'B', hansDampf).postfach;
 }
 
 export type EntwurfSuche = (postfach: string, betreff: string) => Promise<{ id: string; erstellt?: string } | null>;
@@ -118,8 +133,7 @@ export async function rueckmeldungen(o: RueckmeldungOptionen): Promise<{ ergebni
     for (const p of pruefen) {
       const k = p.daten ?? {} as ReportKopf;
       if (!k.betreff || k.status === 'fehler') continue;
-      const kategorie = /^A\b/.test(k.absender ?? '') ? 'A' : 'B';
-      const postfach = /Postfach fehlt/.test(k.absender ?? '') ? entwurfZiel('A', null).postfach : entwurfZiel(kategorie, hansDampfPostfach()).postfach;
+      const postfach = entwurfPostfach(k);
       let treffer: Awaited<ReturnType<EntwurfSuche>> = null;
       try { treffer = await o.entwurfSuche(postfach, k.betreff); } catch (e: any) { log(`[sekretariat] Entwurfsprüfung ${postfach}: ${String(e?.message ?? e).slice(0, 160)}`); continue; }
       if (!treffer) continue;
