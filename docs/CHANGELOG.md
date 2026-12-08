@@ -8,6 +8,10 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ## 08.12.2026 — Hausverwaltung N24/MG24: Entwürfe aus data@
 
+- Eigene Antworten (`gesendet.ts`) jetzt auch aus Gesendet von `data@` und `rechnung@` (Stundenlauf); ein nicht lesbares Postfach hält die übrigen nicht auf.
+- Vorgang `N24-MG24-Aussenstaende-NK2025-Doris` getrennt (Owner 08.12.2026, Sicherung `openclaw-20261208-202442.dump`): umbenannt in `N24-Aussenstaende-NK2025-Doris`; 2 MG24-Dateien → `MG24-NK2025-Casameta`; Widerspruch W1/W2 → neu `N24-NK2025-Widerspruch-W1-W2` (v-1e363475, wartet).
+- Dashboard (executive-dashboard e255db5): nach „Erledigt“, „Ruhen lassen“, „Freigabe bestätigen“ springt die Detailansicht zum nächsten Vorgang.
+
 - Owner-Anweisung 08.12.2026 19:42: Mieterpost N24 → Absenderin La Perla GmbH, Signatur „Hausverwaltung N24 / La Perla GmbH“ (ohne GF-Nennung); MG24 → Signatur „Hausverwaltung MG24 im Auftrag von Jürgen Bickel“; beide aus `data@bikolino.com`.
 - `sekretariat/rueckmeldung.ts`: optionale Reportkopf-Zeile `postfach:` (nur eigene bikolino.com-Postfächer) bestimmt, wo die Entwurfssuche den Schritt abschließt (`entwurfPostfach`); ohne Zeile wie bisher A/B. Test `rueckmeldung-postfach.test.ts`.
 

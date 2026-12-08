@@ -723,13 +723,15 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
        über den Mailverlauf den Vorgängen zuordnen; Vorgang wartet dann auf die Gegenseite. */
     if (!probe && !nachlaufModus) {
       try {
-        /* Owner 08.12.2026: alle Postfächer — M365 über Graph, Yahoo/Gmail/GMX über IMAP. */
+        /* Owner 08.12.2026: alle Postfächer — M365 über Graph (juergen.bickel@, data@ — Hausverwaltung N24/MG24 —,
+           rechnung@, hans.dampf@), Yahoo/Gmail/GMX über IMAP. */
         const imap = imapKonten();
         const ea = await eigeneAntworten({ zustand: SEK_ZUSTAND,
-          postfaecher: [OWNER, hansDampfPostfach(), ...imap.map((k) => k.postfach)].filter((p): p is string => !!p),
+          postfaecher: [OWNER, DATA, POSTFACH.rechnung, hansDampfPostfach(), ...imap.map((k) => k.postfach)].filter((p): p is string => !!p),
           holeGesendet: async (p, seit) => {
             const k = imap.find((x) => x.postfach === p);
-            if (!k) return gesendetMitGespraech(p, seit);
+            /* Ein nicht lesbares Postfach hält die übrigen nicht auf. */
+            if (!k) { try { return await gesendetMitGespraech(p, seit); } catch (e: any) { warn(`neuheiten: Gesendet ${p} nicht lesbar: ${String(e?.message ?? e).slice(0, 160)}`); return []; } }
             try { return await imapGesendetEigene(k, seit); }
             catch (e: any) { warn(`neuheiten: Gesendet ${p} nicht lesbar: ${String(e?.message ?? e).slice(0, 160)}`); return []; }
           },

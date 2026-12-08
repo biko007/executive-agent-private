@@ -94,6 +94,8 @@ describe('GMX per IMAP', () => {
     expect(t).toContain("nurSpezialOrdner: '\\\\All', auchSpamPapierkorb: true");
     const st = fs.readFileSync(path.join(ROOT, 'scripts/neuheiten-stunde.ts'), 'utf-8');
     expect(st).toContain('...imap.map((k) => k.postfach)');
+    /* Eigene Antworten auch aus data@ (Hausverwaltung N24/MG24) und rechnung@ (Owner 08.12.2026). */
+    expect(st).toContain('postfaecher: [OWNER, DATA, POSTFACH.rechnung, hansDampfPostfach()');
   });
 
   test('Quellcode: GMX-Pfade ohne Versand, Verschieben, Löschen, Entwurf', () => {
