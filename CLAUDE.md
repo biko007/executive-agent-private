@@ -411,6 +411,7 @@ Gilt für Sekretariat, Nachfass-Logik und alle Mailentwürfe von cc.
 | Geschäftspost | `juergen.bickel@bikolino.com` | Register vom 17.10.2026; stündlich seit 27.10.2026 (`neuheiten-stunde`) |
 | Rechnungseingang | `rechnung@bikolino.com` (eigenes Postfach, 644 Mails seit 2022) | stündlich seit 29.11.2026, Graph nur lesend, ab 22.11.2026, Register `mail-register/rechnung.jsonl`, Sekretariat-Quelle `rechnung` (`neuheiten/mail-lauf.ts`) |
 | Privat Gmail | `biko1001@gmail.com` | IMAP nur lesend, nur Ordner `\\All` („Alle Nachrichten“, keine Label-Doppel), Gesendet (`\\Sent`) für Vorlauf-Suche; aktiv erst mit `GMAIL_USER`/`GMAIL_APP_PASSWORD` (Owner: `bash scripts/secret-setzen.sh`), vorher Status „nicht konfiguriert“ ohne Alarm |
+| Eltern GMX | `klaus.bickel@gmx.de` / `waltraud.bickel@gmx.de` (ein Login, Owner verwaltet die Angelegenheiten seiner Eltern, 08.12.2026) | IMAP nur lesend, alle Ordner, Spam/Papierkorb nur zweites Netz; Quelle `gmx`, Vorgänge Mandant `familie` (nie Objekt, nie Buchhaltung, nie Owner-Summen); aktiv erst mit `GMX_USER`/`GMX_PASSWORD` (Owner: `bash scripts/gmx-einrichten.sh`) |
 
 `juergen.bickel+proton@bikolino.com` **entfällt** — Weiterleitung gelöscht,
 Ordner `Posteingang/Proton` am 18.10.2026 leer entfernt, die geplante

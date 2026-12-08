@@ -6,6 +6,14 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 
 
+## 08.12.2026 — GMX-Postfach der Eltern (nur lesend)
+
+- Owner-Auftrag 09:37: klaus.bickel@gmx.de und waltraud.bickel@gmx.de (ein Login) werden im Stundenlauf (:07) und in der Vorlauf-Suche gelesen. Nichts senden, verschieben, löschen; keine Entwürfe.
+- `neuheiten/mail-lauf.ts`: Quelle `gmx` (imap.gmx.net:993, `GMX_USER`/`GMX_PASSWORD`), alle Ordner inkl. Spam/Papierkorb (`auchSpamPapierkorb`, Marke `[Spam/Papierkorb]`), Start 09.09.2026 (90 Tage), Register `gmx.jsonl`; still aus ohne Schlüssel (`gmxKonfiguriert`, `quelleEingerichtet`).
+- `sekretariat/lauf.ts`: Vorgänge aus `gmx` mit Mandant `familie`, ohne Objekt; Spam/Papierkorb nur zweites Netz, keine KI. `element.ts`: `gmxAdressat` (To/Cc), Netz um Rente/Nachlass/DRV erweitert. `ki.ts`: Quelle gmx und Zeile „Adressat“. `belegautomatik.ts`: Familienpost nie gebucht. `original.ts`: Original aus GMX (EXAMINE).
+- Statusseite „GMX Eltern“ (Grenze 3 Tage, Anleitung bei jeder Störung). Einrichtung `scripts/gmx-einrichten.sh` (über `secret-setzen.sh`, Verbindungstest `gmx-test.ts` nur mit Zählern), Erstlauf-Liste `scripts/gmx-erstlauf-liste.ts`.
+- Dashboard: Reiter Familie zeigt „Vorgänge der Eltern“ (Sekretariat, Mandant `familie`).
+
 ## 08.12.2026 — Test-Sperre im gemeinsamen DB-Pool, Übersicht mit Bezügen, Nachbewertung
 
 - `shared/db/index.ts`: Unter einem Testlauf (`OPENCLAW_TEST=1` oder `NODE_ENV=test`, das `bun test` setzt) verbindet sich der gemeinsame Pool nur mit `openclaw_test_*`. Anlass: Ein am 04.12.2026 07:10 UTC direkt gestarteter `bun test` schrieb Sekretariat-Testvorgänge (v-0000000x, v-a95d8563) in die Produktiv-Akte. Test `shared/db/__tests__/pool-guard.test.ts`.

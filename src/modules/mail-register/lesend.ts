@@ -121,6 +121,12 @@ export interface ImapZugangsdaten {
    */
   alleOrdner?: boolean;
   /**
+   * GMX Eltern (Owner 08.12.2026): mit `alleOrdner` zusätzlich Spam und Papierkorb lesen
+   * (Entwürfe nie). Das Sekretariat prüft Mails aus diesen Ordnern nur mit dem zweiten Netz
+   * (`istSpamOderPapierkorb`), ohne KI.
+   */
+  auchSpamPapierkorb?: boolean;
+  /**
    * Gmail (Owner-Auftrag 29.11.2026): Gmail führt Labels als Ordner; dieselbe Mail liegt
    * in INBOX, unter jedem Label und in „[Gmail]/Alle Nachrichten“. Gelesen wird deshalb
    * NUR der Ordner mit diesem Special-Use (`\All`), der jede Mail genau einmal enthält
@@ -133,6 +139,13 @@ export interface ImapZugangsdaten {
 }
 
 /** Spam, Papierkorb, Entwürfe — nie gelesen, auch nicht mit `alleOrdner`. */
+/** Ordnername eines Spam- oder Papierkorb-Ordners (Yahoo, GMX „Spamverdacht“/„Gelöscht“, englisch). */
+export const SPAM_PAPIERKORB = /^(bulk|bulk mail|spam|spamverdacht|junk|trash|papierkorb|gelöscht|geloescht|deleted|deleted items)$/i;
+export function istSpamOderPapierkorb(o: { path: string; specialUse?: string }): boolean {
+  if (o.specialUse && ['\\Junk', '\\Trash'].includes(o.specialUse)) return true;
+  return SPAM_PAPIERKORB.test(o.path.split('/').pop() ?? o.path);
+}
+
 export function imapOrdnerUebergehen(o: { path: string; specialUse?: string }): boolean {
   if (o.specialUse && ['\\Junk', '\\Trash', '\\Drafts'].includes(o.specialUse)) return true;
   return /^(bulk|bulk mail|spam|trash|papierkorb|draft|drafts|entwürfe)$/i.test(o.path.split('/').pop() ?? o.path);
@@ -230,8 +243,10 @@ export function erstelleImapQuelle(z: ImapZugangsdaten): LeseQuelle {
       }
       for (const o of await c.list()) {
         if (o.flags?.has('\\Noselect')) continue;
-        if (z.alleOrdner ? imapOrdnerUebergehen(o) : !erlaubt.has(o.path.toLowerCase())) continue;
-        raus.push({ id: o.path, name: o.path, anzahl: 0 });
+        const spezialAuch = z.auchSpamPapierkorb && istSpamOderPapierkorb(o) && o.specialUse !== '\\Drafts';
+        if (z.alleOrdner ? (imapOrdnerUebergehen(o) && !spezialAuch) : !erlaubt.has(o.path.toLowerCase())) continue;
+        /* Spam/Papierkorb unter einem festen Namen, damit das Sekretariat sie erkennt (GMX nutzt Special-Use). */
+        raus.push({ id: o.path, name: spezialAuch ? `${o.path} [Spam/Papierkorb]` : o.path, anzahl: 0 });
       }
       return raus;
     },

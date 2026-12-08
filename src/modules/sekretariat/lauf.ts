@@ -327,6 +327,24 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
     }
     st.netz = zweitesNetz(e, d.bankVersicherer);
 
+    /* GMX Eltern, Spam und Papierkorb (Owner 08.12.2026): nur das zweite Netz, keine KI. Trifft es,
+       wird die Mail als Einzelzeile gemeldet; sonst still abgelegt. */
+    if (e.typ === 'mail' && e.quelle === 'gmx' && (e.ordner ?? '').includes('[Spam/Papierkorb]')) {
+      if (st.netz.length) {
+        Object.assign(st, { status: 'netz', wartend: undefined,
+          begruendung: `Netz (GMX Eltern, ${e.ordner!.replace(' [Spam/Papierkorb]', '')}): ${st.netz.map((n) => n.grund).join(', ')}` });
+        st.kette.netz = zeit;
+        z.netzEinzeln++;
+      } else {
+        Object.assign(st, { status: 'abgelegt', vorfilter: 'Spam/Papierkorb', begruendung: 'Vorfilter: Spam/Papierkorb ohne Netz-Treffer', wartend: undefined });
+        st.kette.abgelegt = zeit;
+        z.vorgefiltert++;
+        haenge(d, 'nichtRelevant', { zeit, kennung: e.kennung, titel: e.titel, von: e.von, grund: 'Vorfilter: Spam/Papierkorb (GMX)', beleg: st.beleg });
+      }
+      await sichere(d, s);
+      continue;
+    }
+
     if (d.deckelProStunde != null && schonAufrufe + aufrufe >= d.deckelProStunde) {
       Object.assign(st, { status: 'wartet', begruendung: 'Deckel erreicht — nächster Lauf' });
       st.kette.wartet = zeit;
@@ -433,6 +451,9 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
         kurz: vergibKurz({ titel: b.vorgang.titel, objekt: b.objekt }, b.vorgang.kurz, s.vorgaenge), titel: b.vorgang.titel, objekt: b.objekt,
         status: 'offen', erstellt: zeit, aktualisiert: zeit, frist: null, vorschlag: b.vorschlag,
         naechsterSchritt: b.naechsterSchritt, begruendung: b.begruendung, elemente: [] };
+      /* GMX Eltern (Owner 08.12.2026): Familienpost — Mandant „familie“, nie ein Objekt des Owners;
+         der Mandant sperrt auch das spätere automatische Füllen des Objekts (unten). */
+      if (e.quelle === 'gmx') { v.objekt = null; v.mandant = 'familie'; }
       s.vorgaenge.push(v);
     }
     if (!v.elemente.includes(e.kennung)) v.elemente.push(e.kennung);

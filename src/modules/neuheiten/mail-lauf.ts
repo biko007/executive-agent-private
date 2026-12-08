@@ -30,17 +30,27 @@ import type { DropboxAdapter } from '../../adapters/dropbox.js';
  * rechnung@bikolino.com (Rechnungseingang aller Gesellschaften, Graph) und
  * biko1001@gmail.com (privat: Buchungsbestätigungen, Konferenzen; IMAP). Beide nur lesend.
  */
-export type MailQuelle = 'm365' | 'yahoo' | 'rechnung' | 'gmail';
-export const MAIL_QUELLEN: readonly MailQuelle[] = ['m365', 'yahoo', 'rechnung', 'gmail'];
+export type MailQuelle = 'm365' | 'yahoo' | 'rechnung' | 'gmail' | 'gmx';
+export const MAIL_QUELLEN: readonly MailQuelle[] = ['m365', 'yahoo', 'rechnung', 'gmail', 'gmx'];
+
+/**
+ * GMX-Postfach der Eltern (Owner 08.12.2026 09:37): ein Login für klaus.bickel@gmx.de und
+ * waltraud.bickel@gmx.de. Der Owner verwaltet die Angelegenheiten seines verstorbenen Vaters
+ * und seiner Mutter. Nur lesend (IMAP EXAMINE), nie senden, verschieben, löschen, keine Entwürfe.
+ * Post daraus gehört zur Familie: Vorgänge mit Mandant „familie“, nie Objekt, nie Buchhaltung.
+ */
+export const GMX_ADRESSEN = ['klaus.bickel@gmx.de', 'waltraud.bickel@gmx.de'] as const;
+export const MANDANT_FAMILIE = 'familie';
 
 export const POSTFACH: Record<MailQuelle, string> = {
   m365: 'juergen.bickel@bikolino.com', yahoo: 'jbickel2@yahoo.de',
   rechnung: 'rechnung@bikolino.com', gmail: 'biko1001@gmail.com',
+  gmx: 'klaus.bickel@gmx.de / waltraud.bickel@gmx.de',
 };
 
 /** Anzeigename je Quelle (Report, Vorlauf-Suche). */
 export const QUELLE_ANZEIGE: Record<MailQuelle, string> = {
-  m365: 'juergen.bickel@', yahoo: 'Yahoo', rechnung: 'rechnung@', gmail: 'Gmail',
+  m365: 'juergen.bickel@', yahoo: 'Yahoo', rechnung: 'rechnung@', gmail: 'Gmail', gmx: 'GMX Eltern',
 };
 
 /** Beginn des Registers fuer juergen.bickel@ und Yahoo (Auftrag 27.10.2026). */
@@ -52,6 +62,8 @@ export const MAIL_START = '2026-10-18T00:00:00.000Z';
  */
 export const QUELL_START: Partial<Record<MailQuelle, string>> = {
   rechnung: '2026-11-22T00:00:00.000Z', gmail: '2026-11-22T00:00:00.000Z',
+  /* GMX Eltern: Bestand der letzten 90 Tage ab Aufnahme (Auftrag 08.12.2026). */
+  gmx: '2026-09-09T00:00:00.000Z',
 };
 const startVon = (q: MailQuelle) => QUELL_START[q] ?? MAIL_START;
 
@@ -62,14 +74,26 @@ const startVon = (q: MailQuelle) => QUELL_START[q] ?? MAIL_START;
  * Review 29.11.2026), nicht nur in `mailLauf`.
  */
 export function regelnMitEigenenAdressen(regeln: Regelwerk, env: (k: string) => string): Regelwerk {
-  const gmail = env('GMAIL_USER').trim().toLowerCase();
-  if (!gmail || regeln.ownerAdressen.some((a) => a.toLowerCase() === gmail)) return regeln;
-  return { ...regeln, ownerAdressen: [...regeln.ownerAdressen, gmail] };
+  /* GMX Eltern: Was aus diesem Postfach gesendet wird, schreibt der Owner für seine Eltern —
+     es ist keine fremde Post (sonst ginge es als neue Mail an die KI). */
+  const zusatz = [env('GMAIL_USER').trim().toLowerCase(), ...(gmxKonfiguriert(env) ? GMX_ADRESSEN : [])]
+    .filter((a) => a && !regeln.ownerAdressen.some((o) => o.toLowerCase() === a));
+  return zusatz.length ? { ...regeln, ownerAdressen: [...regeln.ownerAdressen, ...zusatz] } : regeln;
 }
 
 /** Gmail ist aktiv, sobald beide Schlüssel gesetzt sind — vorher „nicht konfiguriert“, kein Fehler. */
 export function gmailKonfiguriert(env: (k: string) => string): boolean {
   return !!(env('GMAIL_USER') && env('GMAIL_APP_PASSWORD'));
+}
+/** GMX Eltern ist aktiv, sobald GMX_USER und GMX_PASSWORD gesetzt sind (scripts/gmx-einrichten.sh). */
+export function gmxKonfiguriert(env: (k: string) => string): boolean {
+  return !!(env('GMX_USER') && env('GMX_PASSWORD'));
+}
+/** Quellen, die der Owner erst einrichten muss, zählen bis dahin nicht als „nicht abrufbar“. */
+export function quelleEingerichtet(q: MailQuelle, env: (k: string) => string): boolean {
+  if (q === 'gmail') return gmailKonfiguriert(env);
+  if (q === 'gmx') return gmxKonfiguriert(env);
+  return true;
 }
 /** Rueckblick je Stundenlauf: spaet eintreffende oder verschobene Mails. */
 const UEBERLAPPUNG_MS = 48 * 3_600_000;
@@ -182,6 +206,17 @@ function standardQuellen(o: MailLaufOptionen): Array<{ name: MailQuelle; zugang:
       }),
     });
   }
+  /* GMX Eltern (Owner 08.12.2026): alle Ordner außer Spam, Papierkorb und Entwürfe — wie Yahoo
+     in der Vorlauf-Suche. Still aus, bis GMX_USER/GMX_PASSWORD gesetzt sind. */
+  if ((!o.nur || o.nur === 'gmx' || o.nur === 'mail') && gmxKonfiguriert(env)) {
+    raus.push({
+      name: 'gmx',
+      zugang: () => erstelleImapQuelle({
+        host: env('GMX_IMAP_HOST') || 'imap.gmx.net', port: Number(env('GMX_IMAP_PORT') || 993),
+        user: env('GMX_USER'), pass: env('GMX_PASSWORD'), alleOrdner: true, auchSpamPapierkorb: true,
+      }),
+    });
+  }
   return raus;
 }
 
@@ -199,6 +234,7 @@ export async function mailLauf(o: MailLaufOptionen): Promise<MailLaufErgebnis> {
     yahoo: path.join(o.zustand, 'yahoo.jsonl'),
     rechnung: path.join(o.zustand, 'rechnung.jsonl'),
     gmail: path.join(o.zustand, 'gmail.jsonl'),
+    gmx: path.join(o.zustand, 'gmx.jsonl'),
     vorschlaege: path.join(o.zustand, 'vorschlaege.jsonl'),
     bewertet: path.join(o.zustand, 'bewertet.json'),
     stand: path.join(o.zustand, 'stunde-stand.json'),
@@ -207,7 +243,7 @@ export async function mailLauf(o: MailLaufOptionen): Promise<MailLaufErgebnis> {
 
   const stand = ladeJson<{ letzterLauf: Record<string, string> }>(P.stand, { letzterLauf: {} });
   const bewertet = ladeJson<{ version: 1; ids: Record<string, string> }>(P.bewertet, { version: 1, ids: {} });
-  const bekannte = bekannteIdsAus([P.data, P.m365, P.yahoo, P.rechnung, P.gmail]);
+  const bekannte = bekannteIdsAus([P.data, P.m365, P.yahoo, P.rechnung, P.gmail, P.gmx]);
   const regeln = regelnMitEigenenAdressen(o.regeln, o.env);
   const fehler: string[] = [];
   const laeufe: LeseLauf[] = [];

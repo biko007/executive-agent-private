@@ -9,7 +9,7 @@
 
 import { ANTHROPIC_MODEL, fetchWithTimeout } from '../../shared/utils/index.js';
 import { SCHEMA_TEXT, pruefeBewertung, type Bewertung } from './schema.js';
-import { gesundheitImText, type Element } from './element.js';
+import { gesundheitImText, gmxAdressat, type Element } from './element.js';
 import { maskiere, maskiere as maskiereIban } from '../mail-register/relevanz.js';
 
 export interface Kontext {
@@ -93,7 +93,7 @@ export function systemBloecke(k: Kontext): string[] {
     'Du bist das Sekretariat von Jürgen Bickel (Owner). Er besitzt und vermietet Immobilien (Objekte unten) und führt Firmen.',
     'Du bewertest EINE neue Mail oder EIN neues Dokument: Ist es für den Owner relevant, zu welchem Objekt und Vorgang gehört es, was wird erwartet, bis wann, und was ist der konkrete nächste Schritt.',
     'Relevant ist, was eine Handlung, Entscheidung, Zahlung, Frist oder Ablage verlangt oder Fakten zu Objekten, Verträgen, Behörden, Banken, Versicherungen enthält. Nicht relevant: Werbung, Newsletter, reine Information ohne Bezug, Privates ohne Handlungsbedarf.',
-    'Quellen (Zeile „Art“): rechnung = Postfach rechnung@bikolino.com, Rechnungseingang aller Gesellschaften und des Owners (meist Vorschlag a: Beleg ablegen + Buchungsvorschlag; Gesellschaft/Objekt aus Empfänger und Leistung ableiten); gmail = privates Gmail des Owners (vor allem Buchungsbestätigungen, Reisen, Konferenzen — Termine und Fristen sind wichtig, Werbung nicht).',
+    'Quellen (Zeile „Art“): rechnung = Postfach rechnung@bikolino.com, Rechnungseingang aller Gesellschaften und des Owners (meist Vorschlag a: Beleg ablegen + Buchungsvorschlag; Gesellschaft/Objekt aus Empfänger und Leistung ableiten); gmail = privates Gmail des Owners (vor allem Buchungsbestätigungen, Reisen, Konferenzen — Termine und Fristen sind wichtig, Werbung nicht); gmx = Postfach der Eltern des Owners (Klaus Bickel, verstorben Oktober 2026, und Waltraud Bickel), das der Owner verwaltet: Nachlass, Umschreibung auf Waltraud, Rente (DRV), Daueraufträge, Bank, Versicherungen, Behörden — Zeile „Adressat“ sagt, wen es betrifft; Objekt immer leer; Titel beginnt mit „Familie Klaus Bickel“ bzw. „Familie Waltraud Bickel“; bestehende Familien-Vorgänge (Bezug Klaus Bickel bzw. Waltraud Bickel) bevorzugen.',
     'Ordne einem BESTEHENDEN Vorgang zu, wenn Objekt und Thema passen (auch bei anderem Absender, z. B. Behörde und Handwerker zum selben Nachweis). Sonst neuer Vorgang mit kurzem Titel „<Objekt> <Thema>".',
     'Vorschlag: a Beleg ablegen + Buchungsvorschlag (Objekt, Kostenart, Betrag) · b Fakten in bikosoc einarbeiten (Zählerstände, Vertragsdaten) · c Antwortentwurf (Kernpunkte des Textes) · d Frist/Termin anlegen (Datum, Quelle) · e Reklamation/Widerspruch · f nur zur Kenntnis.',
     'Absender eines Entwurfs (nur bei c/e): A = Jürgen Bickel selbst (Behörden, Verträge/Kündigungen, Anwalt, Bank, Vermögen, Familie, persönliche Beziehungen, Mieter); B = Hans Dampf, Agent von Jürgen Bickel (Routine: Belege nachfordern, Termine abstimmen, Rückfragen bei Dienstleistern/Shops, Erinnerungen an Mitarbeiter, Statusabfragen). Im Zweifel B, bei Persönlichem oder rechtlich Bindendem A.',
@@ -135,6 +135,7 @@ export function systemPrompt(k: Kontext): string {
 export function nutzerPrompt(e: Element): string {
   return [
     `Art: ${e.typ === 'mail' ? 'Mail' : 'Dokument'} (${e.quelle})`,
+    e.quelle === 'gmx' ? `Adressat: ${gmxAdressat(e.kopf)} (Postfach der Eltern)` : '',
     `Datum: ${e.datum.slice(0, 16).replace('T', ' ')} UTC`,
     e.typ === 'mail' ? `Absender: ${e.vonName ? `${e.vonName} <${e.von}>` : e.von}` : `Ablageort: ${e.von}`,
     `${e.typ === 'mail' ? 'Betreff' : 'Dateiname'}: ${ohneZugangsdaten(maskiere(e.titel))}`,

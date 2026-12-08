@@ -124,6 +124,12 @@ interface IntegrationDef {
   /** Anleitung, wenn der Zugang neu verbunden werden muss */
   anleitung: string;
   /**
+   * GMX Eltern (08.12.2026): Die Störung liegt meist beim Anbieter (IMAP abgeschaltet), nicht an
+   * einem Zugangsfehler im Log — die Anleitung erscheint deshalb bei JEDER Störung, nicht nur bei
+   * erkanntem Zugangsfehler.
+   */
+  anleitungBeiStoerung?: boolean;
+  /**
    * Nur für Quellen, die der Owner erst einrichten muss (Gmail, 29.11.2026): Solange das
    * false liefert, gilt die Integration als „pausiert – nicht konfiguriert“ — kein Alarm.
    */
@@ -194,6 +200,17 @@ export const INTEGRATIONEN: IntegrationDef[] = [
     anleitung: 'Bei Google (myaccount.google.com/apppasswords) ein neues App-Passwort erzeugen und per ssh -t vps mit „bash scripts/secret-setzen.sh GMAIL_APP_PASSWORD“ eintragen.',
   },
   {
+    /* GMX-Postfach der Eltern (klaus.bickel@/waltraud.bickel@gmx.de, ein Login), IMAP nur lesend,
+       aktiv erst mit GMX_USER + GMX_PASSWORD (Owner 08.12.2026). Alarm nach 3 Tagen ohne Abruf. */
+    name: 'GMX Eltern', maxTage: 3, anleitungBeiStoerung: true,
+    konfiguriert: (z) => {
+      const env = z.env ?? ((k: string) => (process.env[k] ?? '').trim());
+      return !!(env('GMX_USER') && env('GMX_PASSWORD'));
+    },
+    lebenszeichen: async (z) => ({ erfolg: isoVon(z.leseJson(path.join(ARTEFAKTE, 'mail-register/stunde-stand.json'))?.letzterLauf?.gmx) }),
+    anleitung: 'GMX schaltet IMAP nach längerer Nichtnutzung oder nach Sicherheitsprüfungen ggf. selbst ab: bei GMX anmelden → E-Mail-Einstellungen → POP3/IMAP Abruf → „POP3 und IMAP Zugriff erlauben“ einschalten. Bei geändertem Passwort per ssh -t vps „bash scripts/gmx-einrichten.sh“ ausführen.',
+  },
+  {
     /* Global Snow Monitor (30.11.2026): Timer snow-lauf 05:15/17:15 Berlin. Grenze 1 Tag =
        zwei ausgefallene Läufe. Kein Zugang nötig (freie Quellen) → nie Owner-Aktion, nur dev. */
     name: 'Snow Monitor', maxTage: 1,
@@ -238,7 +255,7 @@ export async function pruefeIntegrationen(z: Zugriff): Promise<Befund[]> {
         ...basis, status: 'down', letzterErfolg: erfolg,
         detail: (erfolg ? `seit ${alterText(alterTage!)} kein erfolgreicher Abruf (Grenze ${i.maxTage} Tage)` : 'noch nie ein erfolgreicher Abruf erfasst')
           + (fehler ? ` · letzter Fehler: ${String(fehler).slice(0, 120)}` : ''),
-        ...(zugang ? { ownerAktion: i.anleitung } : {}),
+        ...(zugang || i.anleitungBeiStoerung ? { ownerAktion: i.anleitung } : {}),
       });
     } catch (e: any) {
       out.push({ ...basis, status: 'down', detail: `Prüfung fehlgeschlagen: ${String(e?.message ?? e).slice(0, 100)}`, letzterErfolg: null });

@@ -7,7 +7,7 @@
  * aus seiner Quelle — nur lesend, nichts wird verschoben, markiert oder kopiert:
  *
  *   Mail   m365 / data / rechnung / hans-dampf  Graph, Suche über die Message-ID
- *          yahoo / gmail                         IMAP readOnly (EXAMINE), Suche über die Message-ID
+ *          yahoo / gmail / gmx                   IMAP readOnly (EXAMINE), Suche über die Message-ID
  *   Datei  dropbox                               Vollzugang (Kontowurzel)
  *          sharepoint / onedrive                 Graph, Item-ID aus dem Dokumentenregister
  *          icloud                                lokaler Spiegel ~/icloud-spiegel
@@ -114,6 +114,8 @@ const imapOrte = new Map<string, ImapOrt>();
 
 function imapZugang(quelle: string) {
   if (quelle === 'yahoo') return { host: env('YAHOO_IMAP_HOST') || 'imap.mail.yahoo.com', port: Number(env('YAHOO_IMAP_PORT') || 993), user: env('YAHOO_USER'), pass: env('YAHOO_APP_PASSWORD') };
+  /* GMX Eltern (Owner 08.12.2026) — ebenfalls nur EXAMINE. */
+  if (quelle === 'gmx') return { host: env('GMX_IMAP_HOST') || 'imap.gmx.net', port: Number(env('GMX_IMAP_PORT') || 993), user: env('GMX_USER'), pass: env('GMX_PASSWORD') };
   return { host: 'imap.gmail.com', port: 993, user: env('GMAIL_USER'), pass: env('GMAIL_APP_PASSWORD') };
 }
 
@@ -278,7 +280,7 @@ export async function originalAnsicht(elementId: string | ElementStand): Promise
     return { ...basis, art: 'mail', von: m?.from?.emailAddress?.address ?? e.von, an: [adressen(m?.toRecipients), adressen(m?.ccRecipients)].filter(Boolean).join(' · cc ')
       , datum: m?.receivedDateTime ?? e.datum, titel: m?.subject ?? e.titel, text: String(m?.body?.content ?? '').trim().slice(0, 60_000), anhaenge };
   }
-  if (e.quelle === 'yahoo' || e.quelle === 'gmail') {
+  if (e.quelle === 'yahoo' || e.quelle === 'gmail' || e.quelle === 'gmx') {
     return mitImap(e.quelle, async (c) => {
       const ort = await imapFinde(c, e);
       const sperre = await c.getMailboxLock(ort.pfad, { readOnly: true });
@@ -315,7 +317,7 @@ export async function originalDatei(elementId: string | ElementStand, anhang?: n
     const inhalt = await graphBytes(`${u}/${encodeURIComponent(x.id)}/$value`);
     return { name: String(x.name), typ: String(x.contentType || typVon(String(x.name))), inhalt };
   }
-  if (e.quelle === 'yahoo' || e.quelle === 'gmail') {
+  if (e.quelle === 'yahoo' || e.quelle === 'gmail' || e.quelle === 'gmx') {
     return mitImap(e.quelle, async (c) => {
       const ort = await imapFinde(c, e);
       const sperre = await c.getMailboxLock(ort.pfad, { readOnly: true });
@@ -338,7 +340,7 @@ export async function originalDatei(elementId: string | ElementStand, anhang?: n
  */
 /* Eigene Absender: was von hier aus geschrieben wurde, ist nie „das Schreiben, um das es geht“
    (Befund 03.12.2026: die gesendete Antwort von Hans Dampf stand statt der Hotelmail oben). */
-const EIGENE_ABSENDER = /^(juergen\.bickel|data|rechnung|hans\.dampf)@bikolino\.com$|^jbickel2@(yahoo\.de|protonmail\.com)$|^biko1001@gmail\.com$/i;
+const EIGENE_ABSENDER = /^(juergen\.bickel|data|rechnung|hans\.dampf)@bikolino\.com$|^jbickel2@(yahoo\.de|protonmail\.com)$|^biko1001@gmail\.com$|^(klaus|waltraud)\.bickel@gmx\.de$/i;
 export function istEigenerAbsender(von?: string | null): boolean {
   const adresse = String(von ?? '').match(/[^\s<>"]+@[^\s<>"]+/)?.[0] ?? '';
   return EIGENE_ABSENDER.test(adresse) || (!!process.env.HANS_DAMPF_POSTFACH && adresse.toLowerCase() === process.env.HANS_DAMPF_POSTFACH.toLowerCase());

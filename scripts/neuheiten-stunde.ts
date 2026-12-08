@@ -28,7 +28,7 @@ import { graphGet, graphToken } from '../src/shared/m365/index.js';
 import { rueckmeldungen, graphEntwurfSuche } from '../src/modules/sekretariat/rueckmeldung.js';
 import { aktiverSpeicher, schreibeAbbild } from '../src/modules/sekretariat/speicher.js';
 import { ladeRegeln, regelnAnlegenFallsFehlend } from '../src/modules/mail-register/relevanz.js';
-import { mailLauf, mailZeile, MAIL_QUELLEN, QUELLE_ANZEIGE, POSTFACH, gmailKonfiguriert, regelnMitEigenenAdressen, type MailLaufErgebnis } from '../src/modules/neuheiten/mail-lauf.js';
+import { mailLauf, mailZeile, MAIL_QUELLEN, QUELLE_ANZEIGE, POSTFACH, gmailKonfiguriert, gmxKonfiguriert, quelleEingerichtet, regelnMitEigenenAdressen, type MailLaufErgebnis } from '../src/modules/neuheiten/mail-lauf.js';
 import {
   stundenReport, sperre, dropboxText, tabelle, freigabeZeilen, zurFreigabe, KATALOG_ZEILE, zelle, type NeuheitZeile,
 } from '../src/modules/neuheiten/bericht.js';
@@ -315,7 +315,7 @@ async function lauf(): Promise<number> {
       name = `report-mail-nachlauf-${datum}.md`;
       inhalt = nachlaufReport('mail', mails, mail.zaehler,
         `${mails.length} relevante Mails (gesehen: ${je}; Register neu: ${neu}, Doppel ${doppelt})`,
-        `${mail.laeufe.map((l) => POSTFACH[l.quelle as keyof typeof POSTFACH] ?? l.quelle).join(', ')} — nur lesend; juergen.bickel@/Yahoo ab 18.10.2026, rechnung@/Gmail ab 22.11.2026; Stand ${jetzt.toISOString().slice(0, 16)} UTC`,
+        `${mail.laeufe.map((l) => POSTFACH[l.quelle as keyof typeof POSTFACH] ?? l.quelle).join(', ')} — nur lesend; juergen.bickel@/Yahoo ab 18.10.2026, rechnung@/Gmail ab 22.11.2026, GMX Eltern ab 09.09.2026; Stand ${jetzt.toISOString().slice(0, 16)} UTC`,
         dauer, fehler);
     } else {
       const jq = dok?.jeQuelle ?? {};
@@ -564,6 +564,11 @@ async function gesendetElemente(bekannt: (k: string) => boolean, seitIso: string
     await imapGesendet({ name: 'Gesendet Gmail', quelle: 'gmail', host: env('GMAIL_IMAP_HOST') || 'imap.gmail.com',
       port: Number(env('GMAIL_IMAP_PORT') || 993), user: env('GMAIL_USER'), pass: env('GMAIL_APP_PASSWORD') }, seitIso, nimm, quellen);
   }
+  /* GMX Eltern (08.12.2026): was der Owner für seine Eltern gesendet hat, beantwortet Zuordnungsfragen. */
+  if (gmxKonfiguriert(env)) {
+    await imapGesendet({ name: 'Gesendet GMX Eltern', quelle: 'gmx', host: env('GMX_IMAP_HOST') || 'imap.gmx.net',
+      port: Number(env('GMX_IMAP_PORT') || 993), user: env('GMX_USER'), pass: env('GMX_PASSWORD') }, seitIso, nimm, quellen);
+  }
   return { elemente, quellen };
 }
 
@@ -605,7 +610,7 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
   hinweise.push(...mail.fehler);
   if (vb) {
     /* Gmail erst nach Einrichtung (secret-setzen.sh) — vorher keine Zeile, also auch kein „nicht abrufbar“. */
-    for (const q of MAIL_QUELLEN.filter((x) => x !== 'gmail' || gmailKonfiguriert(env))) {
+    for (const q of MAIL_QUELLEN.filter((x) => quelleEingerichtet(x, env))) {
       const ok = mail.laeufe.some((l) => l.quelle === q);
       vb.quellen.push({ name: QUELLE_ANZEIGE[q], ok, ...(ok ? {} : { grund: mail.fehler.find((f) => f.includes(POSTFACH[q]))?.slice(0, 120) ?? 'nicht gelaufen' }) });
     }

@@ -349,6 +349,11 @@ const HARTER_AUSSCHLUSS = /Gutschrift|Nebenkostenabrechnung an Mieter|Ausgangsre
 export interface KiZugang { ki: KiClient; textLesen?: TextLesen }
 
 export async function pruefeBeleg(e: ElementStand, regeln: AusgabenRegel[], kiZugang?: KiZugang, o: { adresseSuchen?: boolean } = {}): Promise<Pruefung> {
+  /* GMX Eltern (Owner 08.12.2026): Familienpost geht nie in die Buchhaltung der Gesellschaften —
+     auch nicht, wenn die KI ein Objekt nennt oder eine Adresse passt. */
+  if (e.quelle === 'gmx') {
+    return { element: e.kennung, vorgang: e.vorgang ?? null, objekt: null, titel: e.titel, ergebnis: 'nicht-betroffen', grund: 'Familienpost (GMX Eltern) — nie Buchhaltung' };
+  }
   const b = e.bewertung;
   let objekt = String(b?.objekt ?? '').toLowerCase() || null;
   let objektGrund = '';

@@ -79,8 +79,9 @@ const DATUM = /\b(\d{1,2}\.\s?\d{1,2}\.\s?(20)?\d{2}|\d{1,2}\.\s?(januar|februar
 const AUFFORDERUNG = /\b(bis (zum|spätestens|spaetestens)?|spätestens|spaetestens|frist|innerhalb von|bitten wir|fordern|auffordern|aufgefordert|einzureichen|vorzulegen|nachzuweisen|zu zahlen|zu überweisen|zu ueberweisen|zahlbar)\b/i;
 const BETRAG = /(\d{1,3}(\.\d{3})*,\d{2}\s?(€|eur\b|euro\b))|((€|eur)\s?\d{1,3}(\.\d{3})*,\d{2})/i;
 const RECHNUNG = /\b(rechnung|mahnung|zahlungserinnerung|forderung|offener betrag|gutschrift|abschlag|invoice|receipt)\b/i;
-const BEHOERDE_ABSENDER = /@([a-z0-9-]+\.)*(tuttlingen\.de|landkreis-[a-z-]+\.de|lra-?[a-z]*\.de|finanzamt[a-z-]*\.de|[a-z-]+\.bund\.de|bzst\.de|elster\.de|[a-z-]*\.bwl\.de|bw\.de|stadt-[a-z-]+\.de|gemeinde-[a-z-]+\.de|amtsgericht[a-z-]*\.de|justiz\.[a-z-]+\.de|zoll\.de)$/i;
-const BEHOERDE_TEXT = /\b(finanzamt|landratsamt|stadtverwaltung|bauamt|bescheid|aktenzeichen|kassenzeichen|steuernummer|ordnungsamt|amtsgericht|grundbuchamt)\b/i;
+const BEHOERDE_ABSENDER = /@([a-z0-9-]+\.)*(tuttlingen\.de|landkreis-[a-z-]+\.de|lra-?[a-z]*\.de|finanzamt[a-z-]*\.de|[a-z-]+\.bund\.de|bzst\.de|elster\.de|[a-z-]*\.bwl\.de|bw\.de|stadt-[a-z-]+\.de|gemeinde-[a-z-]+\.de|amtsgericht[a-z-]*\.de|justiz\.[a-z-]+\.de|zoll\.de|drv-[a-z-]+\.de|deutsche-rentenversicherung[a-z-]*\.de|drv\.de|rentenservice\.de)$/i;
+/* Rente und Nachlass seit 08.12.2026 (GMX-Postfach der Eltern: DRV, Nachlassgericht, Erbschein). */
+const BEHOERDE_TEXT = /\b(finanzamt|landratsamt|stadtverwaltung|bauamt|bescheid|aktenzeichen|kassenzeichen|steuernummer|ordnungsamt|amtsgericht|grundbuchamt|nachlassgericht|nachlass|erbschein|testament|rentenversicherung|rentenbescheid|rentenzahlung|witwenrente|sterbevierteljahr|versicherungsnummer)\b/i;
 const VERTRAG = /\b(vertrag|kündigung|kuendigung|gekündigt|kündigen|vertragsende|verlängerung|verlaengerung|laufzeit)\b/i;
 const BANK_VERSICHERUNG = /\b(bank|sparkasse|volksbank|kontoauszug|lastschrift|darlehen|kredit|versicherung|police|schadenmeldung|schadennummer|beitragsrechnung)\b/i;
 
@@ -100,4 +101,16 @@ export function zweitesNetz(e: Element, bankVersichererAbsender?: RegExp): NetzT
     raus.push({ grund: 'Bank/Versicherung', beleg: e.typ === 'mail' && bankVersichererAbsender?.test(e.von) ? e.von : stelle(BANK_VERSICHERUNG) });
   }
   return raus;
+}
+
+/**
+ * Wen betrifft eine Mail im GMX-Postfach? Der Adressat (To/Cc) entscheidet; stehen beide oder
+ * keiner darin (z. B. Bcc, Verteiler), gilt sie für beide Eltern.
+ */
+export function gmxAdressat(kopf: Record<string, string> | undefined): 'Klaus Bickel' | 'Waltraud Bickel' | 'Klaus und Waltraud Bickel' {
+  const an = `${kopf?.['to'] ?? ''} ${kopf?.['cc'] ?? ''}`.toLowerCase();
+  const k = an.includes('klaus.bickel@gmx.de'), w = an.includes('waltraud.bickel@gmx.de');
+  if (k && !w) return 'Klaus Bickel';
+  if (w && !k) return 'Waltraud Bickel';
+  return 'Klaus und Waltraud Bickel';
 }
