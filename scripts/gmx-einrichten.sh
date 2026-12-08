@@ -19,8 +19,13 @@ cd "$(dirname "$0")/.."
 echo "GMX-Postfach der Eltern einrichten — nur lesend, es wird nichts gesendet, verschoben oder gelöscht."
 echo "Vorher bei GMX: E-Mail-Einstellungen → POP3/IMAP Abruf → „POP3 und IMAP Zugriff erlauben“."
 echo
-echo "Schritt 1/2: Login-Adresse (die Adresse, mit der Sie sich bei GMX anmelden)"
-bash scripts/secret-setzen.sh GMX_USER
+# Schon eingetragene Login-Adresse nicht erneut abfragen (zweiter Versuch, Owner 08.12.2026); neu mit --neu.
+if [[ "${1:-}" != "--neu" ]] && grep -q '^GMX_USER=.' "${OPENCLAW_ENV_DATEI:-$HOME/.config/openclaw/env}"; then
+  echo "Schritt 1/2: Login-Adresse ist bereits eingetragen — übersprungen (neu eingeben: bash scripts/gmx-einrichten.sh --neu)."
+else
+  echo "Schritt 1/2: Login-Adresse (die Adresse, mit der Sie sich bei GMX anmelden)"
+  bash scripts/secret-setzen.sh GMX_USER
+fi
 echo
 echo "Schritt 2/2: Passwort (bei Zwei-Faktor-Anmeldung das anwendungsspezifische Passwort)"
 bash scripts/secret-setzen.sh GMX_PASSWORD
