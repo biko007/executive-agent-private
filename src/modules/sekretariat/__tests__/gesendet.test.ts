@@ -51,6 +51,25 @@ describe('Eigene Antworten → Vorgang', () => {
     expect((await eigeneAntworten(d)).zugeordnet).toHaveLength(0);   // gemerkt, nicht doppelt
   });
 
+  test('Yahoo (IMAP, Gespräch aus References) und freigegebener Vorgang: wartet danach (Ontrack 08.12.2026)', async () => {
+    const z = tmp();
+    await verarbeite([eingang()], deps(z, ki([bew()])));
+    const datei = path.join(z, 'vorgaenge.json');
+    const roh = JSON.parse(fs.readFileSync(datei, 'utf-8'));
+    roh.vorgaenge[0].status = 'freigegeben';
+    fs.writeFileSync(datei, JSON.stringify(roh));
+    const YAHOO = 'jbickel2@yahoo.de';
+    const r = await eigeneAntworten({ zustand: z, postfaecher: [YAHOO],
+      holeGesendet: async () => [{ postfach: YAHOO, id: 'Sent\u00001', mailId: '<y-1@yahoo.de>', betreff: 'AW: Berlin ruft',
+        an: ['hospitality@dfb.de'], zeit: '2026-11-30T17:00:00Z', konversation: null, gespraech: ['<dfb-1@x>', '<dfb-2@x>'] }],
+      holeGespraech: async () => { throw new Error('IMAP braucht keine Gesprächsabfrage'); } });
+    expect(r.zugeordnet).toHaveLength(1);
+    expect(r.zugeordnet[0].wartet).toBe(true);
+    const v = ladeSpeicher(z).vorgaenge[0];
+    expect(v.status).toBe('wartet');
+    expect(v.naechsterSchritt).toContain('jbickel2@yahoo.de');
+  });
+
   test('über die Thread-Kopfzeilen einer Mail des Vorgangs, auch ohne Gesprächskennung', async () => {
     const z = tmp();
     await verarbeite([eingang()], deps(z, ki([bew()])));

@@ -186,7 +186,8 @@ function standardQuellen(o: MailLaufOptionen): Array<{ name: MailQuelle; zugang:
           host: env('YAHOO_IMAP_HOST') || 'imap.mail.yahoo.com',
           port: Number(env('YAHOO_IMAP_PORT') || 993),
           user: env('YAHOO_USER'), pass: env('YAHOO_APP_PASSWORD'),
-          alleOrdner: o.yahooAlleOrdner,
+          /* Owner 08.12.2026: alle Postfächer vollumfänglich, auch Spam/Papierkorb (nur zweites Netz). */
+          alleOrdner: true, auchSpamPapierkorb: true,
         }),
       });
     } else warn('neuheiten: Yahoo-Zugang fehlt — Yahoo übersprungen.');
@@ -202,7 +203,7 @@ function standardQuellen(o: MailLaufOptionen): Array<{ name: MailQuelle; zugang:
       name: 'gmail',
       zugang: () => erstelleImapQuelle({
         host: env('GMAIL_IMAP_HOST') || 'imap.gmail.com', port: Number(env('GMAIL_IMAP_PORT') || 993),
-        user: env('GMAIL_USER'), pass: env('GMAIL_APP_PASSWORD'), nurSpezialOrdner: '\\All', warn,
+        user: env('GMAIL_USER'), pass: env('GMAIL_APP_PASSWORD'), nurSpezialOrdner: '\\All', auchSpamPapierkorb: true, warn,
       }),
     });
   }

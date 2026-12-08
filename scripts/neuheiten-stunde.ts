@@ -468,6 +468,46 @@ async function gesendetMitGespraech(postfach: string, seitIso: string) {
   return out;
 }
 
+/**
+ * Gesendete Mails eines IMAP-Postfachs (Yahoo, Gmail, GMX Eltern) für die Zuordnung eigener Antworten
+ * (Owner 08.12.2026, Ontrack-Entwurf aus Yahoo gesendet). Nur lesend (EXAMINE). Das Gespräch kommt
+ * aus In-Reply-To/References, weil IMAP keine conversationId kennt.
+ */
+type ImapKonto = { postfach: string; host: string; port: number; user: string; pass: string };
+function imapKonten(): ImapKonto[] {
+  const k: ImapKonto[] = [];
+  if (env('YAHOO_USER') && env('YAHOO_APP_PASSWORD')) k.push({ postfach: env('YAHOO_USER').toLowerCase(), host: env('YAHOO_IMAP_HOST') || 'imap.mail.yahoo.com', port: Number(env('YAHOO_IMAP_PORT') || 993), user: env('YAHOO_USER'), pass: env('YAHOO_APP_PASSWORD') });
+  if (gmailKonfiguriert(env)) k.push({ postfach: env('GMAIL_USER').toLowerCase(), host: env('GMAIL_IMAP_HOST') || 'imap.gmail.com', port: Number(env('GMAIL_IMAP_PORT') || 993), user: env('GMAIL_USER'), pass: env('GMAIL_APP_PASSWORD') });
+  if (gmxKonfiguriert(env)) k.push({ postfach: env('GMX_USER').toLowerCase(), host: env('GMX_IMAP_HOST') || 'imap.gmx.net', port: Number(env('GMX_IMAP_PORT') || 993), user: env('GMX_USER'), pass: env('GMX_PASSWORD') });
+  return k;
+}
+async function imapGesendetEigene(k: ImapKonto, seitIso: string) {
+  const out: Array<{ postfach: string; id: string; mailId: string; betreff: string; an: string[]; zeit: string; konversation: null; gespraech: string[] }> = [];
+  const c = new ImapFlow({ host: k.host, port: k.port, secure: true, auth: { user: k.user, pass: k.pass }, logger: false, socketTimeout: 120_000 });
+  c.on('error', () => { /* der laufende Befehl wirft selbst */ });
+  try {
+    await c.connect();
+    const sent = (await c.list()).find((o) => o.specialUse === '\\Sent')?.path;
+    if (!sent) return out;
+    const sperre = await c.getMailboxLock(sent, { readOnly: true });
+    try {
+      const uids = await c.search({ since: new Date(Date.parse(seitIso) - 86_400_000) }, { uid: true });
+      if (uids && uids.length) {
+        for await (const m of c.fetch(uids, { uid: true, envelope: true, internalDate: true, headers: ['in-reply-to', 'references'] }, { uid: true })) {
+          const zeit = new Date((m.envelope?.date ?? m.internalDate) as Date).toISOString();
+          const mid = String(m.envelope?.messageId || '').trim();
+          if (!mid || zeit < seitIso) continue;
+          const kopf = m.headers?.toString('utf-8') ?? '';
+          out.push({ postfach: k.postfach, id: `${sent}\u0000${m.uid}`, mailId: mid, betreff: String(m.envelope?.subject || ''),
+            an: [...(m.envelope?.to ?? []), ...(m.envelope?.cc ?? [])].map((x: any) => String(x?.address || '').toLowerCase()).filter(Boolean),
+            zeit, konversation: null, gespraech: [...new Set(kopf.match(/<[^<>\s]+>/g) ?? [])] });
+        }
+      }
+    } finally { sperre.release(); }
+  } finally { await c.logout().catch(() => c.close()); }
+  return out;
+}
+
 /** Internet-Message-IDs aller Mails eines Gesprächs (alle Ordner des Postfachs). */
 async function gespraechIds(postfach: string, konversation: string): Promise<string[]> {
   const wert = konversation.replace(/'/g, "''");
@@ -683,8 +723,17 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
        über den Mailverlauf den Vorgängen zuordnen; Vorgang wartet dann auf die Gegenseite. */
     if (!probe && !nachlaufModus) {
       try {
-        const ea = await eigeneAntworten({ zustand: SEK_ZUSTAND, postfaecher: [OWNER, hansDampfPostfach()].filter((p): p is string => !!p),
-          holeGesendet: gesendetMitGespraech, holeGespraech: gespraechIds, query: (s, p) => query(s, p as any[]), jetzt, log });
+        /* Owner 08.12.2026: alle Postfächer — M365 über Graph, Yahoo/Gmail/GMX über IMAP. */
+        const imap = imapKonten();
+        const ea = await eigeneAntworten({ zustand: SEK_ZUSTAND,
+          postfaecher: [OWNER, hansDampfPostfach(), ...imap.map((k) => k.postfach)].filter((p): p is string => !!p),
+          holeGesendet: async (p, seit) => {
+            const k = imap.find((x) => x.postfach === p);
+            if (!k) return gesendetMitGespraech(p, seit);
+            try { return await imapGesendetEigene(k, seit); }
+            catch (e: any) { warn(`neuheiten: Gesendet ${p} nicht lesbar: ${String(e?.message ?? e).slice(0, 160)}`); return []; }
+          },
+          holeGespraech: gespraechIds, query: (s, p) => query(s, p as any[]), jetzt, log });
         log(`sekretariat-gesendet: ${ea.geprueft} neue eigene Mail(s) geprüft, ${ea.zugeordnet.length} zugeordnet`);
       } catch (e: any) { warn(`neuheiten: eigene Antworten nicht zuordenbar: ${String(e?.message ?? e).slice(0, 200)}`); }
     }

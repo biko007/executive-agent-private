@@ -72,6 +72,30 @@ describe('GMX per IMAP', () => {
     expect((await q.ordner()).map((o) => o.id)).toEqual(['INBOX']);
   });
 
+  test('Gmail: „Alle Nachrichten“ plus Spam und Papierkorb (markiert), Owner 08.12.2026', async () => {
+    ordnerListe = [{ path: 'INBOX' }, { path: '[Gmail]/Alle Nachrichten', specialUse: '\\All' },
+      { path: '[Gmail]/Spam', specialUse: '\\Junk' }, { path: '[Gmail]/Papierkorb', specialUse: '\\Trash' }, { path: '[Gmail]/Entwürfe', specialUse: '\\Drafts' }];
+    const q = erstelleImapQuelle({ host: 'h', port: 993, user: 'u', pass: 'p', nurSpezialOrdner: '\\All', auchSpamPapierkorb: true });
+    expect((await q.ordner()).map((o) => o.name)).toEqual(['[Gmail]/Alle Nachrichten', '[Gmail]/Spam [Spam/Papierkorb]', '[Gmail]/Papierkorb [Spam/Papierkorb]']);
+  });
+
+  test('M365: Junk-E-Mail und Gelöschte Elemente werden mitgelesen und markiert, Entwürfe nicht', async () => {
+    const { nurLesendGraph, ordnerAusgeschlossen } = await import('../../mail-register/lesend.js');
+    const zugang: any = { ordner: async () => ['Posteingang', 'Junk-E-Mail', 'Gelöschte Elemente', 'Deleted Items', 'Entwürfe']
+      .map((name, i) => ({ id: String(i), name, anzahl: 0 })) };
+    const q = nurLesendGraph(zugang, { tenantId: 't', clientId: 'c', clientSecret: 's', postfach: 'x@bikolino.com' } as any, async () => ({}));
+    const namen = (await q.ordner()).filter((o) => !ordnerAusgeschlossen(o.name)).map((o) => o.name);
+    expect(namen).toEqual(['Posteingang', 'Junk-E-Mail [Spam/Papierkorb]', 'Gelöschte Elemente [Spam/Papierkorb]', 'Deleted Items [Spam/Papierkorb]']);
+  });
+
+  test('Stundenlauf: Yahoo alle Ordner inkl. Spam/Papierkorb, Gmail mit Spam/Papierkorb (Quellcode)', () => {
+    const t = fs.readFileSync(path.join(ROOT, 'src/modules/neuheiten/mail-lauf.ts'), 'utf-8');
+    expect(t).toContain("alleOrdner: true, auchSpamPapierkorb: true,\n");
+    expect(t).toContain("nurSpezialOrdner: '\\\\All', auchSpamPapierkorb: true");
+    const st = fs.readFileSync(path.join(ROOT, 'scripts/neuheiten-stunde.ts'), 'utf-8');
+    expect(st).toContain('...imap.map((k) => k.postfach)');
+  });
+
   test('Quellcode: GMX-Pfade ohne Versand, Verschieben, Löschen, Entwurf', () => {
     for (const f of ['scripts/gmx-test.ts', 'src/modules/mail-register/lesend.ts']) {
       const t = fs.readFileSync(path.join(ROOT, f), 'utf-8');
@@ -169,9 +193,9 @@ describe('Zweites Netz: Rente und Nachlass', () => {
     expect(zweitesNetz(el('Nachlasssache Klaus Bickel – Erbschein')).map((n) => n.grund)).toContain('Behördenbezug');
     expect(zweitesNetz(el('Witwenrente')).map((n) => n.grund)).toContain('Behördenbezug');
   });
-  test('Spam/Papierkorb aus GMX: nur Netz, keine KI (Quellcode lauf.ts)', () => {
+  test('Spam/Papierkorb aller Postfächer: nur Netz, keine KI, außer Verlauf zu einem Vorgang (Quellcode lauf.ts)', () => {
     const t = fs.readFileSync(path.join(ROOT, 'src/modules/sekretariat/lauf.ts'), 'utf-8');
-    const i = t.indexOf("e.quelle === 'gmx' && (e.ordner ?? '').includes('[Spam/Papierkorb]')");
+    const i = t.indexOf("e.typ === 'mail' && (e.ordner ?? '').includes('[Spam/Papierkorb]') && !gehoertZuVorgang(s, e)");
     expect(i).toBeGreaterThan(0);
     expect(i).toBeLessThan(t.indexOf('bewerteMitKi(e, kontext'));
   });

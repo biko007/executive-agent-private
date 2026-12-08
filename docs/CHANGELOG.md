@@ -6,6 +6,12 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 
 
+## 08.12.2026 — Alle Postfächer vollständig: Spam, Papierkorb, Gesendet
+
+- Owner-Befund (Vorgang Privat-Datenrettung-Ontrack): cc-Entwurf aus Yahoo um 09:18 gesendet, Vorgang stand weiter rot mit „Ergebnis prüfen“. Ursachen: Versanderkennung nur für M365-Postfächer; freigegebene Vorgänge blieben unverändert; zu prüfende Schritte schlossen nur bei einem M365-Entwurf.
+- `sekretariat/gesendet.ts`: auch Gesendet von Yahoo, Gmail, GMX (IMAP, Gespräch aus In-Reply-To/References); freigegebene Vorgänge gehen bei Antwort an die Gegenseite auf `wartet`, Schritt `pruefen` → `erledigt`.
+- Stundenlauf liest jetzt alle Postfächer vollständig: Yahoo alle Ordner (statt 5) inkl. Spam/Papierkorb, Gmail zusätzlich Spam/Papierkorb, M365 (juergen.bickel@, rechnung@, data@) zusätzlich Junk-E-Mail und Gelöschte Elemente. Spam/Papierkorb nur zweites Netz, außer die Mail gehört über den Mailverlauf zu einem Vorgang — dann normale Bewertung.
+
 ## 08.12.2026 — gmx-einrichten.sh ohne Login-Shell
 
 - Owner-Befund 13:30: per `ssh vps '…'` fehlte `~/.bun/bin` im PATH („bun: command not found“), gemeldet wurde irreführend „Verbindung fehlgeschlagen“. Jetzt `BUN=$HOME/.bun/bin/bun`, eigene Meldung „Prüfprogramm nicht gefunden“ (Exit 3); `gmx-test.ts` unterscheidet „Login abgelehnt“ und „Server nicht erreichbar“. Bereits eingetragenes Passwort wird übersprungen (`--neu` zum Ändern).

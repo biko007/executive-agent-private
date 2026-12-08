@@ -16,7 +16,15 @@
  *     offen/wartet, wartet er danach auf die Gegenseite: Status `wartet`, `eigeneAntwort`
  *     gesetzt, offene Freigabe erlischt (Ereignis im Verlauf). Neue relevante Post der
  *     Gegenseite öffnet ihn wieder (lauf.ts).
- *   - Erledigte, ruhende oder freigegebene Vorgänge ändern ihren Status nicht.
+ *   - Erledigte oder ruhende Vorgänge ändern ihren Status nicht.
+ *
+ * ERWEITERT (Owner 08.12.2026, Vorgang Privat-Datenrettung-Ontrack): Der Owner sendete einen
+ * cc-Entwurf aus Yahoo; der Vorgang stand weiter rot mit „Ergebnis prüfen“. Ursache: nur die
+ * M365-Postfächer wurden gelesen, und freigegebene Vorgänge blieben unverändert. Jetzt:
+ *   - Auch die Gesendet-Ordner der IMAP-Postfächer (Yahoo, Gmail, GMX Eltern) — dort ohne
+ *     conversationId, das Gespräch kommt aus In-Reply-To/References (`gespraech` direkt).
+ *   - Freigegebene Vorgänge (cc-Ergebnis liegt zur Prüfung) gehen bei einer Antwort an die
+ *     Gegenseite ebenfalls auf `wartet`; der zu prüfende Schritt wird erledigt (Verlauf).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -93,7 +101,7 @@ export function ordneEigeneZu(s: Stand, mails: EigeneMail[], zeit: string): Zuor
     vorgangPerId.set(norm(m.mailId), v.kennung);
     const eingang = v.elemente.map((k) => s.elemente[k] as ElementStand | undefined).filter((e): e is ElementStand => !!e && e.richtung !== 'gesendet');
     const letzteEingang = eingang.map((e) => e.datum).sort().slice(-1)[0] ?? '';
-    const wartet = (v.status === 'offen' || v.status === 'wartet') && m.zeit >= letzteEingang
+    const wartet = (v.status === 'offen' || v.status === 'wartet' || v.status === 'freigegeben') && m.zeit >= letzteEingang
       && antwortetGegenseite(m, eingang.filter((e) => e.typ === 'mail').map((e) => e.von));
     if (wartet) {
       const tag = new Date(m.zeit).toLocaleDateString('de-DE', { timeZone: 'Europe/Berlin' });
@@ -114,7 +122,7 @@ export interface EigeneAntwortenDeps {
   zustand: string;
   postfaecher: string[];
   /** Gesendete Mails eines Postfachs seit `seitIso` (ohne `gespraech`), mit Gesprächskennung. */
-  holeGesendet: (postfach: string, seitIso: string) => Promise<Array<Omit<EigeneMail, 'gespraech'> & { konversation: string | null }>>;
+  holeGesendet: (postfach: string, seitIso: string) => Promise<Array<Omit<EigeneMail, 'gespraech'> & { konversation: string | null; gespraech?: string[] }>>;
   /** Internet-Message-IDs aller Mails eines Gesprächs im Postfach. */
   holeGespraech: (postfach: string, konversation: string) => Promise<string[]>;
   /** Nur bei Datenbank-Speicher: Freigaben erlöschen lassen, Verlauf schreiben. */
@@ -125,6 +133,7 @@ export interface EigeneAntwortenDeps {
 }
 
 const GEPRUEFT_MAX = 5000;
+const berlin = (iso: string) => new Date(iso).toLocaleString('de-DE', { timeZone: 'Europe/Berlin', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 
 export async function eigeneAntworten(d: EigeneAntwortenDeps): Promise<{ geprueft: number; zugeordnet: Zuordnung[] }> {
   const jetzt = d.jetzt ?? new Date();
@@ -141,7 +150,9 @@ export async function eigeneAntworten(d: EigeneAntwortenDeps): Promise<{ gepruef
       const k = kurzId(m.mailId);
       const da = s.elemente[k] as ElementStand | undefined;
       if (schon.has(k) || da?.vorgang || da?.richtung) continue;
-      const gespraech = m.konversation ? (await d.holeGespraech(p, m.konversation)).filter((id) => norm(id) !== norm(m.mailId)) : [];
+      /* IMAP liefert das Gespräch selbst (In-Reply-To/References), Graph über die conversationId. */
+      const gespraech = (m.gespraech ?? (m.konversation ? await d.holeGespraech(p, m.konversation) : []))
+        .filter((id) => norm(id) !== norm(m.mailId));
       neu.push({ postfach: m.postfach, id: m.id, mailId: m.mailId, betreff: m.betreff, an: m.an, zeit: m.zeit, gespraech });
       geprueft.push(k);
       schon.add(k);
@@ -155,9 +166,13 @@ export async function eigeneAntworten(d: EigeneAntwortenDeps): Promise<{ gepruef
         const v = s.vorgaenge.find((x) => x.kennung === z.vorgang) as Vorgang;
         const erl = await d.query(`UPDATE sek_schritte SET status = 'erloschen', updated_at = now()
                                      WHERE vorgang = $1 AND art = 'freigabe' AND status = 'offen' RETURNING id`, [z.vorgang]);
+        /* Ein cc-Ergebnis „Entwurf prüfen und senden“ ist mit dem Versand erledigt. */
+        const geprueft = await d.query(`UPDATE sek_schritte SET status = 'erledigt', updated_at = now()
+                                     WHERE vorgang = $1 AND status = 'pruefen' RETURNING id`, [z.vorgang]);
         await d.query(`INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ($1,'statuswechsel','system','stundenlauf',$2,$3::jsonb,$4)`,
-          [z.vorgang, `Eigene Mail erkannt (${z.postfach}, ${z.zeit.slice(0, 16).replace('T', ' ')} UTC) — ${v.wartetAuf}`
-            + (erl.rows.length ? '; offene Freigabe erloschen' : ''), JSON.stringify({ element: z.element, erloschen: erl.rows.map((r) => r.id) }), zeit]);
+          [z.vorgang, `Eigene Mail erkannt (${z.postfach}, ${berlin(z.zeit)} Berlin) — ${v.wartetAuf}`
+            + (erl.rows.length ? '; offene Freigabe erloschen' : '') + (geprueft.rows.length ? '; Ergebnis mit dem Versand erledigt' : ''),
+          JSON.stringify({ element: z.element, erloschen: erl.rows.map((r) => r.id), erledigt: geprueft.rows.map((r) => r.id) }), zeit]);
       }
     }
   }

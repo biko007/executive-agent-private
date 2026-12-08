@@ -329,17 +329,19 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
 
     /* GMX Eltern, Spam und Papierkorb (Owner 08.12.2026): nur das zweite Netz, keine KI. Trifft es,
        wird die Mail als Einzelzeile gemeldet; sonst still abgelegt. */
-    if (e.typ === 'mail' && e.quelle === 'gmx' && (e.ordner ?? '').includes('[Spam/Papierkorb]')) {
+    /* Seit 08.12.2026 für alle Postfächer. Ausnahme: Die Mail gehört über den Mailverlauf zu einem
+       bekannten Vorgang (Antwort der Gegenseite im Spam) — dann normal bewerten. */
+    if (e.typ === 'mail' && (e.ordner ?? '').includes('[Spam/Papierkorb]') && !gehoertZuVorgang(s, e)) {
       if (st.netz.length) {
         Object.assign(st, { status: 'netz', wartend: undefined,
-          begruendung: `Netz (GMX Eltern, ${e.ordner!.replace(' [Spam/Papierkorb]', '')}): ${st.netz.map((n) => n.grund).join(', ')}` });
+          begruendung: `Netz (${e.quelle === 'gmx' ? 'GMX Eltern' : e.quelle}, ${e.ordner!.replace(' [Spam/Papierkorb]', '')}): ${st.netz.map((n) => n.grund).join(', ')}` });
         st.kette.netz = zeit;
         z.netzEinzeln++;
       } else {
         Object.assign(st, { status: 'abgelegt', vorfilter: 'Spam/Papierkorb', begruendung: 'Vorfilter: Spam/Papierkorb ohne Netz-Treffer', wartend: undefined });
         st.kette.abgelegt = zeit;
         z.vorgefiltert++;
-        haenge(d, 'nichtRelevant', { zeit, kennung: e.kennung, titel: e.titel, von: e.von, grund: 'Vorfilter: Spam/Papierkorb (GMX)', beleg: st.beleg });
+        haenge(d, 'nichtRelevant', { zeit, kennung: e.kennung, titel: e.titel, von: e.von, grund: `Vorfilter: Spam/Papierkorb (${e.quelle})`, beleg: st.beleg });
       }
       await sichere(d, s);
       continue;
@@ -517,4 +519,14 @@ export function fehlendeKennungen(zustand: string, registerKennungen: string[]):
 
 export function vorschlagKurz(v: Pick<Vorgang, 'vorschlag'>): string {
   return `${v.vorschlag}) ${VORSCHLAG_TEXT[v.vorschlag]}`;
+}
+
+/** Steht eine der Verlaufs-IDs der Mail (In-Reply-To/References) bei einem Element, das zu einem Vorgang gehört? */
+function gehoertZuVorgang(s: { elemente: Record<string, unknown> }, e: { threadIds?: string[] }): boolean {
+  const ids = new Set((e.threadIds ?? []).map((x) => x.trim().toLowerCase()).filter(Boolean));
+  if (!ids.size) return false;
+  for (const el of Object.values(s.elemente) as Array<{ vorgang?: string; messageId?: string }>) {
+    if (el?.vorgang && el.messageId && ids.has(el.messageId.trim().toLowerCase())) return true;
+  }
+  return false;
 }

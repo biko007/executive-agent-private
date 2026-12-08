@@ -40,6 +40,9 @@ export interface LeseQuelle {
   schliessen(): Promise<void>;
 }
 
+/** Spam und Papierkorb in M365 (englisch/deutsch). */
+const GRAPH_SPAM_PAPIERKORB = /^(junk email|junk-e-mail|deleted items|gel(ö|oe)schte elemente)$/i;
+
 /** Gesendete Ordner: gelesen nur fuer die Antworterkennung, nicht registriert. */
 const GESENDET = /^(sent items|gesendete elemente|gesendet|sent)$/i;
 
@@ -76,7 +79,11 @@ export function nurLesendGraph(
 ): LeseQuelle {
   const basis = `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(z.postfach)}`;
   return {
-    ordner: () => zugang.ordner(),
+    /* Owner 08.12.2026: „alle Postfächer vollumfänglich inkl. Spam“. Junk-E-Mail und Gelöschte
+       Elemente werden mitgelesen, aber unter festem Namen markiert — das Sekretariat prüft sie nur
+       mit dem zweiten Netz, ohne KI (wie GMX). Entwürfe, Postausgang usw. bleiben draußen. */
+    ordner: async () => (await zugang.ordner()).map((o) => (GRAPH_SPAM_PAPIERKORB.test((o.name.split('/').pop() ?? o.name).trim())
+      ? { ...o, name: `${o.name} [Spam/Papierkorb]` } : o)),
     mails: (id, seit) => zugang.mails(id, seit),
     anhangsnamen: (id) => zugang.anhangsnamen(id),
     text: (id) => zugang.text(id),
@@ -234,7 +241,14 @@ export function erstelleImapQuelle(z: ImapZugangsdaten): LeseQuelle {
       if (z.nurSpezialOrdner) {
         const liste = await c.list();
         const spezial = liste.find((o) => o.specialUse === z.nurSpezialOrdner && !o.flags?.has('\\Noselect'));
-        if (spezial) return [{ id: spezial.path, name: spezial.path, anzahl: 0 }];
+        if (spezial) {
+          /* „Alle Nachrichten“ enthält Spam und Papierkorb nicht — mit `auchSpamPapierkorb` dazu (Owner 08.12.2026). */
+          const extra = z.auchSpamPapierkorb
+            ? liste.filter((o) => !o.flags?.has('\\Noselect') && (o.specialUse === '\\Junk' || o.specialUse === '\\Trash'))
+              .map((o) => ({ id: o.path, name: `${o.path} [Spam/Papierkorb]`, anzahl: 0 }))
+            : [];
+          return [{ id: spezial.path, name: spezial.path, anzahl: 0 }, ...extra];
+        }
         /* Rückfall nicht still (Review 29.11.2026): In Gmail ist „Alle Nachrichten“ für IMAP
            abschaltbar — dann fehlen archivierte und nur gelabelte Mails. */
         z.warn?.(`IMAP ${z.user}: Ordner ${z.nurSpezialOrdner} nicht gefunden (in Gmail „Alle Nachrichten“ für IMAP freigeben) — lese nur INBOX`);
