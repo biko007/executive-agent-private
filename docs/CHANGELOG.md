@@ -6,6 +6,10 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 
 
+## 08.12.2026 — Bereinigung aller Vorgänge
+
+- `scripts/vorgaenge-bereinigen.ts`: Gruppen je Gegenseite/Thema, KI-Prüfung der ganzen Akte (Plan + Probelauf), Anwenden nur „sicher“; Owner-Abschlüsse werden nie wieder geöffnet, ruhend nie auf offen. Lauf 08.12.2026: 31 Vorgänge zusammengeführt, 16 Status korrigiert (Plan `bereinigung/plan-20261208T1417.json`, Sicherung `openclaw-20261208-141748.dump`, `vorgaenge.json.vor-bereinigung-20261208T1418`).
+
 ## 08.12.2026 — Alle Postfächer vollständig: Spam, Papierkorb, Gesendet
 
 - Owner-Befund (Vorgang Privat-Datenrettung-Ontrack): cc-Entwurf aus Yahoo um 09:18 gesendet, Vorgang stand weiter rot mit „Ergebnis prüfen“. Ursachen: Versanderkennung nur für M365-Postfächer; freigegebene Vorgänge blieben unverändert; zu prüfende Schritte schlossen nur bei einem M365-Entwurf.
