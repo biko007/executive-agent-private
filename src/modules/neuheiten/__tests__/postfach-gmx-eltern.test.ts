@@ -203,4 +203,19 @@ describe('Statusseite und Einrichtung', () => {
     expect(ts).not.toMatch(/envelope|subject|fetch\(/);
     expect(ts).not.toMatch(/console\.\w+\([^)]*env\('GMX_(PASSWORD|USER)'\)/);
   });
+  test('Einrichtung läuft ohne Login-Shell (ssh vps \'…\'): bun mit festem Pfad, Fehlerarten getrennt', () => {
+    const sh = fs.readFileSync(path.join(ROOT, 'scripts/gmx-einrichten.sh'), 'utf-8');
+    expect(sh).toContain('BUN="${BUN:-$HOME/.bun/bin/bun}"');
+    expect(sh).not.toMatch(/^\s*(if !\s+)?bun run/m);
+    expect(sh).toContain('Prüfprogramm (bun) nicht gefunden');
+    expect(sh).toContain("grep -q '^GMX_PASSWORD=.'");
+    const lauf = Bun.spawnSync(['bash', path.join(ROOT, 'scripts/gmx-einrichten.sh')], {
+      env: { HOME: '/nirgends', PATH: '/usr/bin:/bin', BUN: '/nirgends/bun' }, stderr: 'pipe', stdout: 'pipe',
+    });
+    expect(lauf.exitCode).toBe(3);
+    expect(lauf.stderr.toString()).toContain('nicht beim Login');
+    const ts = fs.readFileSync(path.join(ROOT, 'scripts/gmx-test.ts'), 'utf-8');
+    expect(ts).toContain('Login abgelehnt');
+    expect(ts).toContain('Server nicht erreichbar');
+  });
 });

@@ -6,6 +6,10 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 
 
+## 08.12.2026 — gmx-einrichten.sh ohne Login-Shell
+
+- Owner-Befund 13:30: per `ssh vps '…'` fehlte `~/.bun/bin` im PATH („bun: command not found“), gemeldet wurde irreführend „Verbindung fehlgeschlagen“. Jetzt `BUN=$HOME/.bun/bin/bun`, eigene Meldung „Prüfprogramm nicht gefunden“ (Exit 3); `gmx-test.ts` unterscheidet „Login abgelehnt“ und „Server nicht erreichbar“. Bereits eingetragenes Passwort wird übersprungen (`--neu` zum Ändern).
+
 ## 08.12.2026 — secret-setzen.sh: Sonderzeichen im Passwort
 
 - Owner-Befund 10:51: GMX-Passwort mit „!“ zweimal abgelehnt. Ursache: Positivliste `[A-Za-z0-9@._+:/=,-]` ohne „!“.

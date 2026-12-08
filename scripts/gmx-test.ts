@@ -24,6 +24,8 @@ try {
   await c.logout();
 } catch (e: any) {
   /* Nur die Art des Fehlers, nie Zugangsdaten (ImapFlow nennt sie nicht in der Meldung). */
-  console.error(`❌ Verbindung fehlgeschlagen: ${String(e?.responseText ?? e?.message ?? e).slice(0, 160)}`);
+  const art = e?.authenticationFailed ? 'Login abgelehnt' : (e?.code === 'ENOTFOUND' || e?.code === 'ECONNREFUSED' || e?.code === 'ETIMEDOUT') ? 'Server nicht erreichbar' : 'Fehler';
+  const code = e?.serverResponseCode ? ` [${e.serverResponseCode}]` : '';
+  console.error(`❌ ${art}${code}: ${String(e?.responseText ?? e?.message ?? e).slice(0, 160)}`);
   process.exit(1);
 }
