@@ -7,6 +7,7 @@
 import pg from 'pg';
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { checkDbUrl, TEST_DB_PATTERN } from '../../core/db-guard.js';
 
 const { Pool } = pg;
 
@@ -18,6 +19,19 @@ export function getPool(): pg.Pool {
     const connectionString = process.env.POSTGRES_URL;
     if (!connectionString) {
       throw new Error('POSTGRES_URL not set — cannot connect to openclaw_core');
+    }
+    /* C1 an der Quelle (08.12.2026): Am 04.12.2026 schrieb ein direkt gestarteter `bun test` (ohne
+       run-tests.sh, also ohne OPENCLAW_TEST=1) Testvorgänge in die Produktiv-Akte, weil dieser Pool
+       keine eigene Sperre hatte. Unter einem Testlauf (bun test setzt NODE_ENV=test) verbindet er
+       sich jetzt nur mit einer openclaw_test_*-Datenbank — unabhängig davon, wie der Test gestartet wurde. */
+    const imTest = process.env.OPENCLAW_TEST === '1' || process.env.NODE_ENV === 'test';
+    if (imTest) {
+      const grund = checkDbUrl(connectionString);
+      let name = '';
+      try { name = new URL(connectionString).pathname.replace(/^\//, ''); } catch { /* checkDbUrl meldet das */ }
+      if (grund || !TEST_DB_PATTERN.test(name)) {
+        throw new Error(`[db-guard] Testlauf ohne Test-Datenbank verweigert (${grund ?? `DB '${name}' ist keine openclaw_test_*`})`);
+      }
     }
     pool = new Pool({
       connectionString,

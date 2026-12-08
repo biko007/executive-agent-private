@@ -5,6 +5,13 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 ---
 
 
+
+## 08.12.2026 — Test-Sperre im gemeinsamen DB-Pool, Übersicht mit Bezügen, Nachbewertung
+
+- `shared/db/index.ts`: Unter einem Testlauf (`OPENCLAW_TEST=1` oder `NODE_ENV=test`, das `bun test` setzt) verbindet sich der gemeinsame Pool nur mit `openclaw_test_*`. Anlass: Ein am 04.12.2026 07:10 UTC direkt gestarteter `bun test` schrieb Sekretariat-Testvorgänge (v-0000000x, v-a95d8563) in die Produktiv-Akte. Test `shared/db/__tests__/pool-guard.test.ts`.
+- `sekretariat/akte.ts`: Listenzeilen tragen `bezuege` (Thema, Einheit, Fahrzeug, Vertrag; höchstens 3) für die Übersicht.
+- `scripts/sekretariat-nachbewertung.ts`: Mails offener Vorgänge mit PDF-Anhang neu bewerten (Trockenlauf / `--ausfuehren --freigabe-liegt-vor`); Zuordnung und Status bleiben, Objekt nur wenn leer.
+
 ## 07.12.2026 — Buchungsvorschläge ohne Auszugs-Doppel
 
 - `assets/proposals.ts`: Der Vorschlagslauf liest nur Umsätze mit `duplicate_of IS NULL`. Aus PDF-/CSV-Auszügen nachgetragene Umsätze, die schon per FinTS vorliegen, ergaben bisher einen zweiten offenen Vorschlag (8 Fälle MG24, Juli–September 2026). Test in `expense-proposals.test.ts`.

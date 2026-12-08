@@ -122,6 +122,8 @@ export interface ListenZeile {
   frist: string | null; fristAbgelaufen: string | null; wartetage: number; betrag: number | null;
   absender: string | null; schritt: { id: number; art: string; status: string } | null; ansicht: Ansicht;
   delegiert: Pick<Delegation, 'an' | 'name' | 'seit' | 'benachrichtigt'> | null;
+  /** Festgelegte Bezüge für die Übersicht (Owner 08.12.2026): Thema, Einheit, Fahrzeug, Vertrag — höchstens 3. */
+  bezuege: Array<{ art: string; titel: string }>;
 }
 
 /** In welche Ansicht gehört ein Vorgang? (Eine Zuordnung, damit Zähler und Listen übereinstimmen.) */
@@ -153,6 +155,18 @@ export async function liste(f: ListenFilter = {}, jetzt = new Date()) {
         GROUP BY e.vorgang`, [BETRAG_GRENZE]),
   ]);
   const betragVon = new Map(betraege.map((b) => [b.vorgang, Number(b.betrag)]));
+  /* Owner 08.12.2026: „zumindest die bereits festgelegten Felder wie Objekt und Thema auf der Übersicht“.
+     Objekt und Firma stehen schon anders da (Objektfeld bzw. Titel); hier die inhaltlichen Bezüge. */
+  const { rows: bezRows } = await query<{ vorgang: string; art: string; titel: string }>(
+    `SELECT vb.vorgang, b.art, b.titel FROM sek_vorgang_bezuege vb JOIN sek_bezuege b ON b.id = vb.bezug
+      WHERE vb.entfernt_at IS NULL AND b.art IN ('thema','einheit','fahrzeug','vertrag')
+      ORDER BY vb.vorgang, CASE b.art WHEN 'thema' THEN 0 WHEN 'einheit' THEN 1 WHEN 'fahrzeug' THEN 2 ELSE 3 END, b.titel`).catch(() => ({ rows: [] as any[] }));
+  const bezuegeVon = new Map<string, Array<{ art: string; titel: string }>>();
+  for (const r of bezRows) {
+    const l = bezuegeVon.get(r.vorgang) ?? [];
+    if (l.length < 3) l.push({ art: r.art, titel: r.titel });
+    bezuegeVon.set(r.vorgang, l);
+  }
   const heute = jetzt.getTime();
   const alle: ListenZeile[] = rows.map(({ daten: v, schritt }) => ({
     kennung: v.kennung, kurz: v.kurz ?? null, titel: v.titel, objekt: v.objekt ?? null, mandant: v.mandant ?? null,
@@ -162,6 +176,7 @@ export async function liste(f: ListenFilter = {}, jetzt = new Date()) {
     betrag: betragVon.get(v.kennung) ?? null, absender: v.absender ?? null, schritt: schritt ?? null,
     ansicht: ansichtVon(v.status, v.vorschlag, schritt?.status ?? null),
     delegiert: (v as any).delegiert ? (({ an, name, seit, benachrichtigt }: Delegation) => ({ an, name, seit, benachrichtigt }))((v as any).delegiert) : null,
+    bezuege: bezuegeVon.get(v.kennung) ?? [],
   }));
   const zaehler: Record<string, number> = { 'fuer-sie': 0, 'in-arbeit': 0, weitere: 0, kenntnis: 0, ruhend: 0, erledigt: 0, alle: alle.length };
   for (const z of alle) zaehler[z.ansicht]++;
