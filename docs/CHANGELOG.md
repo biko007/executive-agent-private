@@ -6,6 +6,11 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 
 
+## 08.12.2026 — secret-setzen.sh: Sonderzeichen im Passwort
+
+- Owner-Befund 10:51: GMX-Passwort mit „!“ zweimal abgelehnt. Ursache: Positivliste `[A-Za-z0-9@._+:/=,-]` ohne „!“.
+- Jetzt jedes druckbare ASCII-Zeichen außer `'`; solche Werte stehen einfach gequotet in der env-Datei (von `source` und systemd `EnvironmentFile` wörtlich gelesen). `\r` und Leerzeichen am Rand werden bei beiden Eingaben vor dem Vergleich entfernt. Ablehnungen nennen Art, Position und Codepunkt (z. B. U+FF01), nie den Wert. Test `secret-setzen.test.ts`.
+
 ## 08.12.2026 — GMX-Postfach der Eltern (nur lesend)
 
 - Owner-Auftrag 09:37: klaus.bickel@gmx.de und waltraud.bickel@gmx.de (ein Login) werden im Stundenlauf (:07) und in der Vorlauf-Suche gelesen. Nichts senden, verschieben, löschen; keine Entwürfe.
