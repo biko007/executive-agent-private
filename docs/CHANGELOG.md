@@ -11,6 +11,7 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 - Owner-Befund (Vorgang Privat-Datenrettung-Ontrack): cc-Entwurf aus Yahoo um 09:18 gesendet, Vorgang stand weiter rot mit „Ergebnis prüfen“. Ursachen: Versanderkennung nur für M365-Postfächer; freigegebene Vorgänge blieben unverändert; zu prüfende Schritte schlossen nur bei einem M365-Entwurf.
 - `sekretariat/gesendet.ts`: auch Gesendet von Yahoo, Gmail, GMX (IMAP, Gespräch aus In-Reply-To/References); freigegebene Vorgänge gehen bei Antwort an die Gegenseite auf `wartet`, Schritt `pruefen` → `erledigt`.
 - Stundenlauf liest jetzt alle Postfächer vollständig: Yahoo alle Ordner (statt 5) inkl. Spam/Papierkorb, Gmail zusätzlich Spam/Papierkorb, M365 (juergen.bickel@, rechnung@, data@) zusätzlich Junk-E-Mail und Gelöschte Elemente. Spam/Papierkorb nur zweites Netz, außer die Mail gehört über den Mailverlauf zu einem Vorgang — dann normale Bewertung.
+- Yahoo entfernt beim Senden eines Entwurfs In-Reply-To: zweiter Zuordnungsweg über den exakten Betreff eines offenen cc-Entwurfs (Schritt `pruefen`), nur bei Empfänger der Gegenseite.
 
 ## 08.12.2026 — gmx-einrichten.sh ohne Login-Shell
 

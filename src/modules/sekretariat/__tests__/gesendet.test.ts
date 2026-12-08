@@ -70,6 +70,20 @@ describe('Eigene Antworten → Vorgang', () => {
     expect(v.naechsterSchritt).toContain('jbickel2@yahoo.de');
   });
 
+  test('Yahoo entfernt In-Reply-To: exakter Betreff eines offenen cc-Entwurfs ordnet zu, sonst nichts', async () => {
+    const z = tmp();
+    await verarbeite([eingang()], deps(z, ki([bew()])));
+    const v0 = ladeSpeicher(z).vorgaenge[0];
+    const YAHOO = 'jbickel2@yahoo.de';
+    const mail = (id: string, betreff: string, an = ['hospitality@dfb.de']) => ({ postfach: YAHOO, id, mailId: `<${id}@yahoo.de>`, betreff,
+      an, zeit: '2026-11-30T17:00:00Z', konversation: null, gespraech: [`<${id}.ref@yahoo.de>`] });
+    const r = await eigeneAntworten({ zustand: z, postfaecher: [YAHOO], holeGespraech: async () => [],
+      holeGesendet: async () => [mail('a', 'AW: Berlin ruft (anders)'), mail('b', 'AW: Berlin ruft', ['privat@web.de']), mail('c', 'AW:  Berlin ruft')],
+      offeneEntwuerfe: async () => [{ vorgang: v0.kennung, betreff: 'AW: Berlin ruft' }] });
+    expect(r.zugeordnet.map((x) => x.element)).toHaveLength(1);       // nur c: exakter Betreff UND an die Gegenseite
+    expect(r.zugeordnet[0].wartet).toBe(true);
+  });
+
   test('über die Thread-Kopfzeilen einer Mail des Vorgangs, auch ohne Gesprächskennung', async () => {
     const z = tmp();
     await verarbeite([eingang()], deps(z, ki([bew()])));

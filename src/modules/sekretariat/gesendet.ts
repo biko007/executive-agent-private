@@ -69,8 +69,17 @@ export function antwortetGegenseite(m: Pick<EigeneMail, 'betreff' | 'an'>, einga
   return m.an.some((a) => adressen.has(a.toLowerCase()) || domains.has(domain(a)));
 }
 
-/** Reine Zuordnung im Speicherstand; ändert `s` und liefert, was geschah. */
-export function ordneEigeneZu(s: Stand, mails: EigeneMail[], zeit: string): Zuordnung[] {
+/** Ein cc-Entwurf, dessen Ergebnis noch geprüft wird (Schritt `pruefen`): Betreff aus dem Report-Kopf. */
+export interface OffenerEntwurf { vorgang: string; betreff: string }
+const betreffNorm = (b: string) => String(b || '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+/**
+ * Reine Zuordnung im Speicherstand; ändert `s` und liefert, was geschah.
+ * Zweiter Weg (Owner 08.12.2026, Ontrack): Yahoo entfernt beim Senden eines Entwurfs In-Reply-To —
+ * dann zählt der EXAKTE Betreff eines offenen cc-Entwurfs desselben Vorgangs (kein Ähnlichkeitsraten),
+ * und die Mail muss an die Gegenseite gehen.
+ */
+export function ordneEigeneZu(s: Stand, mails: EigeneMail[], zeit: string, entwuerfe: OffenerEntwurf[] = []): Zuordnung[] {
   const vorgangPerId = new Map<string, string>();
   for (const e of Object.values(s.elemente) as ElementStand[]) {
     if (!e?.vorgang) continue;
@@ -85,7 +94,13 @@ export function ordneEigeneZu(s: Stand, mails: EigeneMail[], zeit: string): Zuor
     const vorhanden = s.elemente[kennung] as ElementStand | undefined;
     if (vorhanden && (vorhanden.vorgang || vorhanden.richtung)) continue;
     if (TERMINANTWORT.test(m.betreff)) continue;
-    const treffer = [m.mailId, ...m.gespraech].map(norm).map((id) => vorgangPerId.get(id)).find(Boolean);
+    let treffer = [m.mailId, ...m.gespraech].map(norm).map((id) => vorgangPerId.get(id)).find(Boolean);
+    if (!treffer) {
+      const kandidaten = [...new Set(entwuerfe.filter((e) => betreffNorm(e.betreff) === betreffNorm(m.betreff)).map((e) => e.vorgang))];
+      const kv = kandidaten.length === 1 ? s.vorgaenge.find((x) => x.kennung === kandidaten[0]) : undefined;
+      const von = kv ? kv.elemente.map((k) => s.elemente[k] as ElementStand | undefined).filter((e): e is ElementStand => !!e && e.typ === 'mail' && e.richtung !== 'gesendet').map((e) => e.von) : [];
+      if (kv && antwortetGegenseite(m, von)) treffer = kv.kennung;
+    }
     const v = treffer ? s.vorgaenge.find((x) => x.kennung === treffer) : undefined;
     if (!v) continue;
     const el: ElementStand = {
@@ -125,6 +140,8 @@ export interface EigeneAntwortenDeps {
   holeGesendet: (postfach: string, seitIso: string) => Promise<Array<Omit<EigeneMail, 'gespraech'> & { konversation: string | null; gespraech?: string[] }>>;
   /** Internet-Message-IDs aller Mails eines Gesprächs im Postfach. */
   holeGespraech: (postfach: string, konversation: string) => Promise<string[]>;
+  /** Offene cc-Entwürfe (Schritt `pruefen`) für die Zuordnung über den exakten Betreff. */
+  offeneEntwuerfe?: () => Promise<OffenerEntwurf[]>;
   /** Nur bei Datenbank-Speicher: Freigaben erlöschen lassen, Verlauf schreiben. */
   query?: (sql: string, p?: unknown[]) => Promise<{ rows: any[] }>;
   jetzt?: Date;
@@ -158,7 +175,7 @@ export async function eigeneAntworten(d: EigeneAntwortenDeps): Promise<{ gepruef
       schon.add(k);
     }
   }
-  const zugeordnet = ordneEigeneZu(s, neu, zeit);
+  const zugeordnet = ordneEigeneZu(s, neu, zeit, d.offeneEntwuerfe ? await d.offeneEntwuerfe() : []);
   if (zugeordnet.length) {
     await sichereStand(d.zustand, s);
     if (d.query && (await aktiverSpeicher()) === 'db') {

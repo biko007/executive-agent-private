@@ -733,7 +733,10 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
             try { return await imapGesendetEigene(k, seit); }
             catch (e: any) { warn(`neuheiten: Gesendet ${p} nicht lesbar: ${String(e?.message ?? e).slice(0, 160)}`); return []; }
           },
-          holeGespraech: gespraechIds, query: (s, p) => query(s, p as any[]), jetzt, log });
+          holeGespraech: gespraechIds, query: (s, p) => query(s, p as any[]), jetzt, log,
+          offeneEntwuerfe: async () => (await query<{ vorgang: string; betreff: string }>(
+            `SELECT DISTINCT e.vorgang, e.daten->>'betreff' AS betreff FROM sek_ereignisse e JOIN sek_schritte s ON s.id = e.schritt
+              WHERE e.art = 'ergebnis' AND s.status = 'pruefen' AND coalesce(e.daten->>'betreff', '') <> ''`)).rows });
         log(`sekretariat-gesendet: ${ea.geprueft} neue eigene Mail(s) geprüft, ${ea.zugeordnet.length} zugeordnet`);
       } catch (e: any) { warn(`neuheiten: eigene Antworten nicht zuordenbar: ${String(e?.message ?? e).slice(0, 200)}`); }
     }
