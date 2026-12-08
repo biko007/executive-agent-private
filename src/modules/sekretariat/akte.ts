@@ -147,7 +147,9 @@ export async function liste(f: ListenFilter = {}, jetzt = new Date()) {
               (SELECT json_build_object('id', s.id, 'art', s.art, 'status', s.status) FROM sek_schritte s
                 WHERE s.vorgang = v.id AND s.status IN ('offen','uebergeben','pruefen')
                 ORDER BY s.id DESC LIMIT 1) AS schritt
-         FROM sek_vorgaenge v`),
+         FROM sek_vorgaenge v
+        -- Grabsteine der Testdaten vom 04.12.2026 (bereinigt 08.12.2026) nie anzeigen.
+        WHERE coalesce(v.daten->>'testdaten', '') <> 'true'`),
     query<{ vorgang: string; betrag: string }>(
       `SELECT e.vorgang, max((b->>'betrag')::numeric)::text AS betrag
          FROM sek_elemente e, jsonb_array_elements(coalesce(e.daten->'bewertung'->'fakten'->'betraege', '[]'::jsonb)) b

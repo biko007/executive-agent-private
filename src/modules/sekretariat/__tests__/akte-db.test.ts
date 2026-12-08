@@ -246,8 +246,8 @@ describe('Rückmeldung aus dem cc-Report', () => {
 describe('Eigene Antwort aus Gesendete Elemente (Owner 03.12.2026, Befund DFB)', () => {
   test('Freigabe erlischt, Verlauf erhält einen Eintrag, kein neuer Freigabeschritt; Ansicht „Weitere offen“', async () => {
     const s = await sp.ladeStand(u.zustand);
-    s.vorgaenge.push(vorgang('v-0000000f', 'Privat-DFB-F', { objekt: null }));
-    s.elemente['e-v-0000000f'] = { ...element('e-v-0000000f', 'v-0000000f'), messageId: '<dfb-2@x>', datum: '2026-11-30T10:07:00.000Z', von: 'hospitality@dfb.de' };
+    s.vorgaenge.push(vorgang('v-000000ff', 'Privat-DFB-F', { objekt: null }));
+    s.elemente['e-v-000000ff'] = { ...element('e-v-000000ff', 'v-000000ff'), messageId: '<dfb-2@x>', datum: '2026-11-30T10:07:00.000Z', von: 'hospitality@dfb.de' };
     await sp.sichereStand(u.zustand, s);
     await akte.stelleSchritteSicher();
     expect((await akte.detail('Privat-DFB-F'))!.schritte.filter((x: any) => x.status === 'offen')).toHaveLength(1);
@@ -258,7 +258,7 @@ describe('Eigene Antwort aus Gesendete Elemente (Owner 03.12.2026, Befund DFB)',
         an: ['hospitality@dfb.de'], zeit: '2026-11-30T17:51:19.000Z', konversation: 'c1' }],
       holeGespraech: async () => ['<dfb-2@x>', '<owner-2@bikolino.com>'],
     });
-    expect(r.zugeordnet).toMatchObject([{ vorgang: 'v-0000000f', wartet: true }]);
+    expect(r.zugeordnet).toMatchObject([{ vorgang: 'v-000000ff', wartet: true }]);
     await akte.stelleSchritteSicher();
     const d = await akte.detail('Privat-DFB-F');
     expect(d!.vorgang.status).toBe('wartet');
@@ -266,5 +266,16 @@ describe('Eigene Antwort aus Gesendete Elemente (Owner 03.12.2026, Befund DFB)',
     expect(d!.zeitleiste.some((z: any) => z.art === 'statuswechsel' && /Eigene Mail erkannt/.test(z.text) && /Freigabe erloschen/.test(z.text))).toBe(true);
     expect((await akte.liste({ ansicht: 'weitere' })).vorgaenge.map((v) => v.kurz)).toContain('Privat-DFB-F');
     expect((await akte.liste({ ansicht: 'fuer-sie' })).vorgaenge.map((v) => v.kurz)).not.toContain('Privat-DFB-F');
+  });
+});
+
+describe('Bereinigte Testdaten (08.12.2026)', () => {
+  test('Vorgang mit Marke testdaten erscheint in keiner Ansicht', async () => {
+    const v = vorgang('v-000000ff', 'K-Testdaten-FF', { status: 'abgelegt', testdaten: true, elemente: [] });
+    await db.query(`INSERT INTO sek_vorgaenge (id, kurz, status, daten, erstellt_at) VALUES ($1, $2, 'abgelegt', $3, now()) ON CONFLICT (id) DO UPDATE SET daten = EXCLUDED.daten, status = 'abgelegt'`,
+      ['v-000000ff', 'K-Testdaten-FF', JSON.stringify(v)]);
+    const l = await akte.liste({ ansicht: 'alle' });
+    expect(l.vorgaenge.map((x) => x.kennung)).not.toContain('v-000000ff');
+    expect((await akte.liste({ ansicht: 'erledigt' })).vorgaenge.map((x) => x.kennung)).not.toContain('v-000000ff');
   });
 });
