@@ -117,6 +117,10 @@ export async function rueckmeldungen(o: RueckmeldungOptionen): Promise<{ ergebni
           await c.query(
             `INSERT INTO sek_ereignisse (vorgang, schritt, art, kanal, akteur, text, daten, zeit) VALUES ($1,$2,'ergebnis','agent','cc',$3,$4::jsonb,$5)`,
             [a.vorgang, a.schritt, kopf.titel || `Report ${name}`, JSON.stringify(kopf), zeit]);
+          /* cc ist fertig: „freigegeben“ endet, der Vorgang ist wieder offen. Sonst bekam ein Folgeschritt nie eine
+             Freigabe (stelleSchritteSicher nimmt nur offene) — Owner 09.12.2026: „nur Ruhen lassen und Erledigt“. */
+          await c.query(`UPDATE sek_vorgaenge SET status = 'offen', daten = jsonb_set(daten, '{status}', '"offen"'), updated_at = now()
+                          WHERE id = $1 AND status = 'freigegeben'`, [a.vorgang]);
           ergebnisse++;
         }
         await c.query('COMMIT');

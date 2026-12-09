@@ -227,6 +227,9 @@ describe('Rückmeldung aus dem cc-Report', () => {
     let r = await rueckmeldungen({ specDir: spec, zustand: u.zustand, entwurfSuche: suche });
     expect(r).toEqual({ ergebnisse: 1, abgeschlossen: 0 });
     expect((await akte.liste({ ansicht: 'fuer-sie' })).vorgaenge.map((v) => v.kurz)).toContain('MG24-Termin-A');  // zum Prüfen beim Owner
+    /* cc fertig → Vorgang wieder „offen“ (nicht mehr „freigegeben“), damit ein Folgeschritt freigebbar wird (Owner 09.12.2026). */
+    expect((await akte.detail('MG24-Termin-A'))!.vorgang.status).toBe('offen');
+    expect(await akte.stelleSchritteSicher()).toBe(0);   // gleicher Schritt: keine zweite Freigabe
     /* Absender B: Postfach von Hans Dampf, ohne HANS_DAMPF_POSTFACH das Owner-Postfach (absender/entwurfZiel). */
     const erwartetesPostfach = process.env.HANS_DAMPF_POSTFACH?.trim() || 'juergen.bickel@bikolino.com';
     expect(gesucht).toEqual([`${erwartetesPostfach}|Ihr Termin am 10.12.`]);
