@@ -142,7 +142,9 @@ export function bildeListe(vorgaenge: Vorgang[], heute: string, konten: Array<{ 
     const p = v.zahlungsplan;
     if (!p || v.zahlung || !['offen', 'wartet', 'freigegeben'].includes(v.status)) continue;
     if (p.hash !== planHash(v)) continue;   // veraltet: nächster Stundenlauf liest neu
-    if (p.art === 'keine' && p.sicher) continue;
+    /* „keine“ vom Modell fällt heraus, auch wenn es unsicher ist (Erstlauf 09.12.2026: Leiber „bereits bezahlt“, I83 „Owner
+       erhält Geld“ standen sonst unter „unklar“). Nur die feste Regel (Gesundheit) bleibt als Frage stehen. */
+    if (p.art === 'keine' && (p.sicher || p.quelle === 'ki')) continue;
     zeilen.push({ vorgang: v.kennung, kurz: v.kurz ?? null, titel: v.titel, objekt: v.objekt ?? v.mandant ?? null, art: p.art, betrag: p.betrag,
       empfaenger: p.empfaenger, faellig: p.faellig, ueberfaellig: !!p.faellig && p.faellig < heute, konto: p.konto, zweck: p.zweck,
       frage: p.frage ?? null, sicher: p.sicher });

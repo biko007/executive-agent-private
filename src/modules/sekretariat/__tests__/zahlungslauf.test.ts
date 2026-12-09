@@ -43,6 +43,8 @@ describe('Liste', () => {
     v('d', 'Leiber 359,09 € und 148,89 €', { betrag: null, sicher: false, frage: 'Zwei Rechnungen' }),
     v('e', 'Tesla Erstattung', { art: 'erstattung', betrag: 1000 }),
     v('f', 'nur ablegen', { art: 'keine' }),
+    v('f2', 'bereits bezahlt, nur buchen', { art: 'keine', sicher: false, frage: 'schon bezahlt' }),
+    v('f3', 'Gesundheit', { art: 'keine', sicher: false, quelle: 'regel', frage: 'Gesundheitsvorgang' }),
     v('g', 'schon bezahlt 99,00 €', { betrag: 99 }, { zahlung: { umsatz: 1 } }),
     v('h', 'Schritt geändert', { betrag: 5 }, {}),
     v('i', 'erledigt 10,00 €', { betrag: 10 }, { status: 'erledigt' }),
@@ -53,7 +55,7 @@ describe('Liste', () => {
     expect(liste.ueberweisen[0].ueberfaellig).toBe(true);
     expect(liste.abbuchung.map((z) => z.vorgang)).toEqual(['c']);
     expect(liste.eingang.map((z) => z.vorgang)).toEqual(['e']);
-    expect(liste.unklar.map((z) => z.vorgang)).toEqual(['d']);
+    expect(liste.unklar.map((z) => z.vorgang)).toEqual(['d', 'f3']);   // „keine“ vom Modell fällt heraus, Gesundheit bleibt
   });
   test('Konto: Summe gegen Stand, Warnung wenn sie ihn übersteigt; nur Endziffern', () => {
     const k = liste.konten.find((x) => x.konto === '…0028')!;
@@ -65,7 +67,7 @@ describe('Liste', () => {
     expect(liste.woche).toEqual({ anzahl: 1, summe: 274.81, ueberfaellig: 1 });
   });
   test('Briefingzeile: montags die Woche, sonst nur bei Fälligkeit', () => {
-    expect(zahlungsZeile(liste, 1, 'L')).toBe('💶 Zahlungen diese Woche: 1 · 274,81 € (davon 1 überfällig) · 1 unklar → L');
+    expect(zahlungsZeile(liste, 1, 'L')).toBe('💶 Zahlungen diese Woche: 1 · 274,81 € (davon 1 überfällig) · 2 unklar → L');
     expect(zahlungsZeile(liste, 3, 'L')).toBe('💶 Zahlungen heute fällig/überfällig: 1 · 274,81 € → L');
     const ruhig = bildeListe([v('b', 'x 531,63 €', { betrag: 531.63, faellig: '2026-12-30' })], heute);
     expect(zahlungsZeile(ruhig, 3, 'L')).toBeNull();
