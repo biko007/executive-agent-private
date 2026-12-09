@@ -55,6 +55,8 @@ export interface Bewertung {
   vorschlag: Vorschlag;
   /** Konkreter nächster Schritt, ein bis drei Sätze. */
   naechsterSchritt: string;
+  /** Für den Owner (09.12.2026): eine Zeile, was geschieht + nur das Entscheidende. Optional, ältere Bewertungen haben sie nicht. */
+  kurzfassung?: string | null;
   /** Absender eines Entwurfs (Owner 28.11.2026): A Jürgen Bickel, B Hans Dampf; optional, fehlt → Regeln. */
   absender?: 'A' | 'B' | null;
   /**
@@ -65,6 +67,21 @@ export interface Bewertung {
 }
 
 const BEZUG_ARTEN_KI = ['einheit', 'fahrzeug', 'vertrag', 'firma', 'person', 'thema'] as const;
+
+/** Kurzfassung für den Owner (Owner 09.12.2026, Starlink abc-raum: „so kompakt wie möglich, die richtigen Details“). */
+export const KURZFASSUNG_MAX = 140;
+export const KURZFASSUNG_REGEL = 'eine Zeile für den Owner, höchstens 110 Zeichen: was geschieht, dann nur das Entscheidende – Objekt, Gegenüber/Zweck, Betrag brutto, Datum oder Frist. '
+  + 'Keine Konto-, Kunden-, Rechnungs- oder Vertragsnummern, keine Ablagepfade, keine Netto/MwSt-Aufteilung, keine Wiederholung des Titels. '
+  + 'Beispiele: „Beleg buchen: abc-raum, Internet (Starlink), 50,00 € brutto, Lastschrift 19.11.“ · „Frist 26.12.: Sonderkündigung Kfz-Versicherung TUT-ZZ 3 (+123 €/Jahr) – entscheiden“';
+
+/** Auf KURZFASSUNG_MAX kürzen, an der Wortgrenze und mit „…“ (nie mitten im Wort). */
+export function kurzfassungKuerzen(s: unknown): string {
+  const t = typeof s === 'string' ? s.replace(/\s+/g, ' ').trim() : '';
+  if (t.length <= KURZFASSUNG_MAX) return t;
+  const schnitt = t.slice(0, KURZFASSUNG_MAX - 1);
+  const wort = schnitt.lastIndexOf(' ');
+  return (wort > KURZFASSUNG_MAX * 0.6 ? schnitt.slice(0, wort) : schnitt).replace(/[\s,;:–-]+$/, '') + '…';
+}
 
 const istDatum = (s: unknown) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
 const text = (s: unknown, max = 2000) => typeof s === 'string' ? s.trim().slice(0, max) : '';
@@ -117,6 +134,7 @@ export function pruefeBewertung(roh: unknown): { ok: true; wert: Bewertung } | {
       bis: o.bis ?? null,
       vorschlag: o.vorschlag,
       naechsterSchritt: text(o.naechsterSchritt, 1500),
+      kurzfassung: kurzfassungKuerzen(o.kurzfassung) || null,
       absender: o.absender === 'A' || o.absender === 'B' ? o.absender : null,
       /* Ungültige Einträge fallen still weg — Bezüge sind Zusatz, kein Pflichtteil der Bewertung. */
       bezuege: liste(o.bezuege).filter((x: any) => BEZUG_ARTEN_KI.includes(x?.art) && text(x?.titel))
@@ -142,6 +160,7 @@ export const SCHEMA_TEXT = `{
   "bis": "YYYY-MM-DD | null",
   "vorschlag": "a | b | c | d | e | f",
   "naechsterSchritt": "konkret: bei c der Antworttext in Stichpunkten, bei a Objekt/Kostenart/Betrag, bei d Datum und Quelle",
+  "kurzfassung": "${KURZFASSUNG_REGEL.replace(/"/g, "'")}",
   "bezuege": [ { "art": "einheit | fahrzeug | vertrag | firma | person | thema", "titel": "bekannter Bezug: genau der Titel aus der Bezugsliste; neu: kurz, z. B. Vertrag „Vodafone Kabel L19“; Thema nur übergeordnet und wiederkehrend, z. B. „Jagd“, „Buchhaltung“, „Steuererklärung 2025“ – nie eine Bestell-, Rechnungs- oder Belegnummer als Thema", "merkmal": "Kennzeichen, Vertrags-/Kunden-/Policennummer | null" } ],
   "absender": "nur bei c/e: A (Jürgen Bickel: Behörde, Vertrag/Kündigung, Anwalt, Bank, Vermögen, Familie, persönliche Beziehung, Mieter) | B (Hans Dampf, Agent: Routine – Belege nachfordern, Termine, Rückfragen bei Dienstleistern/Shops, Erinnerungen an Mitarbeiter, Statusabfragen) | null"
 }`;

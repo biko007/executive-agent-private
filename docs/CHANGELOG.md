@@ -6,6 +6,17 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 
 
+## 09.12.2026 — Sekretariat: Kurzfassung für den Owner, Vorschau stimmig
+
+Owner (Starlink abc-raum): Der Kasten zeigte den ausführlichen KI-Schritt mit Rechnungs- und Kontonummern,
+Netto/MwSt und Ablagepfad, und das mehrfach. Die Freigabe-Vorschau nannte „Mailentwurf · als Hans Dampf“.
+
+- Bewertung liefert `kurzfassung` (schema.ts, `KURZFASSUNG_REGEL`): eine Zeile, Handlung plus Objekt, Zweck, Betrag brutto, Datum; keine Nummern, kein Pfad, keine Netto/MwSt-Aufteilung. Kürzen an der Wortgrenze mit „…“.
+- `lauf.ts` übernimmt sie mit dem nächsten Schritt; Liste und Vorschau geben sie weiter, die Vorschau dazu `entwurf` (Art des Auftrags vom Server).
+- Bestand: `scripts/kurzfassung-nachlauf.ts` (Trockenlauf zuerst; 152 Vorgänge, ≈ 0,26 $).
+- Dashboard: Karte, Detail und Vorschau zeigen die Kurzfassung; der ausführliche Schritt steht eingeklappt unter „Einzelheiten“.
+- „Mailentwurf“ in der Vorschau: Der Tab lief noch mit dem Skript vom Vortag. Neu: `/api/stand` meldet den Oberflächenstand, und der Browser lädt bei neuem Stand selbst neu (nur in Ruhe, ohne offene Eingabe).
+
 ## 09.12.2026 — Sekretariat: „Freigeben“ auch für Belege, Fakten, Fristen (Art a/b/d)
 
 Befund Owner (Starlink abc-raum, v-d578311d): Beim Buchungsvorschlag gab es nur „Ruhen lassen“ und „Erledigt“,

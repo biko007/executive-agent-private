@@ -119,7 +119,7 @@ export interface ListenFilter {
 
 export interface ListenZeile {
   kennung: string; kurz: string | null; titel: string; objekt: string | null; mandant: string | null;
-  status: string; vorschlag: string; vorschlagText: string; naechsterSchritt: string;
+  status: string; vorschlag: string; vorschlagText: string; naechsterSchritt: string; kurzfassung: string | null;
   frist: string | null; fristAbgelaufen: string | null; wartetage: number; betrag: number | null;
   absender: string | null; schritt: { id: number; art: string; status: string } | null; ansicht: Ansicht;
   delegiert: Pick<Delegation, 'an' | 'name' | 'seit' | 'benachrichtigt'> | null;
@@ -174,7 +174,7 @@ export async function liste(f: ListenFilter = {}, jetzt = new Date()) {
   const alle: ListenZeile[] = rows.map(({ daten: v, schritt }) => ({
     kennung: v.kennung, kurz: v.kurz ?? null, titel: v.titel, objekt: v.objekt ?? null, mandant: v.mandant ?? null,
     status: v.status, vorschlag: v.vorschlag, vorschlagText: VORSCHLAG_TEXT[v.vorschlag] ?? v.vorschlag,
-    naechsterSchritt: v.naechsterSchritt, frist: v.frist ?? null, fristAbgelaufen: v.fristAbgelaufen ?? null,
+    naechsterSchritt: v.naechsterSchritt, kurzfassung: v.kurzfassung ?? null, frist: v.frist ?? null, fristAbgelaufen: v.fristAbgelaufen ?? null,
     wartetage: Math.max(0, Math.floor((heute - Date.parse(v.aktualisiert)) / 86_400_000)),
     betrag: betragVon.get(v.kennung) ?? null, absender: v.absender ?? null, schritt: schritt ?? null,
     ansicht: ansichtVon(v.status, v.vorschlag, schritt?.status ?? null),
@@ -395,6 +395,7 @@ export async function vorschau(schluessel: string, schrittId: number, s: Sitzung
     ownerHinweise: hinweise, vorgeschichte: await vorgeschichte(kennung),
   });
   return { token: p.token, expires_at: p.expires_at, body, inhalt: schritt.inhalt, auftrag: auftragVorschau,
+    kurzfassung: v.kurzfassung ?? null, entwurf: /NUR Entwurf/.test(auftragVorschau),
     hinweise, absender: auftragAbsender(v.absender as 'A' | 'B' | undefined, hinweise) };
 }
 

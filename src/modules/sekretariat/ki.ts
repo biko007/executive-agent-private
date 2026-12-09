@@ -203,6 +203,7 @@ export function maskiereBewertung(b: Bewertung): Bewertung {
     fakten: { ...b.fakten, nummern: b.fakten.nummern.map(maskiere), betraege: b.fakten.betraege.map((x) => ({ ...x, bezeichnung: maskiere(x.bezeichnung) })) },
     erwartet: b.erwartet ? maskiere(b.erwartet) : null,
     naechsterSchritt: ohneDropboxAblage(maskiere(b.naechsterSchritt)),
+    kurzfassung: b.kurzfassung ? maskiere(b.kurzfassung) : null,
     ...(b.bezuege ? { bezuege: b.bezuege.map((x) => ({ ...x, titel: maskiere(x.titel), merkmal: x.merkmal ? maskiere(x.merkmal) : null })) } : {}),
   };
 }

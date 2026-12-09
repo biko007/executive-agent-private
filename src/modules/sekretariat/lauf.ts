@@ -108,6 +108,8 @@ export interface Vorgang {
   fristen?: Array<{ termin: string; erledigt?: string }>;
   vorschlag: Vorschlag;
   naechsterSchritt: string;
+  /** Eine Zeile für den Owner (09.12.2026); fehlt sie, zeigt das Dashboard den nächsten Schritt. */
+  kurzfassung?: string | null;
   begruendung: string;
   elemente: string[];
   /** Absender eines Entwurfs (Owner 28.11.2026): A Jürgen Bickel, B Hans Dampf (`modules/absender`). */
@@ -452,7 +454,7 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
       v = { kennung: vorgangKennung(b.vorgang.titel, `${zeit}|${e.kennung}`),
         kurz: vergibKurz({ titel: b.vorgang.titel, objekt: b.objekt }, b.vorgang.kurz, s.vorgaenge), titel: b.vorgang.titel, objekt: b.objekt,
         status: 'offen', erstellt: zeit, aktualisiert: zeit, frist: null, vorschlag: b.vorschlag,
-        naechsterSchritt: b.naechsterSchritt, begruendung: b.begruendung, elemente: [] };
+        naechsterSchritt: b.naechsterSchritt, kurzfassung: b.kurzfassung ?? null, begruendung: b.begruendung, elemente: [] };
       /* GMX Eltern (Owner 08.12.2026): Familienpost — Mandant „familie“, nie ein Objekt des Owners;
          der Mandant sperrt auch das spätere automatische Füllen des Objekts (unten). */
       if (e.quelle === 'gmx') { v.objekt = null; v.mandant = 'familie'; }
@@ -476,7 +478,7 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
     /* Das jüngste relevante Element bestimmt den nächsten Schritt; die früheste Frist gilt. */
     const juengstes = v.elemente.map((k) => s.elemente[k]?.datum ?? '').sort().slice(-1)[0] ?? '';
     if (b.relevant && e.datum >= juengstes) {
-      v.vorschlag = b.vorschlag; v.naechsterSchritt = b.naechsterSchritt; v.begruendung = b.begruendung;
+      v.vorschlag = b.vorschlag; v.naechsterSchritt = b.naechsterSchritt; v.kurzfassung = b.kurzfassung ?? null; v.begruendung = b.begruendung;
       const ab = bestimmeAbsender({ titel: `${v.titel} ${e.titel}`, gegenueber: e.typ === 'mail' ? `${e.vonName ?? ''} ${e.von}` : '',
         art: b.art, ki: b.absender ?? null, owner: v.absenderOwner ?? null, persoenlich });
       v.absender = ab.kategorie; v.absenderGrund = ab.grund;
