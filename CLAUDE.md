@@ -386,6 +386,26 @@ nur per Telegram). `src/modules/briefing/mail.ts` ist entfernt; der Test
 `briefing.test.ts` hält fest, dass das Briefing-Modul und der Taktgeber keinen
 Mailversand enthalten. Ein neuer Versandweg braucht eine neue Owner-Freigabe.
 
+**Sekretariat: jeder nächste Schritt braucht seinen Rückkanal (Owner 09.12.2026):**
+Ziel des Sekretariats: Ein Vorgang zeigt immer, was **jetzt noch** zu tun ist. Darum ist jede Quelle, die
+belegt, dass etwas geschehen ist, eine Tatsache zum Vorgang wie neue Post. Sie wird zugeordnet, und
+`neuerSchritt` (`sekretariat/zahlungsabgleich.ts`) schreibt den Schritt neu. Eine neue Schrittart oder
+Quelle gilt erst als fertig, wenn ihr Rückkanal mit Test steht. Lücken wurden bisher erst durch
+Owner-Befunde gefunden (Mailkonten 08.12., Zahlungen und Buchungen 09.12.); das ist zu vermeiden.
+
+| Schritt | Rückkanal (bestätigt „erledigt“) | Stand |
+|---|---|---|
+| Antwort/Entwurf | Gesendet aller Postfächer (`gesendet.ts`), Entwurf im Postfach (`rueckmeldung.ts`) | ✓ seit 08.12.2026 alle Postfächer |
+| Zahlen/Überweisen/Lastschrift/Eingang | Bankumsätze (`zahlungsabgleich`) | ✓ seit 09.12.2026 |
+| Beleg ablegen/buchen | Belegautomatik (`buchungenNachziehen`) | ✓ seit 09.12.2026 |
+| Beleg buchen, von Hand in bikosoc gebucht | `expense_bookings` ohne Sekretariat-Bezug | ✗ offen |
+| Frist | Gesendete Mails (`fristabgleich.ts`) | teilweise (nur Mail-Bezug) |
+| Termin | Kalender | ✗ offen |
+| cc-Auftrag | Report mit `auftrag:` (`rueckmeldung.ts`) | ✓ |
+
+Schutz: Ohne Zahlungs-Tatsache bleibt eine verlangte Zahlung stehen (`zahlungBleibtOffen`). Zuordnung nur
+eindeutig; sonst geschieht nichts.
+
 **Absender A/B für jeden Entwurf (Owner-Freigabe 28.11.2026, 22:45):**
 Gilt für Sekretariat, Nachfass-Logik und alle Mailentwürfe von cc.
 

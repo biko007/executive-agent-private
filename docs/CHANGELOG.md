@@ -6,6 +6,14 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 
 
+## 09.12.2026 — Sekretariat: Buchungen nachziehen, eine Neubewertung für alle Tatsachen
+
+- Befund: Bei 5 offenen Vorgängen und 1 ruhenden hatte die Belegautomatik den Beleg abgelegt und gebucht. Der Vorgang sagte weiter „Beleg buchen“ und bot seit dem Morgen „Freigeben“ dafür an.
+- Neu `buchungenNachziehen`: Jede Buchung wird einmal übernommen (`buchung.nachgezogen`).
+- Zahlung und Buchung laufen durch dieselbe Neubewertung `neuerSchritt(v, tatsachen)` und kennen sich gegenseitig (`tatsachenVon`).
+- Schutz `zahlungBleibtOffen`: Die KI hatte bei ista S28 nach „gebucht“ auch die nicht geleistete Überweisung gestrichen. Korrigiert, jetzt ein Test.
+- CLAUDE.md: Tabelle „Rückkanal je Schritt“ mit Ist-Stand. Offen sind Handbuchungen in bikosoc und der Kalender.
+
 ## 09.12.2026 — Sekretariat: Zahlungsabgleich mit den Bankumsätzen
 
 Owner (Heizöl Sambale S28): Der Vorgang stand auf „Überweisung veranlassen“, obwohl die Überweisung über 4.860,00 € schon im Umsatz stand.

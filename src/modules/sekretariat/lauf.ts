@@ -95,7 +95,9 @@ export interface Vorgang {
    */
   buchung?: { status: 'gebucht' | 'offen' | 'zurueckgenommen'; text: string; zeit: string; buchungId?: number; betrag?: number; kostenart?: string; ablage?: string;
     /** Kostenart von der KI bestimmt bzw. (bei offen) von der KI geprüft; `pruefen`: KI unsicher. */
-    ki?: boolean; pruefen?: boolean };
+    ki?: boolean; pruefen?: boolean;
+    /** Zeitpunkt, zu dem der Vorgang die Buchung übernommen hat (zahlungsabgleich.ts, buchungenNachziehen). */
+    nachgezogen?: string };
   /** Owner hat selbst geantwortet (gesendet.ts); Vorgang wartet auf die Gegenseite. */
   eigeneAntwort?: { zeit: string; element: string; postfach: string; vorherSchritt: string };
   verweis?: string;

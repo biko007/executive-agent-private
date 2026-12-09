@@ -53,7 +53,7 @@ import {
 } from '../src/modules/sekretariat/index.js';
 import { fristAbgleich, type GesendeteMail } from '../src/modules/sekretariat/fristabgleich.js';
 import { eigeneAntworten } from '../src/modules/sekretariat/gesendet.js';
-import { zahlungsabgleich } from '../src/modules/sekretariat/zahlungsabgleich.js';
+import { zahlungsabgleich, buchungenNachziehen } from '../src/modules/sekretariat/zahlungsabgleich.js';
 import { stammAbgleich, bezuegeAbgleichen } from '../src/modules/sekretariat/bezug.js';
 import { erzeugeAbschluesse } from '../src/modules/sekretariat/abschluss.js';
 import { belegautomatik, bankvorschlaegeAutomatik, AUTO_START } from '../src/modules/sekretariat/belegautomatik.js';
@@ -789,6 +789,9 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
         const kiZ = sekEinstellungen().modus === 'ki' && env('ANTHROPIC_API_KEY') ? anthropicClient(env('ANTHROPIC_API_KEY')) : undefined;
         const za = await zahlungsabgleich({ zustand: SEK_ZUSTAND, ki: kiZ, jetzt, log });
         if (za.treffer.length) log(`sekretariat-zahlungen: ${za.treffer.length} Zahlung(en) zugeordnet, ${za.treffer.filter((t) => t.erledigt).length} erledigt ≈ ${za.kostenUsd} $`);
+        /* Buchungen der Belegautomatik in den Vorgang übernehmen (sonst stand dort weiter „Beleg buchen“). */
+        const bn = await buchungenNachziehen({ zustand: SEK_ZUSTAND, ki: kiZ, jetzt, log });
+        if (bn.nachgezogen) log(`sekretariat-buchungen: ${bn.nachgezogen} Vorgang/Vorgänge nachgezogen, ${bn.erledigt} erledigt ≈ ${bn.kostenUsd} $`);
       } catch (e: any) { warn(`neuheiten: Zahlungsabgleich nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }
       if (sekEinstellungen().modus === 'ki' && env('ANTHROPIC_API_KEY')) {
         try {

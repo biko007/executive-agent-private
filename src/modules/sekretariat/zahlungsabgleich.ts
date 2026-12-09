@@ -126,31 +126,117 @@ export function schrittOhneKi(v: Pick<Vorgang, 'naechsterSchritt' | 'kurzfassung
   };
 }
 
-export const KI_SYSTEM = `Ein Vorgang im Sekretariat eines Unternehmers hat eine neue Tatsache: Die Zahlung ist auf dem Bankkonto gebucht.
-Passe den nächsten Schritt an: Alles zum Zahlen, Überweisen oder Abwarten der Lastschrift entfällt; was sonst noch zu tun ist
-(z. B. Beleg ablegen und buchen), bleibt. Ist danach nichts mehr zu tun, setze "erledigt": true.
+/**
+ * Neue Tatsachen → Vorgang neu bewerten (Owner 09.12.2026: „der einfachste Standard“). Bankumsatz und Buchung
+ * sind Tatsachen wie neue Post; was sie erledigen, verschwindet aus dem nächsten Schritt. Ein Weg für alle,
+ * damit nicht jede Quelle ihre eigene Sonderregel braucht.
+ */
+export const KI_SYSTEM = `Ein Vorgang im Sekretariat eines Unternehmers hat neue Tatsachen (Bankumsatz, Buchung in der Buchhaltung, Ablage).
+Passe den nächsten Schritt an: Was durch die Tatsachen erledigt ist, entfällt — Zahlung gesehen: nichts mehr zu zahlen,
+zu überweisen oder abzuwarten; Beleg gebucht: nicht mehr ablegen oder buchen. Was sonst noch zu tun ist, bleibt —
+insbesondere bleibt eine Zahlung (Überweisung, Zahlungsziel) offen, solange keine Zahlung unter den Tatsachen steht.
+Ist danach nichts mehr zu tun, setze "erledigt": true.
 "kurzfassung": ${KURZFASSUNG_REGEL}
-In der Kurzfassung: das Objekt aus dem Titel (z. B. S28, N24, abc-raum, privat) immer nennen; die Zahlung genau als
-„bezahlt TT.MM.“ (Abgang) bzw. „eingegangen TT.MM.“ (Eingang) am Ende — nie „gebucht“, das hieße Buchhaltung.
+In der Kurzfassung: das Objekt aus dem Titel (z. B. S28, N24, abc-raum, privat) immer nennen; eine Zahlung genau als
+„bezahlt TT.MM.“ (Abgang) bzw. „eingegangen TT.MM.“ (Eingang), eine Buchung als „verbucht“ — Zahlung nie „gebucht“ nennen.
 Antworte nur mit JSON: {"naechsterSchritt": "...", "kurzfassung": "...", "erledigt": true|false}`;
 
-/** Nächster Schritt nach der Zahlung: KI, wenn vorhanden; sonst und bei Fehlern die feste Regel. */
-export async function neuerSchritt(v: Vorgang, z: Zahlung, ki: KiClient | undefined, log: (s: string) => void = () => {}) {
-  let neu = schrittOhneKi(v, z);
+/** Alle bekannten Tatsachen eines Vorgangs, für die KI (Zahlung und Buchung kennen sich gegenseitig). */
+export function tatsachenVon(v: Pick<Vorgang, 'zahlung' | 'buchung'>): string[] {
+  const t: string[] = [];
+  if (v.zahlung) t.push(`Zahlung gesehen: ${zahlungText(v.zahlung)}`);
+  if (v.buchung?.status === 'gebucht') t.push(`Beleg abgelegt und gebucht (Belegautomatik): ${v.buchung.text}`);
+  return t;
+}
+
+/** Nächster Schritt nach neuen Tatsachen: KI, wenn vorhanden; sonst und bei Fehlern die feste Ersatzregel. */
+export async function neuerSchritt(v: Vorgang, tatsachen: string[], ersatz: { naechsterSchritt: string; kurzfassung: string },
+  ki: KiClient | undefined, log: (s: string) => void = () => {}) {
+  let neu = ersatz;
   let erledigt = false;
   let kosten = 0;
   if (ki) {
     try {
-      const r = await ki(KI_SYSTEM, JSON.stringify({ titel: v.titel, naechsterSchritt: v.naechsterSchritt, wartetAuf: v.wartetAuf ?? null, zahlung: zahlungText(z) }));
+      const r = await ki(KI_SYSTEM, JSON.stringify({ titel: v.titel, naechsterSchritt: v.naechsterSchritt, wartetAuf: v.wartetAuf ?? null, tatsachen }));
       kosten = (r.tokensEin * 3 + r.tokensAus * 15) / 1e6;
       const a = JSON.parse(jsonAus(r.text));
       if (typeof a?.naechsterSchritt === 'string' && a.naechsterSchritt.trim()) {
-        neu = { naechsterSchritt: a.naechsterSchritt.trim().slice(0, 1500), kurzfassung: kurzfassungKuerzen(a.kurzfassung) || neu.kurzfassung };
+        neu = { naechsterSchritt: a.naechsterSchritt.trim().slice(0, 1500), kurzfassung: kurzfassungKuerzen(a.kurzfassung) || ersatz.kurzfassung };
         erledigt = a.erledigt === true;
+        const g = zahlungBleibtOffen(v, tatsachen, neu);
+        if (g) { neu = g; erledigt = false; }
       }
-    } catch (e: any) { log(`[sekretariat] Zahlungsabgleich KI ${v.kennung}: ${String(e?.message ?? e).slice(0, 120)} — feste Regel`); }
+    } catch (e: any) { log(`[sekretariat] Neubewertung KI ${v.kennung}: ${String(e?.message ?? e).slice(0, 120)} — feste Regel`); }
   }
   return { neu, erledigt, kosten };
+}
+
+/**
+ * Schutz gegen das Streichen offener Zahlungen (Befund 09.12.2026, ista S28: Nach „Beleg gebucht“ strich die KI
+ * auch „Überweisung an ista SE“, obwohl kein Umsatz da war). Ohne Zahlungs-Tatsache bleibt eine verlangte Zahlung stehen.
+ */
+const ZAHLUNG_VERLANGT = /überweis|ueberweis|zahlungsziel|zahlung bis|zahlen bis|begleichen|zahlung (an|veranlass|freigeben)/i;
+export function zahlungBleibtOffen(v: Pick<Vorgang, 'naechsterSchritt' | 'kurzfassung'>, tatsachen: string[],
+  neu: { naechsterSchritt: string; kurzfassung: string }): { naechsterSchritt: string; kurzfassung: string } | null {
+  if (tatsachen.some((t) => t.startsWith('Zahlung gesehen'))) return null;
+  if (!ZAHLUNG_VERLANGT.test(`${v.naechsterSchritt} ${v.kurzfassung ?? ''}`)) return null;
+  if (ZAHLUNG_VERLANGT.test(`${neu.naechsterSchritt} ${neu.kurzfassung}`)) return null;
+  return {
+    naechsterSchritt: `${neu.naechsterSchritt} Zahlung noch offen (kein Bankumsatz gesehen).`,
+    kurzfassung: kurzfassungKuerzen(`${neu.kurzfassung.replace(/[.\s]+$/, '')} – Zahlung offen`),
+  };
+}
+
+/** Ersatzregel Buchung ohne KI: Handlung „Beleg … buchen“ wird „Verbucht“, Hinweis im Schritt. */
+export function schrittNachBuchungOhneKi(v: Pick<Vorgang, 'naechsterSchritt' | 'kurzfassung'>): { naechsterSchritt: string; kurzfassung: string } {
+  const k = String(v.kurzfassung ?? '').replace(/^Beleg[^:]*buchen[^:]*:\s*/i, '');
+  return {
+    naechsterSchritt: `${String(v.naechsterSchritt ?? '').trim()} Beleg ist abgelegt und gebucht (Belegautomatik).`.trim(),
+    kurzfassung: kurzfassungKuerzen(`Verbucht: ${k}`),
+  };
+}
+
+/** Gemeinsamer Abschluss einer Neubewertung: Felder setzen, Warten beenden, alten Freigabeschritt löschen, Vermerk. */
+async function anwenden(zustand: string, v: Vorgang, neu: { naechsterSchritt: string; kurzfassung: string }, erledigt: boolean,
+  vermerk: string, setze: (x: Vorgang) => void, zeit: string) {
+  await aendereVorgang(zustand, v.kennung, (x) => {
+    setze(x);
+    x.naechsterSchritt = neu.naechsterSchritt;
+    x.kurzfassung = neu.kurzfassung;
+    /* Warten auf diese Zahlung ist vorbei. Ruhende Vorgänge bleiben ruhend (Owner-Entscheidung). */
+    if (x.status === 'wartet' && (!x.wartetAuf || ZAHLUNG_WORT.test(x.wartetAuf))) { x.status = 'offen'; delete x.wartetAuf; }
+    if (erledigt && x.status !== 'ruhend') { x.status = 'erledigt'; x.verweis = vermerk; }
+    x.aktualisiert = zeit;
+  }, { abbild: false });
+  /* Ein offener Freigabeschritt bezog sich auf den alten Schritt; stelleSchritteSicher legt bei Bedarf einen neuen an. */
+  await query(`UPDATE sek_schritte SET status = 'erloschen', updated_at = now() WHERE vorgang = $1 AND status = 'offen'`, [v.kennung]);
+  await query(
+    `INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ($1,$2,'system','sekretariat',$3,'{}'::jsonb,$4)`,
+    [v.kennung, erledigt ? 'abschluss' : 'vermerk', `${vermerk}${erledigt ? ' — nichts mehr zu tun' : ''}`, zeit]);
+}
+
+/**
+ * Buchungen nachziehen: Die Belegautomatik bucht und legt ab, der Vorgang sagte aber weiter „Beleg buchen“
+ * (Befund 09.12.2026: 5 offene Vorgänge, u. a. Maurer MG24, ista S28). Je Buchung einmal (`buchung.nachgezogen`).
+ */
+export async function buchungenNachziehen(o: AbgleichOptionen): Promise<{ nachgezogen: number; erledigt: number; kostenUsd: number }> {
+  const log = o.log ?? (() => {});
+  const zeit = (o.jetzt ?? new Date()).toISOString();
+  const { rows } = await query<{ daten: Vorgang }>(
+    `SELECT daten FROM sek_vorgaenge WHERE status IN ('offen','wartet','freigegeben','ruhend')
+        AND daten->'buchung'->>'status' = 'gebucht' AND NOT (daten->'buchung' ? 'nachgezogen')`);
+  let erledigtZahl = 0, kosten = 0;
+  for (const { daten: v } of rows) {
+    if (o.trocken) { log(`[trocken] Buchung ${v.kurz ?? v.kennung}: ${v.buchung!.text.slice(0, 100)}`); continue; }
+    const r = await neuerSchritt(v, tatsachenVon(v), schrittNachBuchungOhneKi(v), o.ki, log);
+    kosten += r.kosten;
+    await anwenden(o.zustand, v, r.neu, r.erledigt, `Beleg verbucht: ${v.buchung!.text.slice(0, 200)}`,
+      (x) => { if (x.buchung) (x.buchung as any).nachgezogen = zeit; }, zeit);
+    if (r.erledigt) erledigtZahl++;
+    log(`[sekretariat] Buchung nachgezogen ${v.kurz ?? v.kennung}${r.erledigt ? ' → erledigt' : ''}`);
+  }
+  if (rows.length && !o.trocken) await schreibeAbbild(o.zustand);
+  return { nachgezogen: o.trocken ? 0 : rows.length, erledigt: erledigtZahl, kostenUsd: Math.round(kosten * 1000) / 1000 };
 }
 
 export interface AbgleichOptionen { zustand: string; ki?: KiClient; jetzt?: Date; log?: (s: string) => void; /** nur zeigen, nichts schreiben, keine KI */ trocken?: boolean }
@@ -224,22 +310,10 @@ export async function zahlungsabgleich(o: AbgleichOptionen): Promise<{ geprueft:
     }
     const z: Zahlung = { umsatz: u.id, datum: u.datum, betrag: u.betrag, gegenueber: u.gegenueber, konto: u.konto, gesehen: jetzt.toISOString() };
 
-    const { neu, erledigt, kosten } = await neuerSchritt(v, z, o.ki, log);
+    const { neu, erledigt, kosten } = await neuerSchritt(v, tatsachenVon({ ...v, zahlung: z }), schrittOhneKi(v, z), o.ki, log);
     kostenUsd += kosten;
     const zeit = jetzt.toISOString();
-    await aendereVorgang(o.zustand, v.kennung, (x) => {
-      x.zahlung = z;
-      x.naechsterSchritt = neu.naechsterSchritt;
-      x.kurzfassung = neu.kurzfassung;
-      /* Warten auf diese Zahlung ist vorbei. Ruhende Vorgänge bleiben ruhend (Owner-Entscheidung). */
-      if (x.status === 'wartet' && (!x.wartetAuf || ZAHLUNG_WORT.test(x.wartetAuf))) { x.status = 'offen'; delete x.wartetAuf; }
-      if (erledigt && x.status !== 'ruhend') { x.status = 'erledigt'; x.verweis = `Zahlung gesehen: ${zahlungText(z)}`; }
-      x.aktualisiert = zeit;
-    }, { abbild: false });
-    await query(`UPDATE sek_schritte SET status = 'erloschen', updated_at = now() WHERE vorgang = $1 AND status = 'offen'`, [v.kennung]);
-    await query(
-      `INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ($1,$2,'system','sekretariat',$3,$4::jsonb,$5)`,
-      [v.kennung, erledigt ? 'abschluss' : 'vermerk', `Zahlung gesehen: ${zahlungText(z)}${erledigt ? ' — nichts mehr zu tun' : ''}`, JSON.stringify({ zahlung: z }), zeit]);
+    await anwenden(o.zustand, v, neu, erledigt, `Zahlung gesehen: ${zahlungText(z)}`, (x) => { x.zahlung = z; }, zeit);
     await auditLog({ actor: 'system', module: 'sekretariat', action: 'vorgang.zahlung', entityType: 'vorgang', entityId: v.kennung,
       after: { umsatz: u.id, betrag: u.betrag, datum: u.datum, erledigt }, source: 'zahlungsabgleich' });
     treffer.push({ vorgang: v.kennung, kurz: v.kurz ?? null, zahlung: z, erledigt });

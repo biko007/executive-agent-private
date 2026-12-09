@@ -1,6 +1,6 @@
 /** Zahlungsabgleich (Owner 09.12.2026, Befund Heizöl Sambale) — die Fälle des Trockenlaufs als Prüfungen. */
 import { describe, expect, test } from 'bun:test';
-import { erwarteteRichtung, findeZahlung, schrittOhneKi, unterscheidendeWorte, betraegeAusText, type Merkmale, type Umsatz } from '../zahlungsabgleich.js';
+import { zahlungBleibtOffen, schrittNachBuchungOhneKi, tatsachenVon, erwarteteRichtung, findeZahlung, schrittOhneKi, unterscheidendeWorte, betraegeAusText, type Merkmale, type Umsatz } from '../zahlungsabgleich.js';
 
 const u = (id: number, datum: string, betrag: number, gegenueber: string, text = '', ibanEnde = ''): Umsatz =>
   ({ id, datum, betrag, gegenueber, text, ibanEnde, konto: 'Mietkonto' });
@@ -76,4 +76,27 @@ describe('Hilfen', () => {
       { umsatz: 1, datum: '2026-12-04', betrag: 1789, gegenueber: 'RF Maschinen', konto: 'Geschäftsgiro', gesehen: '' });
     expect(r.kurzfassung).toBe('Beleg buchen: N24, Mieterlöse Rietzler, 1.789,00 € brutto – eingegangen 04.12.');
   });
+});
+
+describe('Neue Tatsachen (Zahlung, Buchung)', () => {
+  test('Tatsachen kennen sich gegenseitig: Zahlung und Buchung zusammen an die KI', () => {
+    const t = tatsachenVon({ zahlung: { umsatz: 1, datum: '2026-12-09', betrag: -274.93, gegenueber: 'Markus Börtzler', konto: 'Mietkonto', gesehen: '' },
+      buchung: { status: 'gebucht', text: '✓ abgelegt · ✓ gebucht: schornstein, 274,93 €', zeit: '' } });
+    expect(t).toEqual(['Zahlung gesehen: Abgang 274,93 € am 9.12.2026 (Markus Börtzler), Mietkonto',
+      'Beleg abgelegt und gebucht (Belegautomatik): ✓ abgelegt · ✓ gebucht: schornstein, 274,93 €']);
+    expect(tatsachenVon({ buchung: { status: 'offen', text: 'x', zeit: '' } })).toEqual([]);
+  });
+  test('ohne KI: „Beleg buchen“ wird „Verbucht“ (Befund Maurer MG24)', () => {
+    const r = schrittNachBuchungOhneKi({ naechsterSchritt: 'Beleg ablegen und buchen.', kurzfassung: 'Beleg buchen: MG24, Zündpatrone (Maurer), 531,63 € brutto, Zahlungsziel 16.12.2026.' });
+    expect(r.kurzfassung).toBe('Verbucht: MG24, Zündpatrone (Maurer), 531,63 € brutto, Zahlungsziel 16.12.2026.');
+    expect(r.naechsterSchritt).toContain('Beleg ist abgelegt und gebucht');
+  });
+});
+
+test('offene Zahlung wird nicht gestrichen, solange kein Umsatz da ist (Befund ista S28)', () => {
+  const v = { naechsterSchritt: 'Beleg buchen; Überweisung an ista SE veranlassen.', kurzfassung: 'Beleg buchen: S28, ista 256,53 €, Überweisung an ista SE.' };
+  const ki = { naechsterSchritt: 'Kostenart in der NK-Abrechnung prüfen.', kurzfassung: 'S28 ista 256,53 €: verbucht – Kostenart prüfen' };
+  expect(zahlungBleibtOffen(v, ['Beleg abgelegt und gebucht (Belegautomatik): …'], ki)?.kurzfassung).toBe('S28 ista 256,53 €: verbucht – Kostenart prüfen – Zahlung offen');
+  expect(zahlungBleibtOffen(v, ['Zahlung gesehen: Abgang 256,53 € …'], ki)).toBeNull();
+  expect(zahlungBleibtOffen({ naechsterSchritt: 'Beleg buchen.', kurzfassung: '' }, [], ki)).toBeNull();
 });
