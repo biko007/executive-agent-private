@@ -13,6 +13,7 @@
  *   POST /api/sekretariat/vorgaenge/<k>/schritte/<id>/freigeben  Header X-Approval-Token, Body aus der Vorschau
  *   POST /api/sekretariat/vorgaenge/<k>/schritte/<id>/ablehnen   { grund }
  *   POST /api/sekretariat/vorgaenge/<k>/delegieren               { an: doris|matthias|thomas|null, benachrichtigen? }
+ *   GET  /api/sekretariat/zahlungen                             Zahlungslauf: überweisen, abgebucht, Eingang, unklar, Konten
  *   GET  /api/sekretariat/elemente/<id>/original                 Mailtext + Anhänge bzw. Dateiangabe (nur lesend)
  *   GET  /api/sekretariat/elemente/<id>/datei[?anhang=n]          Datei bzw. Anhang n als Bytes
  *
@@ -26,6 +27,7 @@ import { BezugFehler, bezugListe, bezugZuordnen, bezugEntfernen, bezugUmbenennen
 import { chronik, chronikMarkdown } from './chronik.js';
 import { abschlussSetzen } from './abschluss.js';
 import { autoBuchungen, rueckgaengig } from './belegautomatik.js';
+import { zahlungsliste } from './zahlungslauf.js';
 import { originalAnsicht, originalDatei } from './original.js';
 import { delegieren, DELEGATION_SCHLUESSEL } from './delegation.js';
 import { log as auditLog } from '../../shared/audit/index.js';
@@ -134,6 +136,8 @@ export function registerSekretariatHttpRoutes(api: any) {
         }
         /* Belegautomatik (Owner-Plan 07.12.2026): automatisch gebuchte Rechnungen der letzten 60 Tage. */
         if (methode === 'GET' && pfad === '/api/sekretariat/buchungen-auto') { json(res, 200, { buchungen: await autoBuchungen(60) }); return true; }
+        /* Zahlungslauf (Owner 09.12.2026): zu leistende Zahlungen, nur lesend. */
+        if (methode === 'GET' && pfad === '/api/sekretariat/zahlungen') { json(res, 200, await zahlungsliste()); return true; }
         const dm = pfad.match(new RegExp(`^/api/sekretariat/vorgaenge/${SCHLUESSEL}$`));
         if (methode === 'GET' && dm) {
           const d = await detail(dm[1]);

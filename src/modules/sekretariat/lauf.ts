@@ -117,6 +117,8 @@ export interface Vorgang {
   kurzfassung?: string | null;
   /** Zugeordneter Bankumsatz (zahlungsabgleich.ts, 09.12.2026). */
   zahlung?: { umsatz: number; datum: string; betrag: number; gegenueber: string; konto: string; gesehen: string };
+  /** Gelesene Zahlungsangabe für den Zahlungslauf (zahlungslauf.ts, Owner 09.12.2026); `hash` = Stand des Schritts. */
+  zahlungsplan?: import('./zahlungslauf.js').Zahlungsplan;
   /** Im Kalender gefundener Termin zu „Termin eintragen“ (rueckkanaele.ts, 09.12.2026); `anzeige` „20.12.2026 19:30“. */
   termin?: { id: string; datum: string; anzeige: string; betreff: string; gesehen: string };
   begruendung: string;

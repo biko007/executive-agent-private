@@ -1,0 +1,202 @@
+/**
+ * sekretariat/zahlungslauf — Liste aller Zahlungen, die der Owner leisten muss (Owner 09.12.2026: „Zahlungslauf bauen“,
+ * Plan ~/.claude/plans/plan-zahlungslauf-20261209.md).
+ *
+ * Nur lesend: Es wird keine Zahlung angelegt und kein Geld bewegt (C3). Die Liste zeigt, was zu überweisen ist,
+ * was abgebucht wird und was unklar ist; Bezahltes fällt heraus, sobald der Zahlungsabgleich den Umsatz zuordnet.
+ *
+ * Warum KI: Zahlungen stehen nur als Freitext im nächsten Schritt („Rechnung 26115817 bis 08.12.2026 an H. Maurer
+ * überweisen: 274,81 €“); eine Wortsuche traf 17 Vorgänge, viele davon falsch („Zahlung 19.11. via PayPal“ = bezahlt).
+ * Die KI liest einmal je Stand des Schritts (`hash`); gerechnet wird nie von der KI: ein Betrag zählt nur, wenn er
+ * wörtlich im Schritt oder in den Belegbeträgen steht. Gesundheit geht nie an das Modell.
+ */
+import crypto from 'node:crypto';
+import { query } from '../../shared/db/index.js';
+import { aendereVorgang, schreibeAbbild } from './speicher.js';
+import { jsonAus } from './belegautomatik.js';
+import { kostenUsd, ohneZugangsdaten, type KiClient } from './ki.js';
+import { gesundheitImText } from './element.js';
+import { maskiere } from '../mail-register/relevanz.js';
+import type { Vorgang } from './lauf.js';
+
+export type ZahlungsArt = 'ueberweisen' | 'lastschrift' | 'karte' | 'erstattung' | 'keine';
+export interface Zahlungsplan {
+  hash: string; art: ZahlungsArt; betrag: number | null; empfaenger: string | null; faellig: string | null;
+  /** letzte vier Ziffern des Zahlungskontos, falls genannt */
+  konto: string | null; zweck: string | null; sicher: boolean; gelesen: string; quelle: 'ki' | 'regel';
+  /** Grund, warum die Angabe unklar ist (Frage an den Owner) */
+  frage?: string | null;
+}
+
+/** Stand des Schritts: ändert er sich, wird neu gelesen. */
+export function planHash(v: Pick<Vorgang, 'naechsterSchritt' | 'kurzfassung'>): string {
+  return crypto.createHash('sha256').update(`${v.naechsterSchritt ?? ''}\n${v.kurzfassung ?? ''}`).digest('hex').slice(0, 16);
+}
+
+/** Vorfilter: Ohne eines dieser Wörter ist keine Zahlung im Schritt — kein KI-Aufruf. */
+const ZAHLWORT = /zahl|überweis|ueberweis|lastschrift|abbuch|abgebucht|einzug|eingezogen|begleich|fällig|faellig|erstatt|rückzahl|rueckzahl|auszahl|gutschrift|kaution|€|eur\b/i;
+
+export const KI_SYSTEM = `Du liest den nächsten Schritt eines Vorgangs im Sekretariat eines Unternehmers und sagst, ob der Owner noch Geld zahlen muss.
+Arten:
+- "ueberweisen": der Owner muss selbst überweisen oder eine Zahlung anweisen (auch Auszahlung eines Guthabens oder einer Kaution an einen Mieter).
+- "lastschrift": wird per Lastschrift oder Einzug vom Konto abgebucht, der Owner muss nichts tun.
+- "karte": wird per Kreditkarte, PayPal oder Apple Pay belastet bzw. ist so bezahlt und die Belastung steht aus.
+- "erstattung": der Owner erwartet Geld zurück (Erstattung, Gutschrift, Rückzahlung).
+- "keine": keine offene Zahlung (schon bezahlt, nur ablegen/buchen, nur prüfen, Zahlung noch nicht entschieden).
+Felder: betrag (Zahl in Euro, nur wenn er im Text steht, sonst null; bei mehreren Rechnungen die Summe NICHT bilden, sondern null und in "frage" erklären),
+empfaenger (Name), faellig (JJJJ-MM-TT oder null; „sofort fällig“ = Rechnungsdatum), konto (letzte 4 Ziffern des Kontos, von dem gezahlt wird, sonst null),
+zweck (Rechnungs- oder Vertragsnummer, sonst null), sicher (true nur, wenn Art und Betrag eindeutig sind), frage (ein kurzer Satz, was fehlt, sonst null).
+Antworte nur mit JSON: {"art": "...", "betrag": 0, "empfaenger": "...", "faellig": null, "konto": null, "zweck": null, "sicher": true, "frage": null}`;
+
+/* Strenger als gesundheitImText (das nur eindeutige Absender/Betreffe kennt): Hier liest das Modell den Schritt und den
+   Titel, dort stehen Wörter wie „Arztrechnung“ oder „Gesundheitskosten“ (Buchungsvorschlag DoktorABC). Im Zweifel draußen. */
+const GESUNDHEIT_VORGANG = /arzt|ärzt|aerzt|zahnarzt|klinik|krankenhaus|apothek|krankenkasse|krankenversicherung|\bpkv\b|\blkh\b|gesundheit|medizin|therapie|doktorabc|labor|rezept|patient/i;
+export function gesundheitsVorgang(v: Pick<Vorgang, 'titel' | 'naechsterSchritt' | 'kurz'> & { kurzfassung?: string | null }): boolean {
+  return GESUNDHEIT_VORGANG.test(`${v.titel ?? ''} ${v.kurz ?? ''} ${v.naechsterSchritt ?? ''} ${v.kurzfassung ?? ''}`) || gesundheitImText({ titel: v.titel });
+}
+
+const ARTEN: ZahlungsArt[] = ['ueberweisen', 'lastschrift', 'karte', 'erstattung', 'keine'];
+const cent = (b: number) => Math.round(Math.abs(b) * 100);
+
+/** Beträge, die wörtlich im Text stehen („1.876,08 €“, „274,81 EUR“, „20,00“). */
+export function betraegeImText(t: string): number[] {
+  return [...String(t ?? '').matchAll(/(\d{1,3}(?:\.\d{3})*|\d+),(\d{2})(?!\d)/g)].map((m) => Number(`${m[1].replace(/\./g, '')}.${m[2]}`));
+}
+
+/** KI-Antwort prüfen: Art aus der Liste, Betrag wörtlich belegt, Datum und Konto im Format; sonst unsicher. */
+export function pruefePlan(roh: any, text: string, belegBetraege: number[], hash: string, zeit: string): Zahlungsplan {
+  const art: ZahlungsArt = ARTEN.includes(roh?.art) ? roh.art : 'keine';
+  const belegt = new Set([...betraegeImText(text), ...belegBetraege].map(cent));
+  let betrag = typeof roh?.betrag === 'number' && roh.betrag > 0 ? Math.round(roh.betrag * 100) / 100 : null;
+  let frage: string | null = typeof roh?.frage === 'string' && roh.frage.trim() ? roh.frage.trim().slice(0, 200) : null;
+  let sicher = roh?.sicher === true;
+  if (betrag != null && !belegt.has(cent(betrag))) { betrag = null; sicher = false; frage = frage ?? 'Betrag steht so nicht in Schritt oder Beleg.'; }
+  if (art !== 'keine' && betrag == null) { sicher = false; frage = frage ?? 'Betrag fehlt.'; }
+  const faellig = typeof roh?.faellig === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(roh.faellig) ? roh.faellig : null;
+  const konto = typeof roh?.konto === 'string' && /^\d{4}$/.test(roh.konto.trim()) ? roh.konto.trim() : null;
+  const s = (x: unknown, n: number) => (typeof x === 'string' && x.trim() ? x.trim().slice(0, n) : null);
+  return { hash, art, betrag, empfaenger: s(roh?.empfaenger, 80), faellig, konto, zweck: s(roh?.zweck, 60), sicher, gelesen: zeit, quelle: 'ki',
+    frage: sicher ? null : frage ?? 'Angabe unsicher.' };
+}
+
+export interface PlanOptionen { zustand: string; ki?: KiClient; jetzt?: Date; log?: (s: string) => void; max?: number }
+
+/** Zahlungsangaben aller offenen Vorgänge auf den Stand ihres Schritts bringen (Stundenlauf, höchstens `max` KI-Aufrufe). */
+export async function zahlungsplaeneAktualisieren(o: PlanOptionen): Promise<{ gelesen: number; ki: number; kostenUsd: number }> {
+  const log = o.log ?? (() => {});
+  const zeit = (o.jetzt ?? new Date()).toISOString();
+  const { rows } = await query<{ daten: Vorgang }>(`SELECT daten FROM sek_vorgaenge WHERE status IN ('offen','wartet','freigegeben')`);
+  const { rows: el } = await query<{ vorgang: string; betraege: Array<{ betrag: number }> | null; titel: string | null; von: string | null }>(
+    `SELECT daten->>'vorgang' AS vorgang, daten->'bewertung'->'fakten'->'betraege' AS betraege, daten->>'titel' AS titel, daten->>'von' AS von
+       FROM sek_elemente WHERE daten->>'vorgang' IN (SELECT id FROM sek_vorgaenge WHERE status IN ('offen','wartet','freigegeben'))`);
+  let gelesen = 0; let kiAufrufe = 0; let kosten = 0;
+  for (const { daten: v } of rows) {
+    if (v.zahlung) continue;
+    const hash = planHash(v);
+    if (v.zahlungsplan?.hash === hash) continue;
+    const text = `${v.naechsterSchritt ?? ''}\n${v.kurzfassung ?? ''}`;
+    const eigene = el.filter((e) => e.vorgang === v.kennung);
+    const belegBetraege = eigene.flatMap((e) => (e.betraege ?? []).map((b) => Number(b.betrag)).filter((b) => b > 0));
+    let plan: Zahlungsplan;
+    if (!ZAHLWORT.test(text)) {
+      plan = { hash, art: 'keine', betrag: null, empfaenger: null, faellig: null, konto: null, zweck: null, sicher: true, gelesen: zeit, quelle: 'regel' };
+    } else if (gesundheitsVorgang(v) || eigene.some((e) => gesundheitImText({ titel: e.titel ?? '', von: e.von ?? '' }))) {
+      /* Gesundheit nie an das Modell: als unklar zeigen, Owner entscheidet. */
+      plan = { hash, art: 'keine', betrag: null, empfaenger: null, faellig: null, konto: null, zweck: null, sicher: false, gelesen: zeit, quelle: 'regel',
+        frage: 'Gesundheitsvorgang — nicht automatisch gelesen; bitte selbst prüfen, ob eine Zahlung offen ist.' };
+    } else {
+      if (!o.ki) continue;
+      if (kiAufrufe >= (o.max ?? 30)) continue;
+      kiAufrufe++;
+      try {
+        const nutzer = JSON.stringify({ titel: v.titel, objekt: v.objekt ?? v.mandant ?? null, naechsterSchritt: ohneZugangsdaten(maskiere(v.naechsterSchritt ?? '')),
+          kurzfassung: v.kurzfassung ?? null, wartetAuf: v.wartetAuf ?? null, belegBetraege, frist: v.frist ?? null });
+        const r = await o.ki(KI_SYSTEM, nutzer);
+        kosten += kostenUsd(r.tokensEin, r.tokensAus, r.cacheLesen, r.cacheSchreiben);
+        plan = pruefePlan(JSON.parse(jsonAus(r.text)), text, belegBetraege, hash, zeit);
+      } catch (e: any) { log(`[sekretariat] Zahlungsangabe ${v.kurz ?? v.kennung}: ${String(e?.message ?? e).slice(0, 120)}`); continue; }
+    }
+    await aendereVorgang(o.zustand, v.kennung, (x) => { x.zahlungsplan = plan; }, { abbild: false });
+    gelesen++;
+  }
+  if (gelesen) await schreibeAbbild(o.zustand);
+  return { gelesen, ki: kiAufrufe, kostenUsd: Math.round(kosten * 1000) / 1000 };
+}
+
+// ── Liste ────────────────────────────────────────────────────────────────
+
+export interface ZahlungsZeile {
+  vorgang: string; kurz: string | null; titel: string; objekt: string | null; art: ZahlungsArt; betrag: number | null; empfaenger: string | null;
+  faellig: string | null; ueberfaellig: boolean; konto: string | null; zweck: string | null; frage: string | null;
+}
+export interface KontoSumme { konto: string; name: string | null; summe: number; saldo: number | null; stand: string | null; reicht: boolean | null }
+export interface Zahlungsliste {
+  stand: string; ueberweisen: ZahlungsZeile[]; abbuchung: ZahlungsZeile[]; eingang: ZahlungsZeile[]; unklar: ZahlungsZeile[];
+  konten: KontoSumme[]; woche: { anzahl: number; summe: number; ueberfaellig: number };
+}
+
+/** Blöcke bilden (rein, getestet). `heute` JJJJ-MM-TT. */
+export function bildeListe(vorgaenge: Vorgang[], heute: string, konten: Array<{ ende: string; name: string | null; saldo: number | null; stand: string | null }> = []): Zahlungsliste {
+  const zeilen: Array<ZahlungsZeile & { sicher: boolean }> = [];
+  for (const v of vorgaenge) {
+    const p = v.zahlungsplan;
+    if (!p || v.zahlung || !['offen', 'wartet', 'freigegeben'].includes(v.status)) continue;
+    if (p.hash !== planHash(v)) continue;   // veraltet: nächster Stundenlauf liest neu
+    if (p.art === 'keine' && p.sicher) continue;
+    zeilen.push({ vorgang: v.kennung, kurz: v.kurz ?? null, titel: v.titel, objekt: v.objekt ?? v.mandant ?? null, art: p.art, betrag: p.betrag,
+      empfaenger: p.empfaenger, faellig: p.faellig, ueberfaellig: !!p.faellig && p.faellig < heute, konto: p.konto, zweck: p.zweck,
+      frage: p.frage ?? null, sicher: p.sicher });
+  }
+  const nachFrist = (a: ZahlungsZeile, b: ZahlungsZeile) => (a.faellig ?? '9999').localeCompare(b.faellig ?? '9999') || (b.betrag ?? 0) - (a.betrag ?? 0);
+  const ohne = ({ sicher: _s, ...z }: ZahlungsZeile & { sicher: boolean }): ZahlungsZeile => z;
+  const unklar = zeilen.filter((z) => !z.sicher || z.betrag == null);
+  const klar = zeilen.filter((z) => z.sicher && z.betrag != null);
+  const ueberweisen = klar.filter((z) => z.art === 'ueberweisen').sort(nachFrist).map(ohne);
+  const abbuchung = klar.filter((z) => z.art === 'lastschrift' || z.art === 'karte').sort(nachFrist).map(ohne);
+  const eingang = klar.filter((z) => z.art === 'erstattung').sort(nachFrist).map(ohne);
+  /* Summe je Zahlungskonto (Überweisungen und Abbuchungen) gegen den Kontostand. */
+  const je = new Map<string, number>();
+  for (const z of [...ueberweisen, ...abbuchung]) if (z.konto && z.betrag) je.set(z.konto, (je.get(z.konto) ?? 0) + z.betrag);
+  const kontenSummen: KontoSumme[] = [...je].map(([ende, summe]) => {
+    const k = konten.find((x) => x.ende === ende);
+    const s = Math.round(summe * 100) / 100;
+    return { konto: `…${ende}`, name: k?.name ?? null, summe: s, saldo: k?.saldo ?? null, stand: k?.stand ?? null, reicht: k?.saldo == null ? null : k.saldo >= s };
+  });
+  const bis = new Date(Date.parse(`${heute}T00:00:00Z`) + 7 * 86_400_000).toISOString().slice(0, 10);
+  const woche = ueberweisen.filter((z) => !z.faellig || z.faellig <= bis);
+  return {
+    stand: heute, ueberweisen, abbuchung, eingang, unklar: unklar.sort(nachFrist).map(ohne), konten: kontenSummen,
+    woche: { anzahl: woche.length, summe: Math.round(woche.reduce((a, z) => a + (z.betrag ?? 0), 0) * 100) / 100, ueberfaellig: woche.filter((z) => z.ueberfaellig).length },
+  };
+}
+
+/** Liste aus der Akte und den Kontoständen (Dashboard, Briefing). */
+export async function zahlungsliste(jetzt = new Date()): Promise<Zahlungsliste> {
+  const heute = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Berlin' }).format(jetzt);
+  const { rows } = await query<{ daten: Vorgang }>(`SELECT daten FROM sek_vorgaenge WHERE status IN ('offen','wartet','freigegeben') AND daten ? 'zahlungsplan'`);
+  const { rows: k } = await query<{ iban: string | null; display_name: string | null; current_balance: string | null; last_sync_at: Date | null }>(
+    `SELECT iban, display_name, current_balance, last_sync_at FROM banking_accounts WHERE status = 'active' AND COALESCE(account_type,'') <> 'familie'`);
+  const konten = k.filter((x) => x.iban).map((x) => ({ ende: String(x.iban).replace(/\s/g, '').slice(-4), name: x.display_name,
+    saldo: x.current_balance == null ? null : Number(x.current_balance), stand: x.last_sync_at ? new Date(x.last_sync_at).toISOString().slice(0, 10) : null }));
+  return bildeListe(rows.map((r) => r.daten), heute, konten);
+}
+
+const euro = (n: number) => `${n.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
+
+/** Briefingzeile: montags die Woche, sonst nur bei heute fälligen oder überfälligen Überweisungen; sonst null. */
+export function zahlungsZeile(l: Zahlungsliste, wochentag: number, link: string): string | null {
+  if (wochentag === 1) {
+    if (!l.woche.anzahl && !l.unklar.length) return null;
+    return `💶 Zahlungen diese Woche: ${l.woche.anzahl} · ${euro(l.woche.summe)}${l.woche.ueberfaellig ? ` (davon ${l.woche.ueberfaellig} überfällig)` : ''}${l.unklar.length ? ` · ${l.unklar.length} unklar` : ''} → ${link}`;
+  }
+  const faellig = l.ueberweisen.filter((z) => z.faellig && z.faellig <= l.stand);
+  if (!faellig.length) return null;
+  const summe = faellig.reduce((a, z) => a + (z.betrag ?? 0), 0);
+  return `💶 Zahlungen heute fällig/überfällig: ${faellig.length} · ${euro(summe)} → ${link}`;
+}
+
+/** Wochentag in Berlin, 0 = Sonntag … 1 = Montag (wie Date.getDay). */
+export function wochentagBerlin(d: Date): number {
+  const kurz = new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Berlin', weekday: 'short' }).format(d);
+  return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(kurz);
+}

@@ -60,7 +60,7 @@ import { graphKalenderApi, graphZugangAusEnv } from '../src/modules/reise-import
 import { stammAbgleich, bezuegeAbgleichen } from '../src/modules/sekretariat/bezug.js';
 import { erzeugeAbschluesse } from '../src/modules/sekretariat/abschluss.js';
 import { belegautomatik, bankvorschlaegeAutomatik, AUTO_START } from '../src/modules/sekretariat/belegautomatik.js';
-import { zuordnungsFragen, vorgaengeSeitVorlauf, VORBRIEFING_DECKEL_USD } from '../src/modules/sekretariat/index.js';
+import { zuordnungsFragen, vorgaengeSeitVorlauf, VORBRIEFING_DECKEL_USD, zahlungsplaeneAktualisieren } from '../src/modules/sekretariat/index.js';
 import { pdfAnhaengeText } from '../src/modules/sekretariat/original.js';
 import { leseZeitplan, tagesplan, faelligerVorlauf, ZEITPLAN_ALT_STUNDEN } from '../src/modules/briefing/index.js';
 import type { VorbriefingStand } from '../src/modules/briefing/index.js';
@@ -799,6 +799,13 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
         const bn = await buchungenNachziehen({ zustand: SEK_ZUSTAND, ki: kiZ, jetzt, log });
         if (bn.nachgezogen) log(`sekretariat-buchungen: ${bn.nachgezogen} Vorgang/Vorgänge nachgezogen, ${bn.erledigt} erledigt ≈ ${bn.kostenUsd} $`);
       } catch (e: any) { warn(`neuheiten: Zahlungsabgleich nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }
+      /* Zahlungslauf (Owner 09.12.2026): Zahlungsangabe je Vorgang neu lesen, wenn sich der Schritt geändert hat —
+         nach dem Zahlungsabgleich, damit Bezahltes schon heraus ist. Höchstens 30 KI-Aufrufe je Lauf. */
+      try {
+        const kiP = sekEinstellungen().modus === 'ki' && env('ANTHROPIC_API_KEY') ? anthropicClient(env('ANTHROPIC_API_KEY')) : undefined;
+        const zp = await zahlungsplaeneAktualisieren({ zustand: SEK_ZUSTAND, ki: kiP, jetzt, log });
+        if (zp.gelesen) log(`sekretariat-zahlungslauf: ${zp.gelesen} Zahlungsangabe(n) gelesen, ${zp.ki} KI ≈ ${zp.kostenUsd} $`);
+      } catch (e: any) { warn(`neuheiten: Zahlungslauf nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }
       /* Kalender (Owner 09.12.2026): Schritt „Termin im Kalender eintragen“ ist erledigt, wenn der Termin dort steht.
          Kalender juergen.bickel@ nur lesend (calendarView). */
       try {

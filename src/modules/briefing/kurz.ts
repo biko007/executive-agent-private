@@ -179,6 +179,8 @@ export interface MorgenKurzDaten {
   ccLogin: string | null;
   /** Snow Monitor (30.11.2026): Einschub an Berichtstagen, sonst null/fehlt */
   schnee?: string | null;
+  /** Zahlungslauf (09.12.2026): montags die Woche, sonst nur bei fälligen Überweisungen; null/fehlt = keine Zeile */
+  zahlungen?: string | null;
 }
 
 export interface AbendKurzDaten {
@@ -378,6 +380,7 @@ export function morgenKurzZeilen(d: MorgenKurzDaten): string[] {
 
   const sonstiges: string[] = [];
   if (z.zeile) sonstiges.push(z.zeile);
+  if (d.zahlungen) sonstiges.push(d.zahlungen);
   if (d.banking.length) sonstiges.push(...d.banking);
   if (d.gesundheit) sonstiges.push(d.gesundheit);
   if (d.trading) sonstiges.push(d.trading);

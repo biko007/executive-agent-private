@@ -406,6 +406,10 @@ Owner-Befunde gefunden (Mailkonten 08.12., Zahlungen und Buchungen 09.12.); das 
 Schutz: Ohne Zahlungs-Tatsache bleibt eine verlangte Zahlung stehen (`zahlungBleibtOffen`). Zuordnung nur
 eindeutig; sonst geschieht nichts.
 
+**Zahlungslauf (Owner 09.12.2026):** `sekretariat/zahlungslauf.ts` liest stündlich je Vorgang die offene Zahlung aus dem nächsten
+Schritt (KI nur bei geändertem Schritt, Betrag nur wörtlich belegt, Gesundheit nie ans Modell); Dashboard Sekretariat → „Zahlungen“,
+Morgenbriefing montags eine Zeile, sonst nur bei Fälligkeit. Nur Anzeige — Überweisungen anlegen braucht eine Änderung von C3.
+
 **Aktenprüfung (Owner 09.12.2026):** Täglich ab 05:00 Berlin prüft `sekretariat/aktenpruefung.ts` alle offenen
 Vorgänge auf Fehlerklassen (Doppel, Objekt ≠ Titel, Schritt ≠ Tatsache, liegengeblieben, Titel falsch/zu eng,
 fremde Belege; Titel/Belege mit `claude-opus-5-5`). Selbst korrigiert: Titel (gleiches Kürzel, keine neuen Nummern)
