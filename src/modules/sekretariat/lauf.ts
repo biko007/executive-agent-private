@@ -97,7 +97,9 @@ export interface Vorgang {
     /** Kostenart von der KI bestimmt bzw. (bei offen) von der KI geprüft; `pruefen`: KI unsicher. */
     ki?: boolean; pruefen?: boolean;
     /** Zeitpunkt, zu dem der Vorgang die Buchung übernommen hat (zahlungsabgleich.ts, buchungenNachziehen). */
-    nachgezogen?: string };
+    nachgezogen?: string;
+    /** Herkunft: fehlt = Belegautomatik; `bikosoc` = in bikosoc gebucht, vom Vorgang erkannt (rueckkanaele.ts, 09.12.2026). */
+    quelle?: 'bikosoc' };
   /** Owner hat selbst geantwortet (gesendet.ts); Vorgang wartet auf die Gegenseite. */
   eigeneAntwort?: { zeit: string; element: string; postfach: string; vorherSchritt: string };
   verweis?: string;
@@ -114,6 +116,8 @@ export interface Vorgang {
   kurzfassung?: string | null;
   /** Zugeordneter Bankumsatz (zahlungsabgleich.ts, 09.12.2026). */
   zahlung?: { umsatz: number; datum: string; betrag: number; gegenueber: string; konto: string; gesehen: string };
+  /** Im Kalender gefundener Termin zu „Termin eintragen“ (rueckkanaele.ts, 09.12.2026); `anzeige` „20.12.2026 19:30“. */
+  termin?: { id: string; datum: string; anzeige: string; betreff: string; gesehen: string };
   begruendung: string;
   elemente: string[];
   /** Absender eines Entwurfs (Owner 28.11.2026): A Jürgen Bickel, B Hans Dampf (`modules/absender`). */

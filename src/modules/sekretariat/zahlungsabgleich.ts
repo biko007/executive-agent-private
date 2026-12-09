@@ -65,6 +65,37 @@ export function betraegeAusText(t: string): number[] {
   return [...String(t ?? '').matchAll(/(\d{1,3}(?:\.\d{3})*,\d{2})\s*(?:€|EUR)/g)].map((m) => Number(m[1].replace(/\./g, '').replace(',', '.')));
 }
 
+/** Element-Auszug, wie ihn die Abgleiche lesen. */
+export interface ElementAuszug { vorgang: string; datum: string | null; von: string | null; betraege: Array<{ betrag: number }> | null }
+
+/** Beträge eines Vorgangs mit Belegdatum (Cent → frühestes/jüngstes Datum); gemeinsam für Zahlungs- und Buchungsabgleich. */
+export function belegBetraege(v: Pick<Vorgang, 'naechsterSchritt' | 'erstellt'>, eigene: ElementAuszug[]): Map<number, { frueh: string; spaet: string }> {
+  const betraege = new Map<number, { frueh: string; spaet: string }>();
+  const merke = (b: number, d: string) => {
+    const c = cent(b);
+    if (c <= 0) return;
+    const x = betraege.get(c);
+    betraege.set(c, x ? { frueh: d < x.frueh ? d : x.frueh, spaet: d > x.spaet ? d : x.spaet } : { frueh: d, spaet: d });
+  };
+  /* Maßgeblich ist der Hauptbetrag (der größte) des JÜNGSTEN Belegs mit Beträgen: Vorgänge sammeln oft
+     mehrere Monate (Befund 09.12.2026: Telekom ZZ5 mit November- und Dezember-Rechnung; Starlink privat
+     mit einer falsch zugeordneten 50-€-Mail). Gezahlt sein muss, worum es jetzt geht. */
+  const mitBetrag = eigene.filter((e) => (e.betraege ?? []).some((b) => typeof b?.betrag === 'number' && b.betrag !== 0))
+    .sort((x, y) => String(x.datum ?? '').localeCompare(String(y.datum ?? '')));
+  const juengster = mitBetrag.at(-1);
+  if (juengster) {
+    const haupt = Math.max(...(juengster.betraege ?? []).map((b) => Math.abs(Number(b.betrag) || 0)));
+    for (const e of mitBetrag) if ((e.betraege ?? []).some((b) => cent(Number(b.betrag)) === cent(haupt))) merke(haupt, (e.datum ?? v.erstellt).slice(0, 10));
+  }
+  /* Beträge aus dem Text nur, wenn die Belege keine haben: Dort stehen auch Beträge fremder
+     Vorgänge (Befund: „anderes Starlink-Konto … 50,00 €“ im privaten Starlink-Vorgang). */
+  if (!betraege.size) {
+    const ersterBeleg = eigene.map((e) => (e.datum ?? '').slice(0, 10)).filter(Boolean).sort()[0] ?? v.erstellt.slice(0, 10);
+    for (const b of betraegeAusText(v.naechsterSchritt)) merke(b, ersterBeleg);
+  }
+  return betraege;
+}
+
 /**
  * Eindeutiger Umsatz zu einem Vorgang, oder null. Rein, ohne Datenbank (getestet).
  *
@@ -133,19 +164,24 @@ export function schrittOhneKi(v: Pick<Vorgang, 'naechsterSchritt' | 'kurzfassung
  */
 export const KI_SYSTEM = `Ein Vorgang im Sekretariat eines Unternehmers hat neue Tatsachen (Bankumsatz, Buchung in der Buchhaltung, Ablage).
 Passe den nächsten Schritt an: Was durch die Tatsachen erledigt ist, entfällt — Zahlung gesehen: nichts mehr zu zahlen,
-zu überweisen oder abzuwarten; Beleg gebucht: nicht mehr ablegen oder buchen. Was sonst noch zu tun ist, bleibt —
+zu überweisen oder abzuwarten; Beleg gebucht: nicht mehr ablegen oder buchen; Termin im Kalender: nicht mehr eintragen. Was sonst noch zu tun ist, bleibt —
 insbesondere bleibt eine Zahlung (Überweisung, Zahlungsziel) offen, solange keine Zahlung unter den Tatsachen steht.
 Ist danach nichts mehr zu tun, setze "erledigt": true.
 "kurzfassung": ${KURZFASSUNG_REGEL}
 In der Kurzfassung: das Objekt aus dem Titel (z. B. S28, N24, abc-raum, privat) immer nennen; eine Zahlung genau als
-„bezahlt TT.MM.“ (Abgang) bzw. „eingegangen TT.MM.“ (Eingang), eine Buchung als „verbucht“ — Zahlung nie „gebucht“ nennen.
+„bezahlt TT.MM.“ (Abgang) bzw. „eingegangen TT.MM.“ (Eingang), eine Buchung als „verbucht“, ein Kalendertermin als „im Kalender TT.MM.“ — Zahlung nie „gebucht“ nennen.
 Antworte nur mit JSON: {"naechsterSchritt": "...", "kurzfassung": "...", "erledigt": true|false}`;
 
 /** Alle bekannten Tatsachen eines Vorgangs, für die KI (Zahlung und Buchung kennen sich gegenseitig). */
-export function tatsachenVon(v: Pick<Vorgang, 'zahlung' | 'buchung'>): string[] {
+export function tatsachenVon(v: Pick<Vorgang, 'zahlung' | 'buchung' | 'termin'>): string[] {
   const t: string[] = [];
   if (v.zahlung) t.push(`Zahlung gesehen: ${zahlungText(v.zahlung)}`);
-  if (v.buchung?.status === 'gebucht') t.push(`Beleg abgelegt und gebucht (Belegautomatik): ${v.buchung.text}`);
+  if (v.buchung?.status === 'gebucht') {
+    t.push(v.buchung.quelle === 'bikosoc'
+      ? `Beleg in der Buchhaltung (bikosoc) gebucht: ${v.buchung.text}`
+      : `Beleg abgelegt und gebucht (Belegautomatik): ${v.buchung.text}`);
+  }
+  if (v.termin) t.push(`Termin steht im Kalender: ${v.termin.betreff} am ${v.termin.anzeige}`);
   return t;
 }
 
@@ -188,16 +224,17 @@ export function zahlungBleibtOffen(v: Pick<Vorgang, 'naechsterSchritt' | 'kurzfa
 }
 
 /** Ersatzregel Buchung ohne KI: Handlung „Beleg … buchen“ wird „Verbucht“, Hinweis im Schritt. */
-export function schrittNachBuchungOhneKi(v: Pick<Vorgang, 'naechsterSchritt' | 'kurzfassung'>): { naechsterSchritt: string; kurzfassung: string } {
+export function schrittNachBuchungOhneKi(v: Pick<Vorgang, 'naechsterSchritt' | 'kurzfassung' | 'buchung'>): { naechsterSchritt: string; kurzfassung: string } {
   const k = String(v.kurzfassung ?? '').replace(/^Beleg[^:]*buchen[^:]*:\s*/i, '');
+  const wer = v.buchung?.quelle === 'bikosoc' ? 'in bikosoc gebucht' : 'abgelegt und gebucht (Belegautomatik)';
   return {
-    naechsterSchritt: `${String(v.naechsterSchritt ?? '').trim()} Beleg ist abgelegt und gebucht (Belegautomatik).`.trim(),
+    naechsterSchritt: `${String(v.naechsterSchritt ?? '').trim()} Beleg ist ${wer}.`.trim(),
     kurzfassung: kurzfassungKuerzen(`Verbucht: ${k}`),
   };
 }
 
 /** Gemeinsamer Abschluss einer Neubewertung: Felder setzen, Warten beenden, alten Freigabeschritt löschen, Vermerk. */
-async function anwenden(zustand: string, v: Vorgang, neu: { naechsterSchritt: string; kurzfassung: string }, erledigt: boolean,
+export async function anwenden(zustand: string, v: Vorgang, neu: { naechsterSchritt: string; kurzfassung: string }, erledigt: boolean,
   vermerk: string, setze: (x: Vorgang) => void, zeit: string) {
   await aendereVorgang(zustand, v.kennung, (x) => {
     setze(x);
@@ -230,7 +267,7 @@ export async function buchungenNachziehen(o: AbgleichOptionen): Promise<{ nachge
     if (o.trocken) { log(`[trocken] Buchung ${v.kurz ?? v.kennung}: ${v.buchung!.text.slice(0, 100)}`); continue; }
     const r = await neuerSchritt(v, tatsachenVon(v), schrittNachBuchungOhneKi(v), o.ki, log);
     kosten += r.kosten;
-    await anwenden(o.zustand, v, r.neu, r.erledigt, `Beleg verbucht: ${v.buchung!.text.slice(0, 200)}`,
+    await anwenden(o.zustand, v, r.neu, r.erledigt, `Beleg verbucht${v.buchung!.quelle === 'bikosoc' ? ' (bikosoc)' : ''}: ${v.buchung!.text.slice(0, 200)}`,
       (x) => { if (x.buchung) (x.buchung as any).nachgezogen = zeit; }, zeit);
     if (r.erledigt) erledigtZahl++;
     log(`[sekretariat] Buchung nachgezogen ${v.kurz ?? v.kennung}${r.erledigt ? ' → erledigt' : ''}`);
@@ -248,7 +285,7 @@ export async function zahlungsabgleich(o: AbgleichOptionen): Promise<{ geprueft:
   const heute = jetzt.toISOString().slice(0, 10);
   const { rows: vorgaenge } = await query<{ daten: Vorgang }>(
     `SELECT daten FROM sek_vorgaenge WHERE status IN ('offen','wartet','freigegeben','ruhend')`);
-  const { rows: elemente } = await query<{ vorgang: string; datum: string | null; von: string | null; betraege: Array<{ betrag: number }> | null }>(
+  const { rows: elemente } = await query<ElementAuszug>(
     `SELECT daten->>'vorgang' AS vorgang, daten->>'datum' AS datum, daten->>'von' AS von, daten->'bewertung'->'fakten'->'betraege' AS betraege
        FROM sek_elemente WHERE daten->>'vorgang' IN (SELECT id FROM sek_vorgaenge WHERE status IN ('offen','wartet','freigegeben','ruhend'))`);
   const { rows: roh } = await query<{ id: string; booking_date: Date; amount: string; counterparty_name: string | null; counterparty_iban: string | null; reference: string | null; konto: string | null }>(
@@ -271,29 +308,7 @@ export async function zahlungsabgleich(o: AbgleichOptionen): Promise<{ geprueft:
     if (v.zahlung) continue;
     geprueft++;
     const eigene = elemente.filter((e) => e.vorgang === v.kennung);
-    const betraege = new Map<number, { frueh: string; spaet: string }>();
-    const merke = (b: number, d: string) => {
-      const c = cent(b);
-      if (c <= 0) return;
-      const x = betraege.get(c);
-      betraege.set(c, x ? { frueh: d < x.frueh ? d : x.frueh, spaet: d > x.spaet ? d : x.spaet } : { frueh: d, spaet: d });
-    };
-    /* Maßgeblich ist der Hauptbetrag (der größte) des JÜNGSTEN Belegs mit Beträgen: Vorgänge sammeln oft
-       mehrere Monate (Befund 09.12.2026: Telekom ZZ5 mit November- und Dezember-Rechnung; Starlink privat
-       mit einer falsch zugeordneten 50-€-Mail). Gezahlt sein muss, worum es jetzt geht. */
-    const mitBetrag = eigene.filter((e) => (e.betraege ?? []).some((b) => typeof b?.betrag === 'number' && b.betrag !== 0))
-      .sort((x, y) => String(x.datum ?? '').localeCompare(String(y.datum ?? '')));
-    const juengster = mitBetrag.at(-1);
-    if (juengster) {
-      const haupt = Math.max(...(juengster.betraege ?? []).map((b) => Math.abs(Number(b.betrag) || 0)));
-      for (const e of mitBetrag) if ((e.betraege ?? []).some((b) => cent(Number(b.betrag)) === cent(haupt))) merke(haupt, (e.datum ?? v.erstellt).slice(0, 10));
-    }
-    /* Beträge aus dem Text nur, wenn die Belege keine haben: Dort stehen auch Beträge fremder
-       Vorgänge (Befund: „anderes Starlink-Konto … 50,00 €“ im privaten Starlink-Vorgang). */
-    if (!betraege.size) {
-      const ersterBeleg = eigene.map((e) => (e.datum ?? '').slice(0, 10)).filter(Boolean).sort()[0] ?? v.erstellt.slice(0, 10);
-      for (const b of betraegeAusText(v.naechsterSchritt)) merke(b, ersterBeleg);
-    }
+    const betraege = belegBetraege(v, eigene);
     const m: Merkmale = {
       kennung: v.kennung, betraege, richtung: erwarteteRichtung(`${v.titel} ${v.kurz ?? ''} ${v.naechsterSchritt} ${v.kurzfassung ?? ''}`),
       worte: unterscheidendeWorte(v, eigene.map((e) => e.von ?? '')),

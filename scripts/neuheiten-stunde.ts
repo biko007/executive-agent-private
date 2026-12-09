@@ -54,6 +54,8 @@ import {
 import { fristAbgleich, type GesendeteMail } from '../src/modules/sekretariat/fristabgleich.js';
 import { eigeneAntworten } from '../src/modules/sekretariat/gesendet.js';
 import { zahlungsabgleich, buchungenNachziehen } from '../src/modules/sekretariat/zahlungsabgleich.js';
+import { fremdbuchungenAbgleichen, termineAbgleichen } from '../src/modules/sekretariat/rueckkanaele.js';
+import { graphKalenderApi, graphZugangAusEnv } from '../src/modules/reise-import/kalender-graph.js';
 import { stammAbgleich, bezuegeAbgleichen } from '../src/modules/sekretariat/bezug.js';
 import { erzeugeAbschluesse } from '../src/modules/sekretariat/abschluss.js';
 import { belegautomatik, bankvorschlaegeAutomatik, AUTO_START } from '../src/modules/sekretariat/belegautomatik.js';
@@ -789,10 +791,23 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
         const kiZ = sekEinstellungen().modus === 'ki' && env('ANTHROPIC_API_KEY') ? anthropicClient(env('ANTHROPIC_API_KEY')) : undefined;
         const za = await zahlungsabgleich({ zustand: SEK_ZUSTAND, ki: kiZ, jetzt, log });
         if (za.treffer.length) log(`sekretariat-zahlungen: ${za.treffer.length} Zahlung(en) zugeordnet, ${za.treffer.filter((t) => t.erledigt).length} erledigt ≈ ${za.kostenUsd} $`);
-        /* Buchungen der Belegautomatik in den Vorgang übernehmen (sonst stand dort weiter „Beleg buchen“). */
+        /* Buchungen auf anderem Weg (Objekt-Reiter, Bankvorschlag, cc, Doppelvorgang) erkennen — rueckkanaele.ts. */
+        const fb = await fremdbuchungenAbgleichen({ zustand: SEK_ZUSTAND, jetzt, log });
+        if (fb.zugeordnet) log(`sekretariat-buchungen-bikosoc: ${fb.zugeordnet} Vorgang/Vorgänge mit Buchung erkannt`);
+        /* Buchungen der Belegautomatik und die eben erkannten in den Vorgang übernehmen (sonst stand dort weiter „Beleg buchen“). */
         const bn = await buchungenNachziehen({ zustand: SEK_ZUSTAND, ki: kiZ, jetzt, log });
         if (bn.nachgezogen) log(`sekretariat-buchungen: ${bn.nachgezogen} Vorgang/Vorgänge nachgezogen, ${bn.erledigt} erledigt ≈ ${bn.kostenUsd} $`);
       } catch (e: any) { warn(`neuheiten: Zahlungsabgleich nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }
+      /* Kalender (Owner 09.12.2026): Schritt „Termin im Kalender eintragen“ ist erledigt, wenn der Termin dort steht.
+         Kalender juergen.bickel@ nur lesend (calendarView). */
+      try {
+        const zugang = graphZugangAusEnv();
+        if (zugang) {
+          const kiT = sekEinstellungen().modus === 'ki' && env('ANTHROPIC_API_KEY') ? anthropicClient(env('ANTHROPIC_API_KEY')) : undefined;
+          const tk = await termineAbgleichen({ zustand: SEK_ZUSTAND, ki: kiT, jetzt, log, kalender: graphKalenderApi(zugang).imZeitraum });
+          if (tk.gefunden) log(`sekretariat-termine: ${tk.gefunden} von ${tk.geprueft} Termin(en) im Kalender ≈ ${tk.kostenUsd} $`);
+        }
+      } catch (e: any) { warn(`neuheiten: Terminabgleich nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }
       if (sekEinstellungen().modus === 'ki' && env('ANTHROPIC_API_KEY')) {
         try {
           const ab = await erzeugeAbschluesse({ ki: anthropicClient(env('ANTHROPIC_API_KEY')), zustand: SEK_ZUSTAND, jetzt, log });

@@ -6,6 +6,22 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 
 
+## 09.12.2026 — Sekretariat: Rückkanäle Buchung in bikosoc und Kalender
+
+- `sekretariat/rueckkanaele.ts`, im Stundenlauf nach dem Zahlungsabgleich.
+- **Buchung in bikosoc** (`fremdbuchungenAbgleichen`): Gilt für Buchungen, die nicht über die Belegautomatik am Vorgang hängen, also aus Objekt-Reiter, Bankvorschlag oder cc-Buchung. Gilt auch, wenn die Buchung an einem anderen Vorgang hängt (Doppelvorgang). Danach schreibt `buchungenNachziehen` den Schritt neu.
+  - Zuordnung über die Rechnungsnummer in Titel oder Kurzbezeichnung, oder über Nummer und Betrag aus den Belegen. Ohne Nummer: Hauptbetrag plus Name, gebucht frühestens 5 Tage vor dem Beleg.
+  - Mehr als drei Rechnungen gelten als Sammeldokument; dann wird nichts zugeordnet.
+- Befund aus dem Trockenlauf, 6 Vorgänge:
+  - Heizöl S28 Sambale war schon über den Doppelvorgang „S28-Heizoel-Rechnung-Hilliger“ gebucht (#127).
+  - Maurer MG24: zwei Rechnungen mit drei Doppelvorgängen.
+  - N24 energiekonzept 341-R0050 war von cc schon im Oktober gebucht.
+  - SWT ARV-2026-18213.
+  - Verworfen: MG24-NK2025-Casameta. Die NK-Abrechnung nennt sechs fremde Rechnungen.
+- **Kalender** (`termineAbgleichen`): Der Schritt „Termin … im Kalender eintragen/anlegen“ mit Datum wird erledigt, wenn am Tag (Berliner Zeit) genau ein Termin mit einem Wort des Vorgangs steht. Gelesen wird nur über Graph calendarView.
+  - Heute 3 geprüft, 0 gefunden: Tisch Krone Lech (20.12.) und Tesla-Mobilservice (07.12.) stehen nicht im Kalender.
+- Tests: `__tests__/rueckkanaele.test.ts` (11).
+
 ## 09.12.2026 — Sekretariat: Buchungen nachziehen, eine Neubewertung für alle Tatsachen
 
 - Befund: Bei 5 offenen Vorgängen und 1 ruhenden hatte die Belegautomatik den Beleg abgelegt und gebucht. Der Vorgang sagte weiter „Beleg buchen“ und bot seit dem Morgen „Freigeben“ dafür an.

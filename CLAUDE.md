@@ -398,9 +398,9 @@ Owner-Befunde gefunden (Mailkonten 08.12., Zahlungen und Buchungen 09.12.); das 
 | Antwort/Entwurf | Gesendet aller Postfächer (`gesendet.ts`), Entwurf im Postfach (`rueckmeldung.ts`) | ✓ seit 08.12.2026 alle Postfächer |
 | Zahlen/Überweisen/Lastschrift/Eingang | Bankumsätze (`zahlungsabgleich`) | ✓ seit 09.12.2026 |
 | Beleg ablegen/buchen | Belegautomatik (`buchungenNachziehen`) | ✓ seit 09.12.2026 |
-| Beleg buchen, von Hand in bikosoc gebucht | `expense_bookings` ohne Sekretariat-Bezug | ✗ offen |
+| Beleg buchen, auf anderem Weg gebucht (Objekt-Reiter, Bankvorschlag, cc, Doppelvorgang) | `expense_bookings` (`rueckkanaele.ts` `fremdbuchungenAbgleichen`) | ✓ seit 09.12.2026 |
 | Frist | Gesendete Mails (`fristabgleich.ts`) | teilweise (nur Mail-Bezug) |
-| Termin | Kalender | ✗ offen |
+| Termin im Kalender eintragen | Kalender juergen.bickel@, nur lesend (`rueckkanaele.ts` `termineAbgleichen`) | ✓ seit 09.12.2026 |
 | cc-Auftrag | Report mit `auftrag:` (`rueckmeldung.ts`) | ✓ |
 
 Schutz: Ohne Zahlungs-Tatsache bleibt eine verlangte Zahlung stehen (`zahlungBleibtOffen`). Zuordnung nur
