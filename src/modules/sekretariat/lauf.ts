@@ -210,6 +210,12 @@ export function ladeSpeicher(zustand: string): Speicher {
   };
 }
 
+/** Ist das Dokument die Datei, die der Vorgang selbst schon abgelegt hat (Ablagepfad oder Buchungstext nennt sie)? */
+export function eigeneAblage(v: Pick<Vorgang, 'buchung'>, e: { typ: string; titel: string }): boolean {
+  if (e.typ !== 'dokument' || !v.buchung || v.buchung.status !== 'gebucht' || e.titel.length < 12) return false;
+  return `${v.buchung.ablage ?? ''} ${v.buchung.text ?? ''}`.includes(e.titel);
+}
+
 export function vorgangKennung(titel: string, erstellt: string): string {
   return 'v-' + crypto.createHash('sha1').update(`${titel}|${erstellt}`).digest('hex').slice(0, 8);
 }
@@ -486,13 +492,17 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
     if (v.status === 'wartet' && v.eigeneAntwort && b.relevant && e.datum >= v.eigeneAntwort.zeit) {
       v.status = 'offen'; delete v.eigeneAntwort; delete v.wartetAuf;
     }
-    if (v.status === 'erledigt' && b.relevant) {
+    /* Eigene Ablage ist keine neue Post (Befund 09.12.2026, N24 Rechnung 2026-0042): cc legte den Beleg in den
+       Monatsstapel, das Dokumenten-Register meldete die Datei als neu, der erledigte Vorgang öffnete sich mit
+       „Beleg ablegen“ wieder und der Owner bekam dieselbe Freigabe ein zweites Mal. */
+    const eigen = eigeneAblage(v, e);
+    if (v.status === 'erledigt' && b.relevant && !eigen) {
       v.wiedereroeffnet = { zeit, element: e.kennung, vorherVerweis: v.verweis ?? null };
       v.status = 'offen';
     }
     /* Das jüngste relevante Element bestimmt den nächsten Schritt; die früheste Frist gilt. */
     const juengstes = v.elemente.map((k) => s.elemente[k]?.datum ?? '').sort().slice(-1)[0] ?? '';
-    if (b.relevant && e.datum >= juengstes) {
+    if (b.relevant && e.datum >= juengstes && !eigen) {
       v.vorschlag = b.vorschlag; v.naechsterSchritt = b.naechsterSchritt; v.kurzfassung = b.kurzfassung ?? null; v.begruendung = b.begruendung;
       const ab = bestimmeAbsender({ titel: `${v.titel} ${e.titel}`, gegenueber: e.typ === 'mail' ? `${e.vonName ?? ''} ${e.von}` : '',
         art: b.art, ki: b.absender ?? null, owner: v.absenderOwner ?? null, persoenlich });

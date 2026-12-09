@@ -74,3 +74,17 @@ describe('Aktenprüfung — Titel', () => {
     expect(r).toContain('status: hinweis');
   });
 });
+
+import { eigeneAblage } from '../lauf.js';
+describe('Eigene Ablage öffnet keinen erledigten Vorgang (Befund N24 2026-0042)', () => {
+  const buchung = { status: 'gebucht' as const, zeit: 'z',
+    text: 'Beleg abgelegt (SharePoint Scans/Austausch_SP/Buchhaltung 2026-12 La Perla/2026-12-01_N24 La Perla Rechnung 2026-0042 Suite Plus RF Maschinenbau.pdf)' };
+  test('abgelegte Datei wird erkannt', () => {
+    expect(eigeneAblage({ buchung }, { typ: 'dokument', titel: '2026-12-01_N24 La Perla Rechnung 2026-0042 Suite Plus RF Maschinenbau.pdf' })).toBe(true);
+  });
+  test('andere Datei, Mail oder ungebuchter Vorgang nicht', () => {
+    expect(eigeneAblage({ buchung }, { typ: 'dokument', titel: '2026-12-05_N24 Mahnung RF Maschinenbau.pdf' })).toBe(false);
+    expect(eigeneAblage({ buchung }, { typ: 'mail', titel: '2026-12-01_N24 La Perla Rechnung 2026-0042 Suite Plus RF Maschinenbau.pdf' })).toBe(false);
+    expect(eigeneAblage({ buchung: { ...buchung, status: 'offen' } }, { typ: 'dokument', titel: '2026-12-01_N24 La Perla Rechnung 2026-0042 Suite Plus RF Maschinenbau.pdf' })).toBe(false);
+  });
+});
