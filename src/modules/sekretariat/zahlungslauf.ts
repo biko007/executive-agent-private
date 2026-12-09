@@ -28,9 +28,12 @@ export interface Zahlungsplan {
   frage?: string | null;
 }
 
-/** Stand des Schritts: ändert er sich, wird neu gelesen. */
+/** Fassung der Anweisung an das Modell: Erhöhen liest alle Vorgänge neu (planHash). */
+const ANWEISUNG_FASSUNG = 2;
+
+/** Stand des Schritts und der Anweisung: ändert sich eins, wird neu gelesen. */
 export function planHash(v: Pick<Vorgang, 'naechsterSchritt' | 'kurzfassung'>): string {
-  return crypto.createHash('sha256').update(`${v.naechsterSchritt ?? ''}\n${v.kurzfassung ?? ''}`).digest('hex').slice(0, 16);
+  return crypto.createHash('sha256').update(`${ANWEISUNG_FASSUNG}\n${v.naechsterSchritt ?? ''}\n${v.kurzfassung ?? ''}`).digest('hex').slice(0, 16);
 }
 
 /** Vorfilter: Ohne eines dieser Wörter ist keine Zahlung im Schritt — kein KI-Aufruf. */
@@ -39,10 +42,11 @@ const ZAHLWORT = /zahl|überweis|ueberweis|lastschrift|abbuch|abgebucht|einzug|e
 export const KI_SYSTEM = `Du liest den nächsten Schritt eines Vorgangs im Sekretariat eines Unternehmers und sagst, ob der Owner noch Geld zahlen muss.
 Arten:
 - "ueberweisen": der Owner muss selbst überweisen oder eine Zahlung anweisen (auch Auszahlung eines Guthabens oder einer Kaution an einen Mieter).
+  Auch wenn noch unklar ist, ob überwiesen oder abgebucht wird, oder wenn der Owner noch entscheiden muss, ob er zahlt: dann "ueberweisen" mit sicher=false und einer Frage.
 - "lastschrift": wird per Lastschrift oder Einzug vom Konto abgebucht, der Owner muss nichts tun.
 - "karte": wird per Kreditkarte, PayPal oder Apple Pay belastet bzw. ist so bezahlt und die Belastung steht aus.
 - "erstattung": der Owner erwartet Geld zurück (Erstattung, Gutschrift, Rückzahlung).
-- "keine": keine offene Zahlung (schon bezahlt, nur ablegen/buchen, nur prüfen, Zahlung noch nicht entschieden).
+- "keine": nur wenn der Owner sicher nichts zahlen muss: schon bezahlt, nur ablegen/buchen, Geld kommt von Dritten (Mieter-Nachzahlung = keine), reine Information.
 Felder: betrag (Zahl in Euro, nur wenn er im Text steht, sonst null; bei mehreren Rechnungen die Summe NICHT bilden, sondern null und in "frage" erklären),
 empfaenger (Name), faellig (JJJJ-MM-TT oder null; „sofort fällig“ = Rechnungsdatum), konto (letzte 4 Ziffern des Kontos, von dem gezahlt wird, sonst null),
 zweck (Rechnungs- oder Vertragsnummer, sonst null), sicher (true nur, wenn Art und Betrag eindeutig sind), frage (ein kurzer Satz, was fehlt, sonst null).
