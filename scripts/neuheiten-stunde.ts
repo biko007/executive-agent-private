@@ -58,6 +58,7 @@ import { aktenpruefung, pruefReport } from '../src/modules/sekretariat/aktenprue
 import { fremdbuchungenAbgleichen, termineAbgleichen } from '../src/modules/sekretariat/rueckkanaele.js';
 import { graphKalenderApi, graphZugangAusEnv } from '../src/modules/reise-import/kalender-graph.js';
 import { stammAbgleich, bezuegeAbgleichen } from '../src/modules/sekretariat/bezug.js';
+import { firmenBenennen } from '../src/modules/sekretariat/firmennamen.js';
 import { erzeugeAbschluesse } from '../src/modules/sekretariat/abschluss.js';
 import { belegautomatik, bankvorschlaegeAutomatik, AUTO_START } from '../src/modules/sekretariat/belegautomatik.js';
 import { zuordnungsFragen, vorgaengeSeitVorlauf, VORBRIEFING_DECKEL_USD, zahlungsplaeneAktualisieren } from '../src/modules/sekretariat/index.js';
@@ -771,6 +772,12 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
         const n = await stammAbgleich();
         const bz = await bezuegeAbgleichen({ log });
         log(`sekretariat-bezuege: ${n} Stammbezüge, ${bz.zuordnungen} neue Zuordnung(en), ${bz.neueBezuege} neue Bezüge`);
+        /* Firmennamen (Owner 09.12.2026: „Internetadressen sind keine Firmennamen“): neue Domain-Firmen benennen oder
+           mit der bestehenden Firma zusammenführen. Nur im KI-Modus, höchstens 20 je Lauf. */
+        if (sekEinstellungen().modus === 'ki' && env('ANTHROPIC_API_KEY')) {
+          const fn = await firmenBenennen({ ki: anthropicClient(env('ANTHROPIC_API_KEY')), log });
+          if (fn.geprueft) log(`sekretariat-firmen: ${fn.umbenannt} benannt, ${fn.zusammengefuehrt} zusammengeführt ≈ ${fn.kostenUsd} $`);
+        }
       } catch (e: any) { warn(`neuheiten: Bezüge nicht abgleichbar: ${String(e?.message ?? e).slice(0, 200)}`); }
 
       /* Belegautomatik (Owner-Plan 07.12.2026): eindeutige Objektrechnungen und Bankvorschläge selbst buchen,

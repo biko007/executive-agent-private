@@ -52,6 +52,17 @@ export function bezugId(art: BezugArt, schluessel: string): string {
 }
 
 /** Nur Buchstaben und Ziffern, klein — zum Vergleich von Merkmalen („TUT-ZZ 59E“ = „tutzz59e“). */
+/**
+ * Nebenkosten (Owner 09.12.2026: „NK Abrechnung S28 2025 bitte zusammenführen als Nebenkosten S28 und das gleiche für alle
+ * anderen Objekte“): Je Objekt ein Thema „Nebenkosten <Objekt>“ über alle Jahre — keine Themen je Abrechnungsjahr.
+ * Ein Vorgang mit Objekt und NK im Titel oder in der Kurzbezeichnung gehört dazu; NK-Themenvorschläge der KI entfallen.
+ */
+export const NK_MUSTER = /(?<![a-z])(nk|nebenkosten|betriebskosten|heizkosten)(?![a-z])|nk20\d\d|nk-abrechnung|nebenkostenabrechnung|betriebskostenabrechnung|heizkostenabrechnung/i;
+export function nebenkostenThema(objekt: string): { id: string; titel: string } {
+  const titel = `Nebenkosten ${objekt}`;
+  return { id: bezugId('thema', titel), titel };
+}
+
 export const kern = (s: string) => String(s ?? '').toLowerCase().replace(/[^a-z0-9äöüß]/g, '');
 
 /**
@@ -166,6 +177,14 @@ export function erkenne(v: Vorgang, elemente: ElementStand[], bekannt: Bezug[], 
 
   const text = vorgangText(v, elemente);
 
+  /* Nebenkosten des Objekts (ein Thema je Objekt, alle Jahre). */
+  const nk = !!v.objekt && v.objekt.toLowerCase() !== 'privat' && NK_MUSTER.test(`${v.titel} ${v.kurz ?? ''}`);
+  if (nk) {
+    const t = nebenkostenThema(v.objekt!);
+    nimm({ bezug: t.id, quelle: 'regel', grund: `Nebenkosten ${v.objekt}`,
+      ...(perId.has(t.id) ? {} : { neu: { id: t.id, art: 'thema', titel: t.titel, merkmale: [], quelle: 'auto', oberbezug: null } }) });
+  }
+
   /* Einheit: Code (W1, G2 …) als eigenes Wort, nur innerhalb des eigenen Objekts. */
   if (v.objekt) {
     for (const b of bekannt) {
@@ -195,6 +214,8 @@ export function erkenne(v: Vorgang, elemente: ElementStand[], bekannt: Bezug[], 
   /* KI-Vorschläge aus den Bewertungen der Elemente. */
   for (const e of elemente) {
     for (const p of (e.bewertung as any)?.bezuege ?? []) {
+      /* NK-Themen je Jahr („NK-Abrechnung S28 2025“) nicht mehr anlegen — dafür gibt es „Nebenkosten <Objekt>“. */
+      if (nk && (p as BezugVorschlag)?.art === 'thema' && NK_MUSTER.test(String((p as BezugVorschlag).titel ?? ''))) continue;
       const r = vorschlagAufloesen(p as BezugVorschlag, perId, perKern, mieter, text);
       if (r) nimm({ ...r, quelle: 'ki', grund: `KI: ${p.titel}` });
     }
