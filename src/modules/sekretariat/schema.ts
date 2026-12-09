@@ -148,7 +148,7 @@ export const SCHEMA_TEXT = `{
   "relevant": true | false,
   "begruendung": "ein Satz, warum relevant oder nicht",
   "objekt": "Kürzel aus der Objektliste (z. B. MG24) | \\"privat\\" | null",
-  "vorgang": { "bestehend": "v-xxxxxxxx aus der Liste offener Vorgänge | null", "titel": "<Objekt> <Thema>, kurz", "kurz": "nur bei neuem Vorgang: <Objekt>-<Thema>-<Gegenüber>, ohne Umlaute/Leerzeichen, max. 40 Zeichen, z. B. S28-Zaehlerstand-SWT, Privat-Abo-DAZN, Anker-51854-Klimek; keine Mieternamen (Wohnung W1 …) | null" },
+  "vorgang": { "bestehend": "v-xxxxxxxx aus der Liste offener Vorgänge | null", "titel": "<Objekt> <Thema>, kurz; <Objekt> ist genau der Wert aus \"objekt\" — eine Rechnungs- oder Lieferadresse macht kein Objekt (Handy, Abos, private Versicherungen des Owners sind privat, auch mit Adresse Zelterweg 5; Festnetz/Internet am Zelterweg 5 gehört zu ZZ5)", "kurz": "nur bei neuem Vorgang: <Objekt>-<Thema>-<Gegenüber>, ohne Umlaute/Leerzeichen, max. 40 Zeichen, z. B. S28-Zaehlerstand-SWT, Privat-Abo-DAZN, Anker-51854-Klimek; keine Mieternamen (Wohnung W1 …) | null" },
   "art": "${ARTEN.join(' | ')}",
   "fakten": {
     "betraege": [ { "betrag": 123.45, "bezeichnung": "…" } ],
@@ -161,6 +161,6 @@ export const SCHEMA_TEXT = `{
   "vorschlag": "a | b | c | d | e | f",
   "naechsterSchritt": "konkret: bei c der Antworttext in Stichpunkten, bei a Objekt/Kostenart/Betrag, bei d Datum und Quelle",
   "kurzfassung": "${KURZFASSUNG_REGEL.replace(/"/g, "'")}",
-  "bezuege": [ { "art": "einheit | fahrzeug | vertrag | firma | person | thema", "titel": "bekannter Bezug: genau der Titel aus der Bezugsliste; neu: kurz, z. B. Vertrag „Vodafone Kabel L19“; Thema nur übergeordnet und wiederkehrend, z. B. „Jagd“, „Buchhaltung“, „Steuererklärung 2025“ – nie eine Bestell-, Rechnungs- oder Belegnummer als Thema", "merkmal": "Kennzeichen, Vertrags-/Kunden-/Policennummer | null" } ],
+  "bezuege": [ { "art": "einheit | fahrzeug | vertrag | firma | person | thema", "titel": "bekannter Bezug: genau der Titel aus der Bezugsliste; neu: kurz, z. B. Vertrag „Vodafone Kabel L19“; Thema nur das große, dauerhafte Thema, z. B. „Heizung MG24“ (alles zu Kessel, Pellets, Heizöl, Wärmepumpe, Sole/Erdwärme, Heizungsteilen), „Jagd“, „Buchhaltung“, „Steuererklärung 2025“ – je Objekt ein Thema Heizung; nie Bauteile, Seriennummern, Einzelaufträge oder eine Bestell-, Rechnungs- oder Belegnummer als Thema", "merkmal": "Kennzeichen, Vertrags-/Kunden-/Policennummer | null" } ],
   "absender": "nur bei c/e: A (Jürgen Bickel: Behörde, Vertrag/Kündigung, Anwalt, Bank, Vermögen, Familie, persönliche Beziehung, Mieter) | B (Hans Dampf, Agent: Routine – Belege nachfordern, Termine, Rückfragen bei Dienstleistern/Shops, Erinnerungen an Mitarbeiter, Statusabfragen) | null"
 }`;

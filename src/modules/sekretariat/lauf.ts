@@ -15,6 +15,7 @@
  *   laeufe.jsonl         Zähler je Stufe und Lauf (Statuskette)
  */
 
+import { vorgangPerNummer } from './nummern.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -452,12 +453,18 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
       continue;
     }
 
-    /* Vorgang: Thread-ID hart, sonst KI (nur bestehende Kennung), sonst
-       gleicher Titel und Objekt, sonst neu. */
+    /* Vorgang: Thread-ID hart, dann Rechnungsnummer hart (Owner 09.12.2026: dieselbe Rechnung ist derselbe
+       Vorgang — Befund Maurer RE 26115817 als PDF-Scan und als Mail in zwei Vorgängen), sonst KI (nur
+       bestehende Kennung), sonst gleicher Titel und Objekt, sonst neu. */
+    const vStatus = new Map(s.vorgaenge.map((x) => [x.kennung, x.status] as const));
+    const perNummer = perThread ? null : vorgangPerNummer({ titel: e.titel, nummern: b.fakten?.nummern },
+      Object.values(s.elemente).map((x) => ({ vorgang: x.vorgang, titel: x.titel, nummern: x.bewertung?.fakten?.nummern, datum: x.datum })),
+      (k) => vStatus.get(k));
     const perKi = b.vorgang.bestehend && s.vorgaenge.some((v) => v.kennung === b.vorgang.bestehend) ? b.vorgang.bestehend : null;
     const perTitel = s.vorgaenge.find((v) => v.titel.toLowerCase() === b.vorgang.titel.toLowerCase()
       && (v.objekt ?? '') === (b.objekt ?? ''))?.kennung ?? null;
-    let v = s.vorgaenge.find((x) => x.kennung === (perThread ?? perKi ?? perTitel));
+    let v = s.vorgaenge.find((x) => x.kennung === (perThread ?? perNummer ?? perKi ?? perTitel));
+    if (perNummer && !perThread && perNummer !== perKi) d.log?.(`[sekretariat] ${e.kennung} über die Rechnungsnummer zu ${perNummer}`);
     if (!v) {
       v = { kennung: vorgangKennung(b.vorgang.titel, `${zeit}|${e.kennung}`),
         kurz: vergibKurz({ titel: b.vorgang.titel, objekt: b.objekt }, b.vorgang.kurz, s.vorgaenge), titel: b.vorgang.titel, objekt: b.objekt,

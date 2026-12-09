@@ -276,12 +276,38 @@ export function titelGlaetten(titel: string): string {
   return teile.join(' ');
 }
 
+/**
+ * Große Themen statt kleinteiliger (Owner 09.12.2026: „Jedes Objekt hat einmal das Thema Heizung … Soleleitung/
+ * Erdwärmesonde ZZ5 … das nennt sich Heizung ZZ5. Immer die großen Themen suchen“). Ein Thema, das ein Bauteil,
+ * einen Brennstoff oder eine Maßnahme der Heizung nennt, wird „Heizung <Objekt>“. Objekt aus dem Titel, sonst aus
+ * dem Vorgangstext; ohne erkennbares Objekt bleibt es beim Titel.
+ */
+export const HEIZUNG_WORT = /heiz(ung|öl|oel|kessel|kreis|stab|anlage|raum|tausch)|pellet|wärmepumpe|waermepumpe|sole(leitung)?|erdwärme|erdwaerme|brenner(?!\s*(pass|maut))|kessel|zündpatrone|zuendpatrone|zündelement|zuendelement|klappenmotor|wärmetauscher|waermetauscher|ochsner|tankanzeige|füllstand|fuellstand/i;
+export const OBJEKT_CODE = /\b(MG22|MG24|N24|L19|S28|I83|D4|ZZ5)\b/i;
+/** Feste große Themen (Owner 09.12.2026: „Tobagrown gibt es als ein Thema … alle Themen nach dieser Logik“). */
+const GROSSE_THEMEN: Array<[RegExp, string]> = [
+  [/toba\s*grown|stony\s*mountain|great\s*gardener/i, 'TobaGrown'],
+  [/rotary/i, 'Rotary'],
+  [/microsoft|\bm365\b|office\s*365|dataverse/i, 'Microsoft 365'],
+  [/^(bestellung|retoure|rücksendung|ruecksendung|rückerstattung|rueckerstattung)\b|\bbestellung\s+[a-z0-9-]*\d/i, 'Einkäufe & Bestellungen'],
+];
+/** Je Objekt: Heizung und Strom/PV. */
+const STROM_WORT = /\b(pv|photovoltaik|stromzähler|stromzaehler|strompreis|einspeis|wechselrichter)/i;
+export function grossesThema(titel: string, text = ''): string {
+  for (const [muster, gross] of GROSSE_THEMEN) if (muster.test(titel)) return gross;
+  const code = (titel.match(OBJEKT_CODE) ?? text.match(OBJEKT_CODE))?.[1]?.toUpperCase();
+  if (HEIZUNG_WORT.test(titel)) return code ? `Heizung ${code}` : titel;
+  if (STROM_WORT.test(titel)) return code ? `Strom ${code}` : titel;
+  return titel;
+}
+
 /** Einen genannten Bezug auf einen bekannten abbilden oder als neuen anlegen. `text` = Text des Vorgangs (Beleg-Prüfung). */
 export function vorschlagAufloesen(p: BezugVorschlag, perId: Map<string, Bezug>, perKern: Map<string, string>,
   mieter: Map<string, string> = new Map(), text = ''): { bezug: string; neu?: Bezug } | null {
   if (!p || !BEZUG_ARTEN.includes(p.art) || !String(p.titel ?? '').trim()) return null;
   /* Die KI übernimmt manchmal das Listenformat „Titel [Merkmal]“ — die Klammer gehört nicht zum Titel. */
-  const titel = titelGlaetten(String(p.titel).replace(/\s*\[[^\]]*\]\s*$/, '').trim()).slice(0, 80);
+  const roh = titelGlaetten(String(p.titel).replace(/\s*\[[^\]]*\]\s*$/, '').trim()).slice(0, 80);
+  const titel = p.art === 'thema' ? grossesThema(roh, text) : roh;
   /* Mieter → Einheit (keine Mieternamen als Bezug) — nur, wenn der Name im Vorgang steht. */
   if (p.art === 'person') {
     const einheit = mieter.get(kern(titel));
@@ -302,11 +328,13 @@ export function vorschlagAufloesen(p: BezugVorschlag, perId: Map<string, Bezug>,
     /* Fahrzeuge und Kfz-Verträge streng (nur Kennzeichen/FIN/Police oder ein Wort, das nur sie tragen);
        Themen und übrige Verträge wie bisher — dort belegt „Heizung“ das Thema „Heizung/Pellets MG24“ zu Recht. */
     const streng = istFahrzeugNah(bekannt, perId);
+    /* Großes Thema aus einem Unterbegriff („Soleleitungen ZZ5“ → „Heizung ZZ5“): belegt ist es über den Unterbegriff. */
+    if (!streng && titel !== roh && belegt(roh, [], text)) return { bezug: bekannt.id };
     return belegt(bekannt.titel, streng ? belegMerkmale(bekannt, perId) : bekannt.merkmale, text,
       /* Kfz-Vertrag: nur Police, Kennzeichen, FIN — der Versicherer versichert oft auch Gebäude (Befund N24/Helvetia). */
       streng ? (bekannt.art === 'vertrag' ? [] : kennzeichnendeWoerter(bekannt, perId)) : undefined) ? { bezug: bekannt.id } : null;
   }
-  if (!belegt(titel, merkmal ? [merkmal] : [], text)) return null;
+  if (!belegt(titel, merkmal ? [merkmal] : [], text) && !(titel !== roh && belegt(roh, merkmal ? [merkmal] : [], text))) return null;
   if (p.art === 'fahrzeug') return null;                   // Fahrzeuge nur aus dem Fuhrpark
   const id = bezugId(p.art, merkmal && p.art === 'vertrag' ? `${titel}-${merkmal}` : titel);
   if (perId.has(id)) return { bezug: id };

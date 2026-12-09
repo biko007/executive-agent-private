@@ -6,6 +6,31 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 
 
+## 09.12.2026 — Sekretariat: Rechnungsnummer als harter Vorgangsschlüssel; große Themen (Heizung je Objekt)
+
+- **Befund des Owners:** „Maurer Klappenmotor RE 26115817“ und „Maurer Rechnung 26115817“ waren zwei Vorgänge, ebenso RE 26115980.
+  - Ursache: Die Zuordnung kannte nur Mail-Kette, KI und gleichen Titel. Die Rechnungsnummer wurde nie verglichen.
+- **Neu: `sekretariat/nummern.ts`.** Nach der Mail-Kette gilt jetzt die Rechnungsnummer (RE, Rechnung Nr., Rechnungsnummer, Invoice) hart.
+  - Kunden-, Projekt- und Vertragsnummern zählen nicht. Stornierte Nummern zählen nicht.
+  - Ein Sammeldokument mit mehr als zwei Rechnungen liefert keinen Schlüssel.
+  - Die beiden Maurer-Doppel wurden zusammengeführt (Plan über `vorgaenge-bereinigen.ts --anwenden`, Sicherung openclaw-20261209-140323.dump).
+- **Themen (Owner):** „Jedes Objekt hat einmal das Thema Heizung … immer die großen Themen“.
+  - `grossesThema` in `bezug.ts`: Jedes KI-Thema zu Heizungsteilen, Brennstoff oder Wärmepumpe wird „Heizung <Objekt>“. Die KI-Vorgabe in `schema.ts` ist entsprechend geschärft.
+  - Bestand: Heizung MG24 (Pellets und Heizungstausch zusammengeführt), Heizung ZZ5 (Soleleitungen/Erdwärmesonde und Wärmepumpe Ochsner), Heizung S28, Heizung D4, Heizung N24.
+  - Das fehlerhafte Thema „ZZ5“ wurde in das Objekt ZZ5 überführt.
+- **Alle Themen nach derselben Logik (Owner):**
+  - Ein Thema TobaGrown (dazu Great Gardener Farms und Stony Mountain).
+  - „Einkäufe & Bestellungen“: Helly Hansen, computeruniverse, HAILO, Bogner-Retoure, Tesla-Rückerstattung, Vorwerk.
+  - Die Maut kommt zu „Skifahren, Reisen, Familie“.
+  - Umbenannt: Rotary, Microsoft 365, Personal Bikolino, NK-Abrechnung S28 2025.
+  - „Strom ZZ5“: PV-Zähler und Strompreisanpassung hingen über das falsche Merkmal 353187 an der Heizung.
+  - Die feste Liste steht in `grossesThema` (TobaGrown, Rotary, Microsoft 365, Bestellungen; je Objekt Heizung und Strom). Sicherung: openclaw-20261209-141055.dump.
+- **Titel und Objekt:** Die KI schrieb „ZZ5“ in den Titel der Telekom-Rechnung, weil die Rechnungsadresse Zelterweg 5 lautet. Laut Owner geht es aber um das Handy, also privat.
+  - Die KI-Vorgabe lautet jetzt: Das Objekt im Titel ist genau das Feld `objekt`; eine Rechnungsadresse macht kein Objekt.
+  - Eine Regel „Kürzel im Titel ergibt das Objekt“ wurde bewusst nicht eingeführt, weil sie solche Fehler weitertrüge.
+  - Owner: Festnetz Zelterweg 5 gehört zu ZZ5, das Handy ist privat. Vorgang getrennt: ZZ5-Festnetz-Telekom (Festnetz, 3 Belege) und Privat-Handy-Telekom (229,91 €). Sicherung: openclaw-20261209-141625.dump.
+- Tests: `__tests__/nummern.test.ts` (11).
+
 ## 09.12.2026 — Sekretariat: Rückkanäle Buchung in bikosoc und Kalender
 
 - `sekretariat/rueckkanaele.ts`, im Stundenlauf nach dem Zahlungsabgleich.

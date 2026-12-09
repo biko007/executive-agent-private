@@ -190,7 +190,9 @@ describe('Beleg-Prüfung für KI-Bezüge (Befund Nachzug 03.12.2026)', () => {
 
 describe('Titel aus der Bezugsliste', () => {
   test('„Titel [Merkmal]“ wird als bekannter Bezug erkannt, nicht neu angelegt', () => {
-    const b = { id: 'thema:soleleitungen-zz5', art: 'thema' as const, titel: 'Soleleitungen ZZ5', merkmale: ['58-692.22'], quelle: 'auto' as const, oberbezug: null };
+    /* Seit 09.12.2026 (Owner: „das nennt sich Heizung ZZ5“) heißt das Thema „Heizung ZZ5“; der KI-Vorschlag im alten
+       Listenformat „Soleleitungen ZZ5 [58-692.22]“ muss trotzdem beim bekannten Bezug landen. */
+    const b = { id: 'thema:soleleitungen-zz5', art: 'thema' as const, titel: 'Heizung ZZ5', merkmale: ['58-692.22'], quelle: 'auto' as const, oberbezug: null };
     const perKern = new Map([[`thema|${bz.kern(b.titel)}`, b.id], [`*|${bz.kern('58-692.22')}`, b.id]]);
     expect(bz.vorschlagAufloesen({ art: 'thema', titel: 'Soleleitungen ZZ5 [58-692.22]', merkmal: null },
       new Map([[b.id, b]]), perKern, new Map(), 'Genehmigung Soleleitungen ZZ5')).toEqual({ bezug: b.id });
