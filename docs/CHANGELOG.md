@@ -6,6 +6,29 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 
 
+## 09.12.2026 — Sekretariat: Zahlungsabgleich mit den Bankumsätzen
+
+Owner (Heizöl Sambale S28): Der Vorgang stand auf „Überweisung veranlassen“, obwohl die Überweisung über 4.860,00 € schon im Umsatz stand.
+Bankumsätze waren keine Quelle des Sekretariats.
+
+- Neu `sekretariat/zahlungsabgleich.ts` im Stundenlauf, damit auch bei „Aktualisieren“, nach der Belegautomatik.
+- Zuordnung nur eindeutig:
+  - Betrag ist der Hauptbetrag des jüngsten Belegs, auf den Cent genau.
+  - Gegenüber über einen Namen im Vorgang oder das IBAN-Ende.
+  - Richtung Abgang oder Eingang.
+  - Zeitfenster von 3 Tagen vor bis 123 Tagen nach dem Beleg, höchstens 15 Tage vor dem jüngsten Beleg.
+  - Bei mehreren Treffern gilt der nächste, und nur wenn der zweite deutlich weiter weg liegt.
+  - Ein Umsatz gehört nur einem Vorgang.
+- Folge eines Treffers:
+  - Vermerk im Verlauf und Feld `zahlung` am Vorgang.
+  - Nächster Schritt und Kurzfassung werden neu geschrieben (KI im KI-Modus, sonst feste Regel).
+  - Ein Warten auf die Zahlung endet. Ist danach nichts mehr zu tun, wird der Vorgang erledigt.
+  - Ein offener Freigabeschritt erlischt, der neue entsteht mit dem neuen Inhalt.
+- Trockenlauf-Befunde, jetzt Tests:
+  - Bogner: Die Erstattung hatte den Kauf genommen, daher die Richtungsprüfung.
+  - Telekom ZZ5 und Samsung: Die Abbuchung des Vormonats war genommen worden, daher gilt der jüngste Beleg.
+  - Starlink privat: Ein Betrag aus einem fremden Hinweistext war genommen worden.
+
 ## 09.12.2026 — Sekretariat: Kurzfassung für den Owner, Vorschau stimmig
 
 Owner (Starlink abc-raum): Der Kasten zeigte den ausführlichen KI-Schritt mit Rechnungs- und Kontonummern,

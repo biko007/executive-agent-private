@@ -110,6 +110,8 @@ export interface Vorgang {
   naechsterSchritt: string;
   /** Eine Zeile für den Owner (09.12.2026); fehlt sie, zeigt das Dashboard den nächsten Schritt. */
   kurzfassung?: string | null;
+  /** Zugeordneter Bankumsatz (zahlungsabgleich.ts, 09.12.2026). */
+  zahlung?: { umsatz: number; datum: string; betrag: number; gegenueber: string; konto: string; gesehen: string };
   begruendung: string;
   elemente: string[];
   /** Absender eines Entwurfs (Owner 28.11.2026): A Jürgen Bickel, B Hans Dampf (`modules/absender`). */

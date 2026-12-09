@@ -53,6 +53,7 @@ import {
 } from '../src/modules/sekretariat/index.js';
 import { fristAbgleich, type GesendeteMail } from '../src/modules/sekretariat/fristabgleich.js';
 import { eigeneAntworten } from '../src/modules/sekretariat/gesendet.js';
+import { zahlungsabgleich } from '../src/modules/sekretariat/zahlungsabgleich.js';
 import { stammAbgleich, bezuegeAbgleichen } from '../src/modules/sekretariat/bezug.js';
 import { erzeugeAbschluesse } from '../src/modules/sekretariat/abschluss.js';
 import { belegautomatik, bankvorschlaegeAutomatik, AUTO_START } from '../src/modules/sekretariat/belegautomatik.js';
@@ -781,6 +782,14 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
         }
         await schreibeAbbild(SEK_ZUSTAND);
       } catch (e: any) { warn(`neuheiten: Belegautomatik nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }
+      /* Zahlungsabgleich (Owner 09.12.2026, Befund Heizöl Sambale): Bankumsätze sind Tatsachen zum Vorgang wie
+         neue Post — gezahlt/eingegangen → nächster Schritt neu, Warten auf die Zahlung endet. Nach der Belegautomatik,
+         damit deren Buchungen schon stehen. */
+      try {
+        const kiZ = sekEinstellungen().modus === 'ki' && env('ANTHROPIC_API_KEY') ? anthropicClient(env('ANTHROPIC_API_KEY')) : undefined;
+        const za = await zahlungsabgleich({ zustand: SEK_ZUSTAND, ki: kiZ, jetzt, log });
+        if (za.treffer.length) log(`sekretariat-zahlungen: ${za.treffer.length} Zahlung(en) zugeordnet, ${za.treffer.filter((t) => t.erledigt).length} erledigt ≈ ${za.kostenUsd} $`);
+      } catch (e: any) { warn(`neuheiten: Zahlungsabgleich nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }
       if (sekEinstellungen().modus === 'ki' && env('ANTHROPIC_API_KEY')) {
         try {
           const ab = await erzeugeAbschluesse({ ki: anthropicClient(env('ANTHROPIC_API_KEY')), zustand: SEK_ZUSTAND, jetzt, log });

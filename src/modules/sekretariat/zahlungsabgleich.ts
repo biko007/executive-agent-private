@@ -1,0 +1,236 @@
+/**
+ * sekretariat/zahlungsabgleich — Bankumsätze gegen offene Vorgänge (Owner 09.12.2026).
+ *
+ * Anlass: Vorgang „S28 Heizöl Sambale“ stand auf „Überweisung veranlassen“, obwohl die
+ * Überweisung (4.860,00 €) schon im Umsatz des Mietkontos stand; ebenso warteten Vorgänge auf
+ * Lastschriften, die längst gebucht waren. Der Umsatz ist eine neue Tatsache zum Vorgang wie eine
+ * neue Mail — der Vorgang muss sie sehen und seinen nächsten Schritt anpassen.
+ *
+ * Zuordnung, nur eindeutig:
+ *   - Betrag: der Umsatz (Betrag ohne Vorzeichen) gleicht einem Betrag aus den Belegen des Vorgangs
+ *     oder aus dem nächsten Schritt, auf den Cent;
+ *   - Gegenüber: ein Name aus dem Vorgang (Kürzel, Titel, Absenderdomain) steht im Namen oder
+ *     Verwendungszweck des Umsatzes, oder die letzten vier Stellen der IBAN stimmen;
+ *   - Zeit: ab drei Tage vor dem Beleg mit diesem Betrag, höchstens 120 Tage danach. Bei
+ *     Monatsabos (gleicher Betrag jeden Monat) gilt der erste Umsatz nur, wenn der nächste
+ *     mindestens 20 Tage später kommt; sonst ist es nicht eindeutig und es geschieht nichts.
+ *   - Ein Umsatz gehört höchstens einem Vorgang.
+ *
+ * Folge eines Treffers: Vermerk im Verlauf, `zahlung` am Vorgang, nächster Schritt und Kurzfassung
+ * neu (KI, sonst feste Regel), ein Warten auf diese Zahlung endet, und ein offener Freigabeschritt
+ * erlischt — er bezog sich auf den alten Schritt; stelleSchritteSicher legt einen neuen an.
+ */
+import { query } from '../../shared/db/index.js';
+import { log as auditLog } from '../../shared/audit/index.js';
+import { aendereVorgang, schreibeAbbild } from './speicher.js';
+import { jsonAus } from './belegautomatik.js';
+import { KURZFASSUNG_REGEL, kurzfassungKuerzen } from './schema.js';
+import type { KiClient } from './ki.js';
+import type { Vorgang } from './lauf.js';
+
+export interface Umsatz {
+  id: number; datum: string; betrag: number; gegenueber: string; ibanEnde: string; text: string; konto: string;
+}
+export interface Merkmale {
+  kennung: string;
+  /** Betrag in Cent → frühestes und jüngstes Belegdatum (YYYY-MM-DD), an dem er auftaucht. */
+  betraege: Map<number, { frueh: string; spaet: string }>;
+  /** Erwartete Richtung: Abgang (wir zahlen) oder Eingang (Erstattung, Mieteinnahme, Gutschrift). */
+  richtung: 'aus' | 'ein';
+  worte: string[];
+  ibanEnden: string[];
+}
+export interface Zahlung { umsatz: number; datum: string; betrag: number; gegenueber: string; konto: string; gesehen: string }
+
+const TAG = 86_400_000;
+const cent = (b: number) => Math.round(Math.abs(b) * 100);
+export const norm = (s: string) => s.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss');
+
+/* Wörter, die in fast jedem Vorgang oder Umsatz stehen und darum nichts zuordnen. */
+const ALLGEMEIN = new Set(['privat', 'rechnung', 'rechnungen', 'beleg', 'lieferung', 'abrechnung', 'monatsrechnung', 'gutschrift',
+  'versicherung', 'zahlung', 'ueberweisung', 'lastschrift', 'november', 'dezember', 'oktober', 'januar', 'februar', 'september',
+  'nebenkosten', 'betriebskosten', 'kosten', 'vertrag', 'konto', 'kunde', 'mieter', 'wohnung', 'objekt', 'internet', 'service', 'services',
+  'gmbh', 'limited', 'europe', 'deutschland', 'germany', 'online', 'paypal', 'amazon', 'mail', 'noreply', 'reply', 'info', 'rechnung',
+  'heizoel', 'strom', 'wasser', 'abschlag', 'jahresabrechnung', 'beitrag', 'praemie', 'mitgliedschaft']);
+
+/** Unterscheidende Wörter aus Kürzel, Titel und Absenderdomains (mind. 5 Zeichen, keine Zahlen, nichts Allgemeines). */
+export function unterscheidendeWorte(v: Pick<Vorgang, 'kurz' | 'titel'>, absender: string[] = []): string[] {
+  const domains = absender.map((a) => (a.match(/@([^>\s]+)/)?.[1] ?? '').split('.').slice(-2, -1)[0] ?? '');
+  const roh = [...String(v.kurz ?? '').split(/[-_\s]+/), ...String(v.titel ?? '').split(/[\s,;:()/–-]+/), ...domains];
+  return [...new Set(roh.map(norm).filter((w) => w.length >= 5 && /^[a-z]+$/.test(w) && !ALLGEMEIN.has(w)))];
+}
+
+/** Beträge aus dem nächsten Schritt („4.860,00 €“, „50,00 €“). */
+export function betraegeAusText(t: string): number[] {
+  return [...String(t ?? '').matchAll(/(\d{1,3}(?:\.\d{3})*,\d{2})\s*(?:€|EUR)/g)].map((m) => Number(m[1].replace(/\./g, '').replace(',', '.')));
+}
+
+/**
+ * Eindeutiger Umsatz zu einem Vorgang, oder null. Rein, ohne Datenbank (getestet).
+ *
+ * Zeitfenster je Betrag: ab 3 Tage vor dem frühesten Beleg, bis 123 Tage danach, und nicht mehr als
+ * 15 Tage vor dem jüngsten Beleg — sonst nähme ein Monatsabo die Abbuchung des Vormonats (Befund
+ * Trockenlauf 09.12.2026: Telekom ZZ5, Samsung). Mehrere Kandidaten: der dem jüngsten Beleg nächste,
+ * wenn der zweitnächste mindestens 10 Tage weiter weg liegt; sonst nichts.
+ */
+export function findeZahlung(m: Merkmale, umsaetze: Umsatz[], vergeben: Set<number>, heute: string): Umsatz | null {
+  if (!m.betraege.size || (!m.worte.length && !m.ibanEnden.length)) return null;
+  const kandidaten: Array<{ u: Umsatz; abstand: number }> = [];
+  for (const u of umsaetze) {
+    if (vergeben.has(u.id) || u.datum > heute) continue;
+    if ((m.richtung === 'ein') !== (u.betrag > 0)) continue;
+    const beleg = m.betraege.get(cent(u.betrag));
+    if (!beleg) continue;
+    const t = Date.parse(u.datum);
+    const frueh = Date.parse(beleg.frueh);
+    const spaet = Date.parse(beleg.spaet);
+    if (t < frueh - 3 * TAG || t > frueh + 123 * TAG || t < spaet - 15 * TAG) continue;
+    const text = norm(`${u.gegenueber} ${u.text}`);
+    if (!m.worte.some((w) => text.includes(w)) && !(u.ibanEnde && m.ibanEnden.includes(u.ibanEnde))) continue;
+    kandidaten.push({ u, abstand: Math.abs(t - spaet) });
+  }
+  kandidaten.sort((x, y) => x.abstand - y.abstand);
+  if (!kandidaten.length) return null;
+  if (kandidaten.length > 1 && kandidaten[1].abstand - kandidaten[0].abstand < 10 * TAG) return null;
+  return kandidaten[0].u;
+}
+
+/** Eingang erwartet? Erstattung, Gutschrift, Rückzahlung, Mieteinnahme, Ausgangsrechnung — außer es wird ausgezahlt. */
+export function erwarteteRichtung(text: string): 'aus' | 'ein' {
+  const t = norm(text);
+  if (/auszahl|ueberweisung (an|veranlass)|zahlung (an|bis)/.test(t)) return 'aus';
+  return /erstatt|gutschrift|rueckzahl|zahlungseingang|ausgangsrechnung|mieterloes|mieteinnahme|einnahme/.test(t) ? 'ein' : 'aus';
+}
+
+const euro = (b: number) => `${b.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
+const tagText = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('de-DE', { timeZone: 'Europe/Berlin' });
+const tagKurz = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('de-DE', { timeZone: 'Europe/Berlin', day: '2-digit', month: '2-digit' }).replace(/\.?$/, '.');
+
+export function zahlungText(z: Zahlung): string {
+  return `${z.betrag < 0 ? 'Abgang' : 'Eingang'} ${euro(Math.abs(z.betrag))} am ${tagText(z.datum)}${z.gegenueber ? ` (${z.gegenueber})` : ''}, ${z.konto}`;
+}
+
+const ZAHLUNG_WORT = /überweis|ueberweis|zahl|lastschrift|abbuch|begleich|erstatt|gutschrift|eingang/i;
+
+/** Feste Regel ohne KI: Sätze über das Zahlen entfallen, die Zahlung wird genannt. */
+export function schrittOhneKi(v: Pick<Vorgang, 'naechsterSchritt' | 'kurzfassung'>, z: Zahlung): { naechsterSchritt: string; kurzfassung: string } {
+  const saetze = String(v.naechsterSchritt ?? '').split(/(?<=[.;])\s+/).filter((s) => !ZAHLUNG_WORT.test(s));
+  const k = String(v.kurzfassung ?? '').split(/\s+[–-]\s+/).filter((t, i) => i === 0 || !ZAHLUNG_WORT.test(t)).join(' – ');
+  return {
+    naechsterSchritt: [...saetze, `Zahlung erledigt: ${zahlungText(z)}.`].join(' ').trim(),
+    kurzfassung: kurzfassungKuerzen(`${k.replace(/[.\s]+$/, '')}${k ? ' – ' : ''}bezahlt ${tagKurz(z.datum)}`),
+  };
+}
+
+export const KI_SYSTEM = `Ein Vorgang im Sekretariat eines Unternehmers hat eine neue Tatsache: Die Zahlung ist auf dem Bankkonto gebucht.
+Passe den nächsten Schritt an: Alles zum Zahlen, Überweisen oder Abwarten der Lastschrift entfällt; was sonst noch zu tun ist
+(z. B. Beleg ablegen und buchen), bleibt. Ist danach nichts mehr zu tun, setze "erledigt": true.
+"kurzfassung": ${KURZFASSUNG_REGEL}
+Antworte nur mit JSON: {"naechsterSchritt": "...", "kurzfassung": "...", "erledigt": true|false}`;
+
+export interface AbgleichOptionen { zustand: string; ki?: KiClient; jetzt?: Date; log?: (s: string) => void; /** nur zeigen, nichts schreiben, keine KI */ trocken?: boolean }
+export interface AbgleichTreffer { vorgang: string; kurz: string | null; zahlung: Zahlung; erledigt: boolean }
+
+export async function zahlungsabgleich(o: AbgleichOptionen): Promise<{ geprueft: number; treffer: AbgleichTreffer[]; kostenUsd: number }> {
+  const log = o.log ?? (() => {});
+  const jetzt = o.jetzt ?? new Date();
+  const heute = jetzt.toISOString().slice(0, 10);
+  const { rows: vorgaenge } = await query<{ daten: Vorgang }>(
+    `SELECT daten FROM sek_vorgaenge WHERE status IN ('offen','wartet','freigegeben','ruhend')`);
+  const { rows: elemente } = await query<{ vorgang: string; datum: string | null; von: string | null; betraege: Array<{ betrag: number }> | null }>(
+    `SELECT daten->>'vorgang' AS vorgang, daten->>'datum' AS datum, daten->>'von' AS von, daten->'bewertung'->'fakten'->'betraege' AS betraege
+       FROM sek_elemente WHERE daten->>'vorgang' IN (SELECT id FROM sek_vorgaenge WHERE status IN ('offen','wartet','freigegeben','ruhend'))`);
+  const { rows: roh } = await query<{ id: string; booking_date: Date; amount: string; counterparty_name: string | null; counterparty_iban: string | null; reference: string | null; konto: string | null }>(
+    `SELECT t.id, t.booking_date, t.amount, t.counterparty_name, t.counterparty_iban, t.reference, a.display_name AS konto
+       FROM banking_transactions t LEFT JOIN banking_accounts a ON a.id = t.account_id
+      WHERE t.duplicate_of IS NULL AND t.booking_date >= now() - interval '200 days'`);
+  const umsaetze: Umsatz[] = roh.map((r) => ({
+    id: Number(r.id), datum: new Date(r.booking_date).toISOString().slice(0, 10), betrag: Number(r.amount),
+    gegenueber: r.counterparty_name ?? '', ibanEnde: (r.counterparty_iban ?? '').replace(/\s/g, '').slice(-4), text: r.reference ?? '', konto: r.konto ?? 'Bankkonto',
+  }));
+
+  const vergeben = new Set<number>(vorgaenge.map((r) => r.daten.zahlung?.umsatz).filter((x): x is number => typeof x === 'number'));
+  const { rows: frueher } = await query<{ u: string }>(`SELECT (daten->'zahlung'->>'umsatz') AS u FROM sek_vorgaenge WHERE daten ? 'zahlung'`);
+  for (const r of frueher) if (r.u) vergeben.add(Number(r.u));
+
+  const treffer: AbgleichTreffer[] = [];
+  let kostenUsd = 0;
+  let geprueft = 0;
+  for (const { daten: v } of vorgaenge) {
+    if (v.zahlung) continue;
+    geprueft++;
+    const eigene = elemente.filter((e) => e.vorgang === v.kennung);
+    const betraege = new Map<number, { frueh: string; spaet: string }>();
+    const merke = (b: number, d: string) => {
+      const c = cent(b);
+      if (c <= 0) return;
+      const x = betraege.get(c);
+      betraege.set(c, x ? { frueh: d < x.frueh ? d : x.frueh, spaet: d > x.spaet ? d : x.spaet } : { frueh: d, spaet: d });
+    };
+    /* Maßgeblich ist der Hauptbetrag (der größte) des JÜNGSTEN Belegs mit Beträgen: Vorgänge sammeln oft
+       mehrere Monate (Befund 09.12.2026: Telekom ZZ5 mit November- und Dezember-Rechnung; Starlink privat
+       mit einer falsch zugeordneten 50-€-Mail). Gezahlt sein muss, worum es jetzt geht. */
+    const mitBetrag = eigene.filter((e) => (e.betraege ?? []).some((b) => typeof b?.betrag === 'number' && b.betrag !== 0))
+      .sort((x, y) => String(x.datum ?? '').localeCompare(String(y.datum ?? '')));
+    const juengster = mitBetrag.at(-1);
+    if (juengster) {
+      const haupt = Math.max(...(juengster.betraege ?? []).map((b) => Math.abs(Number(b.betrag) || 0)));
+      for (const e of mitBetrag) if ((e.betraege ?? []).some((b) => cent(Number(b.betrag)) === cent(haupt))) merke(haupt, (e.datum ?? v.erstellt).slice(0, 10));
+    }
+    /* Beträge aus dem Text nur, wenn die Belege keine haben: Dort stehen auch Beträge fremder
+       Vorgänge (Befund: „anderes Starlink-Konto … 50,00 €“ im privaten Starlink-Vorgang). */
+    if (!betraege.size) {
+      const ersterBeleg = eigene.map((e) => (e.datum ?? '').slice(0, 10)).filter(Boolean).sort()[0] ?? v.erstellt.slice(0, 10);
+      for (const b of betraegeAusText(v.naechsterSchritt)) merke(b, ersterBeleg);
+    }
+    const m: Merkmale = {
+      kennung: v.kennung, betraege, richtung: erwarteteRichtung(`${v.titel} ${v.kurz ?? ''} ${v.naechsterSchritt} ${v.kurzfassung ?? ''}`),
+      worte: unterscheidendeWorte(v, eigene.map((e) => e.von ?? '')),
+      ibanEnden: [...String(v.naechsterSchritt ?? '').matchAll(/DE\d{2}\s?…\s?(\d{4})/g)].map((x) => x[1]),
+    };
+    const u = findeZahlung(m, umsaetze, vergeben, heute);
+    if (!u) continue;
+    vergeben.add(u.id);
+    if (o.trocken) {
+      const z0: Zahlung = { umsatz: u.id, datum: u.datum, betrag: u.betrag, gegenueber: u.gegenueber, konto: u.konto, gesehen: jetzt.toISOString() };
+      treffer.push({ vorgang: v.kennung, kurz: v.kurz ?? null, zahlung: z0, erledigt: false });
+      log(`[trocken] ${v.kurz ?? v.kennung} (${v.status}): ${zahlungText(z0)} | vorher: ${v.kurzfassung ?? v.naechsterSchritt.slice(0, 100)}`);
+      continue;
+    }
+    const z: Zahlung = { umsatz: u.id, datum: u.datum, betrag: u.betrag, gegenueber: u.gegenueber, konto: u.konto, gesehen: jetzt.toISOString() };
+
+    let neu = schrittOhneKi(v, z);
+    let erledigt = false;
+    if (o.ki) {
+      try {
+        const r = await o.ki(KI_SYSTEM, JSON.stringify({ titel: v.titel, naechsterSchritt: v.naechsterSchritt, wartetAuf: v.wartetAuf ?? null, zahlung: zahlungText(z) }));
+        kostenUsd += (r.tokensEin * 3 + r.tokensAus * 15) / 1e6;
+        const a = JSON.parse(jsonAus(r.text));
+        if (typeof a?.naechsterSchritt === 'string' && a.naechsterSchritt.trim()) {
+          neu = { naechsterSchritt: a.naechsterSchritt.trim().slice(0, 1500), kurzfassung: kurzfassungKuerzen(a.kurzfassung) || neu.kurzfassung };
+          erledigt = a.erledigt === true;
+        }
+      } catch (e: any) { log(`[sekretariat] Zahlungsabgleich KI ${v.kennung}: ${String(e?.message ?? e).slice(0, 120)} — feste Regel`); }
+    }
+    const zeit = jetzt.toISOString();
+    await aendereVorgang(o.zustand, v.kennung, (x) => {
+      x.zahlung = z;
+      x.naechsterSchritt = neu.naechsterSchritt;
+      x.kurzfassung = neu.kurzfassung;
+      /* Warten auf diese Zahlung ist vorbei. Ruhende Vorgänge bleiben ruhend (Owner-Entscheidung). */
+      if (x.status === 'wartet' && (!x.wartetAuf || ZAHLUNG_WORT.test(x.wartetAuf))) { x.status = 'offen'; delete x.wartetAuf; }
+      if (erledigt && x.status !== 'ruhend') { x.status = 'erledigt'; x.verweis = `Zahlung gesehen: ${zahlungText(z)}`; }
+      x.aktualisiert = zeit;
+    }, { abbild: false });
+    await query(`UPDATE sek_schritte SET status = 'erloschen', updated_at = now() WHERE vorgang = $1 AND status = 'offen'`, [v.kennung]);
+    await query(
+      `INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ($1,$2,'system','sekretariat',$3,$4::jsonb,$5)`,
+      [v.kennung, erledigt ? 'abschluss' : 'vermerk', `Zahlung gesehen: ${zahlungText(z)}${erledigt ? ' — nichts mehr zu tun' : ''}`, JSON.stringify({ zahlung: z }), zeit]);
+    await auditLog({ actor: 'system', module: 'sekretariat', action: 'vorgang.zahlung', entityType: 'vorgang', entityId: v.kennung,
+      after: { umsatz: u.id, betrag: u.betrag, datum: u.datum, erledigt }, source: 'zahlungsabgleich' });
+    treffer.push({ vorgang: v.kennung, kurz: v.kurz ?? null, zahlung: z, erledigt });
+    log(`[sekretariat] Zahlung ${v.kurz ?? v.kennung}: ${zahlungText(z)}${erledigt ? ' → erledigt' : ''}`);
+  }
+  if (treffer.length && !o.trocken) await schreibeAbbild(o.zustand);
+  return { geprueft, treffer, kostenUsd: Math.round(kostenUsd * 1000) / 1000 };
+}
