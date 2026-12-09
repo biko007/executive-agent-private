@@ -350,3 +350,16 @@ describe('Ergebnis prüfen mit Folgeschritt (Owner 09.12.2026: „wieder keine F
     expect(s.find((x: any) => x.id === neu)!.status).toBe('uebergeben');
   });
 });
+
+describe('Zeitliche Sortierung (Owner 09.12.2026: „die ältesten Vorgänge vorne“)', () => {
+  test('alt = Anlagedatum aufsteigend, neu = absteigend, ohne Angabe Dringlichkeit', async () => {
+    await sp.aendereVorgang(u.zustand, 'v-0000000b', (x) => { x.erstellt = '2026-01-01T08:00:00.000Z'; });
+    await sp.aendereVorgang(u.zustand, 'v-0000000d', (x) => { x.erstellt = '2026-12-01T08:00:00.000Z'; });
+    const alt = (await akte.liste({ ansicht: 'alle', sortierung: 'alt' }, u.jetzt)).vorgaenge;
+    const neu = (await akte.liste({ ansicht: 'alle', sortierung: 'neu' }, u.jetzt)).vorgaenge;
+    expect(alt[0].kurz).toBe('MG24-Termin-B');
+    expect(alt.at(-1)!.kurz).toBe('MG24-Fremd-D');
+    expect(neu[0].kurz).toBe('MG24-Fremd-D');
+    expect(alt.map((z) => z.erstellt)).toEqual([...alt.map((z) => z.erstellt)].sort());
+  });
+});

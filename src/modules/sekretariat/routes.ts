@@ -6,7 +6,7 @@
  * hinter CSRF) und setzt X-Actor und X-Dashboard-Session-ID; nur damit lässt
  * sich eine Freigabe-Kennung einlösen (Sitzung und Akteur müssen passen).
  *
- *   GET  /api/sekretariat/vorgaenge?ansicht=&objekt=&mandant=&vorschlag=&frist_bis=&wartetage=&q=
+ *   GET  /api/sekretariat/vorgaenge?ansicht=&objekt=&mandant=&vorschlag=&frist_bis=&wartetage=&q=&sortierung=alt|neu
  *   GET  /api/sekretariat/vorgaenge/<kurz|kennung>
  *   POST /api/sekretariat/vorgaenge/<k>/ereignis              { art, text?, datum? }
  *   POST /api/sekretariat/vorgaenge/<k>/schritte/<id>/vorschau
@@ -98,6 +98,7 @@ export function registerSekretariatHttpRoutes(api: any) {
             fristBis: /^\d{4}-\d{2}-\d{2}$/.test(q.get('frist_bis') ?? '') ? q.get('frist_bis')! : undefined,
             minWartetage: Number(q.get('wartetage')) || undefined, suche: q.get('q')?.slice(0, 80) || undefined,
             delegiert: ['alle', 'keine', ...DELEGATION_SCHLUESSEL].includes(q.get('delegiert') ?? '') ? q.get('delegiert')! : undefined,
+            sortierung: q.get('sortierung') === 'alt' || q.get('sortierung') === 'neu' ? q.get('sortierung') as 'alt' | 'neu' : undefined,
           }));
           return true;
         }

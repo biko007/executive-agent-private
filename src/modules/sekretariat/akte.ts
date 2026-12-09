@@ -119,6 +119,8 @@ export interface ListenFilter {
   suche?: string;
   /** Delegation (Owner 03.12.2026): Person, „alle“ (irgendwem delegiert) oder „keine“. */
   delegiert?: string;
+  /** Zeitliche Sortierung (Owner 09.12.2026: „die ältesten Vorgänge vorne“): nach Anlagedatum; ohne Angabe Dringlichkeit. */
+  sortierung?: 'alt' | 'neu';
 }
 
 export interface ListenZeile {
@@ -126,6 +128,8 @@ export interface ListenZeile {
   status: string; vorschlag: string; vorschlagText: string; naechsterSchritt: string; kurzfassung: string | null;
   frist: string | null; fristAbgelaufen: string | null; wartetage: number; betrag: number | null;
   absender: string | null; schritt: { id: number; art: string; status: string } | null; ansicht: Ansicht;
+  /** Anlagedatum des Vorgangs (ISO), für die zeitliche Sortierung. */
+  erstellt: string;
   delegiert: Pick<Delegation, 'an' | 'name' | 'seit' | 'benachrichtigt'> | null;
   /** Festgelegte Bezüge für die Übersicht (Owner 08.12.2026): Thema, Einheit, Fahrzeug, Vertrag — höchstens 3. */
   bezuege: Array<{ art: string; titel: string }>;
@@ -182,6 +186,7 @@ export async function liste(f: ListenFilter = {}, jetzt = new Date()) {
     wartetage: Math.max(0, Math.floor((heute - Date.parse(v.aktualisiert)) / 86_400_000)),
     betrag: betragVon.get(v.kennung) ?? null, absender: v.absender ?? null, schritt: schritt ?? null,
     ansicht: ansichtVon(v.status, v.vorschlag, schritt?.status ?? null),
+    erstellt: v.erstellt,
     delegiert: (v as any).delegiert ? (({ an, name, seit, benachrichtigt }: Delegation) => ({ an, name, seit, benachrichtigt }))((v as any).delegiert) : null,
     bezuege: bezuegeVon.get(v.kennung) ?? [],
   }));
@@ -200,8 +205,10 @@ export async function liste(f: ListenFilter = {}, jetzt = new Date()) {
     && (!suche || `${z.kurz ?? ''} ${z.titel} ${z.naechsterSchritt}`.toLowerCase().includes(suche))
     && (!f.delegiert || (f.delegiert === 'alle' ? !!z.delegiert : f.delegiert === 'keine' ? !z.delegiert : z.delegiert?.an === f.delegiert)));
   /* Nach Person sortieren, wenn nach Delegation gefiltert wird; innerhalb wie immer nach Dringlichkeit. */
+  const zeitlich = (a: ListenZeile, b: ListenZeile) => (f.sortierung === 'neu' ? -1 : 1) * a.erstellt.localeCompare(b.erstellt);
   gefiltert.sort((a, b) => (f.delegiert && f.delegiert !== 'keine' && a.delegiert?.name !== b.delegiert?.name
-    ? String(a.delegiert?.name ?? '').localeCompare(String(b.delegiert?.name ?? '')) : dringlichkeit(a, b)));
+    ? String(a.delegiert?.name ?? '').localeCompare(String(b.delegiert?.name ?? ''))
+    : f.sortierung ? (zeitlich(a, b) || dringlichkeit(a, b)) : dringlichkeit(a, b)));
   return {
     ansicht, zaehler, vorgaenge: gefiltert,
     filterwerte: {
