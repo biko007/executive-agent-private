@@ -363,3 +363,24 @@ describe('Zeitliche Sortierung (Owner 09.12.2026: „die ältesten Vorgänge vor
     expect(alt.map((z) => z.erstellt)).toEqual([...alt.map((z) => z.erstellt)].sort());
   });
 });
+
+describe('Anweisung bei „Ergebnis prüfen“ (Owner 09.12.2026: „ja, Lücke beheben“)', () => {
+  test('Anweisung legt trotz prüfendem Schritt einen Freigabeschritt an; Freigabe schließt das Prüfen', async () => {
+    await db.query(`UPDATE sek_schritte SET status = 'erledigt' WHERE vorgang = 'v-0000000d' AND status IN ('offen','uebergeben','pruefen')`);
+    const { rows } = await db.query(`INSERT INTO sek_schritte (vorgang, art, status, inhalt, inhalt_hash)
+      SELECT 'v-0000000d', 'freigabe', 'pruefen', jsonb_build_object('naechsterSchritt', daten->>'naechsterSchritt'), 'h-test' FROM sek_vorgaenge WHERE id = 'v-0000000d' RETURNING id`);
+    const pruefen = Number(rows[0].id);
+    await sp.aendereVorgang(u.zustand, 'v-0000000d', (x) => { x.status = 'offen'; });
+    await akte.stelleSchritteSicher();
+    expect((await akte.detail('MG24-Fremd-D'))!.schritte.filter((s: any) => s.status === 'offen').length).toBe(0);  // ohne Anweisung: nichts
+
+    await akte.ereignis('MG24-Fremd-D', { art: 'anweisung', text: 'Bitte beim Handwerker nachhaken.' }, 'owner', u);
+    const neu = await offenerSchritt('MG24-Fremd-D');
+    const v = await akte.vorschau('MG24-Fremd-D', neu, owner);
+    await akte.freigeben('MG24-Fremd-D', neu, v.token, v.body, owner, { ...u, jetzt: new Date('2026-12-09T21:00:00Z') });
+    const s = (await akte.detail('MG24-Fremd-D'))!.schritte;
+    expect(s.find((x: any) => x.id === pruefen)!.status).toBe('erledigt');
+    const auftrag = auftraege().map((f) => fs.readFileSync(path.join(u.inboxDir, f), 'utf-8')).find((t) => t.includes('Bitte beim Handwerker nachhaken.'));
+    expect(auftrag).toBeDefined();
+  });
+});

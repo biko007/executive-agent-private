@@ -321,10 +321,12 @@ export async function ereignis(schluessel: string, e: EreignisEingabe, akteur: s
     if (neuerStatus === 'erledigt' || neuerStatus === 'ruhend') {
       await c.query(`UPDATE sek_schritte SET status = 'erloschen', updated_at = now() WHERE vorgang = $1 AND status = 'offen'`, [v.kennung]);
     }
-    /* Anweisung zu einem Antwortentwurf: neuer Freigabeschritt, falls keiner offen ist — die Anweisung geht in den Auftrag. */
+    /* Anweisung: neuer Freigabeschritt, falls keiner offen oder bei cc ist — die Anweisung geht in den Auftrag.
+       „Ergebnis prüfen“ sperrt nicht: Wer nach dem Ergebnis eine Anweisung gibt, will den nächsten Auftrag
+       (Owner 09.12.2026: „ja, Lücke beheben“). Dessen Freigabe schließt das Prüfen ab (freigeben). */
     if (e.art === 'anweisung' && (FREIGABE_ARTEN as readonly string[]).includes(v.vorschlag) && ['offen', 'wartet'].includes(v.status)) {
       const { rows: offen } = await c.query(
-        `SELECT 1 FROM sek_schritte WHERE vorgang = $1 AND art = 'freigabe' AND status IN ('offen','uebergeben','pruefen')`, [v.kennung]);
+        `SELECT 1 FROM sek_schritte WHERE vorgang = $1 AND art = 'freigabe' AND status IN ('offen','uebergeben')`, [v.kennung]);
       if (!offen.length) {
         const inhalt = freigabeInhalt(v);
         await c.query(`INSERT INTO sek_schritte (vorgang, art, inhalt, inhalt_hash) VALUES ($1, 'freigabe', $2::jsonb, $3)`,
