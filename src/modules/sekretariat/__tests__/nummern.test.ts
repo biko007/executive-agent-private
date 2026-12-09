@@ -70,3 +70,26 @@ describe('grosse Themen (Owner 09.12.2026: TobaGrown, alle Themen)', () => {
     for (const t of ['Jagd', 'Buchhaltung', 'Steuererklärung 2025', 'NK-Abrechnung MG24 2025', 'Skifahren, Reisen, Familie']) expect(grossesThema(t)).toBe(t);
   });
 });
+
+import { kandidatenNachNummer } from '../nummern.js';
+describe('Erledigte Vorgänge mit gleicher Nummer (Owner 09.12.2026)', () => {
+  const vorgaenge = [
+    { kennung: 'v-bogner', kurz: 'Privat-Bogner-Retoure', titel: 'privat Bogner Retoure DE_01984872', objekt: null, status: 'erledigt', aktualisiert: '2026-11-20T00:00:00Z' },
+    { kennung: 'v-offen', kurz: 'X', titel: 'offen', objekt: null, status: 'offen', aktualisiert: '2026-11-20T00:00:00Z' },
+    { kennung: 'v-alt', kurz: 'Y', titel: 'uralt', objekt: null, status: 'erledigt', aktualisiert: '2025-01-01T00:00:00Z' },
+  ];
+  const elemente = {
+    'm-1': { vorgang: 'v-bogner', titel: 'Ihre Bestellung', datum: '2026-11-10', bewertung: { fakten: { nummern: ['Auftrag DE_01984872'] } } },
+    'm-2': { vorgang: 'v-offen', titel: 'x', datum: '2026-11-10', bewertung: { fakten: { nummern: ['DE_01984872'] } } },
+    'm-3': { vorgang: 'v-alt', titel: 'x', datum: '2025-01-01', bewertung: { fakten: { nummern: ['DE_01984872'] } } },
+  };
+  const jetzt = new Date('2026-12-09T00:00:00Z');
+  test('nur erledigte/ruhende der letzten 365 Tage mit derselben Nummer', () => {
+    const k = kandidatenNachNummer({ titel: 'Ihre Retoure ist eingetroffen', text: 'Retoure zu Auftrag DE-01984872 gutgeschrieben' }, vorgaenge, elemente, jetzt);
+    expect(k).toHaveLength(1);
+    expect(k[0]).toStartWith('v-bogner | Privat-Bogner-Retoure');
+  });
+  test('keine Nummer, Datum oder kurze Zahl → keine Kandidaten', () => {
+    expect(kandidatenNachNummer({ titel: 'Rechnung Heizöl', text: 'vom 20261104, Tel. 1234' }, vorgaenge, elemente, jetzt)).toEqual([]);
+  });
+});

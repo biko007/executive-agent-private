@@ -275,8 +275,8 @@ describe('Verarbeiten: Vorgänge, Netz, Ablage, Deckel, Statuskette', () => {
     const z = tmp();
     await verarbeite([mail()], deps(z, fakeKi([bew()])));
     const k = JSON.parse(fs.readFileSync(path.join(z, 'kosten.jsonl'), 'utf-8').trim());
-    expect([k.aufrufe, k.tokensEin, k.tokensAus, k.modell]).toEqual([1, 1000, 200, 'claude-sonnet-4-6']);
-    expect(k.kostenUsd).toBeCloseTo(0.006, 5);
+    expect([k.aufrufe, k.tokensEin, k.tokensAus, k.modell]).toEqual([1, 1000, 200, 'claude-sonnet-5-5']);
+    expect(k.kostenUsd).toBeCloseTo(0.004, 5);   // Sonnet 5.5: 1000 × 2 $ + 200 × 10 $ je Mio.
   });
 
   test('Abbruchfest: jede Neuheit liegt als „erfasst" mit Inhalt im Speicher, bevor das Modell gefragt wird', async () => {
@@ -464,8 +464,8 @@ describe('4a: Kostendeckel je Lauf und Zuordnungsfragen', () => {
     const z = tmp();
     const ki = fakeKi([bew()]);
     const liste = ['m-1', 'm-2', 'm-3'].map((k, i) => mail({ kennung: k, messageId: `<${k}@x>`, titel: `Thema ${k}`, datum: `2026-10-2${i + 1}T08:00:00Z` }));
-    // je Aufruf 1000/200 Tokens = 0,006 $; Deckel 0,01 $ → nach zwei Aufrufen Schluss
-    const e = await verarbeite(liste, deps(z, ki, { kostenDeckelUsd: 0.01 }));
+    // je Aufruf 1000/200 Tokens = 0,004 $ (Sonnet 5.5); Deckel 0,007 $ → nach zwei Aufrufen Schluss
+    const e = await verarbeite(liste, deps(z, ki, { kostenDeckelUsd: 0.007 }));
     expect(ki.aufrufe.length).toBe(2);
     expect(e.kostendeckel).toBe(true);
     expect(e.zaehler.wartet).toBe(1);

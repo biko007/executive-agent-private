@@ -320,3 +320,30 @@ describe('Freigabe für Belege (Art a, Owner 09.12.2026, Starlink abc-raum)', ()
     expect((await akte.detail('MG24-Ruhend-E'))!.schritte.filter((s: any) => s.status === 'offen').length).toBe(1);
   });
 });
+
+describe('Ergebnis prüfen mit Folgeschritt (Owner 09.12.2026: „wieder keine Freigabemöglichkeit“)', () => {
+  test('gleicher Schritt bleibt gesperrt, neuer Folgeschritt wird freigebbar, Freigabe schließt das Prüfen', async () => {
+    /* A wurde oben freigegeben (Schritt übergeben); cc meldet „hinweis“ → Schritt „pruefen“, Vorgang wieder offen. */
+    await sp.aendereVorgang(u.zustand, 'v-0000000a', (x) => { x.status = 'offen'; x.vorschlag = 'c'; });
+    const { rows } = await db.query(`SELECT id FROM sek_schritte WHERE vorgang = 'v-0000000a' AND art = 'freigabe' ORDER BY id DESC LIMIT 1`);
+    const alt = { id: Number(rows[0].id) };
+    await db.query(`UPDATE sek_schritte SET status = 'erledigt' WHERE vorgang = 'v-0000000a' AND id <> $1 AND status IN ('offen','uebergeben','pruefen')`, [alt.id]);
+    await db.query(`UPDATE sek_schritte SET status = 'pruefen',
+      inhalt = jsonb_set(inhalt, '{naechsterSchritt}', to_jsonb((SELECT daten->>'naechsterSchritt' FROM sek_vorgaenge WHERE id = 'v-0000000a'))) WHERE id = $1`, [alt.id]);
+    await akte.stelleSchritteSicher();
+    expect((await akte.detail('MG24-Termin-A'))!.schritte.filter((s: any) => s.status === 'offen').length).toBe(0);
+
+    await sp.aendereVorgang(u.zustand, 'v-0000000a', (x) => { x.naechsterSchritt = 'Folgeschritt: Nachtrag an den Handwerker entwerfen'; });
+    await akte.stelleSchritteSicher();
+    const neu = await offenerSchritt('MG24-Termin-A');
+    expect(neu).toBeGreaterThan(alt.id);
+    const l = await akte.liste({ ansicht: 'fuer-sie' }, u.jetzt);
+    expect(l.vorgaenge.find((v) => v.kurz === 'MG24-Termin-A')!.schritt).toMatchObject({ id: neu, status: 'offen' });
+
+    const v = await akte.vorschau('MG24-Termin-A', neu, owner);
+    await akte.freigeben('MG24-Termin-A', neu, v.token, v.body, owner, { ...u, jetzt: new Date('2026-12-09T18:00:00Z') });  // anderer Auftragsname
+    const s = (await akte.detail('MG24-Termin-A'))!.schritte;
+    expect(s.find((x: any) => x.id === alt.id)!.status).toBe('erledigt');
+    expect(s.find((x: any) => x.id === neu)!.status).toBe('uebergeben');
+  });
+});

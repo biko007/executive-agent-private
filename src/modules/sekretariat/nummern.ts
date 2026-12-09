@@ -60,3 +60,52 @@ export function vorgangPerNummer(neu: { titel?: string | null; nummern?: string[
   const liste = [...treffer].sort((a, b) => b[1].localeCompare(a[1])).map(([v]) => v);
   return liste.find((v) => status(v) !== 'erledigt') ?? liste[0] ?? null;
 }
+
+/**
+ * Erledigte und ruhende Vorgänge, deren Belege eine Nummer tragen, die auch in der neuen Post steht (Owner 09.12.2026:
+ * „erledigte Vorgänge mit gleicher Nummer einbauen“). Anlass Modelltest 09.12.2026: Bogner-Retoure, Heizöl Sambale,
+ * Ski-Mojo, Booking-Storno bekamen neue Vorgänge, weil die KI nur offene Vorgänge sieht.
+ *
+ * Verglichen wird gegen die von der KI erkannten Nummern der alten Belege (Rechnungs-, Bestell-, Retouren-, Vertrags-,
+ * Buchungsnummern) und deren Titel — nicht gegen deren Volltext, sonst verbänden Telefonnummern aus Signaturen alles.
+ * Höchstens 5 Kandidaten, jüngste zuerst, nur aus den letzten 365 Tagen. Die KI entscheidet; sie sieht die Liste
+ * nur in der Nutzernachricht (der zwischengespeicherte Systemteil bleibt gleich).
+ */
+export function kandidatenNachNummer(
+  neu: { titel?: string | null; text?: string | null },
+  vorgaenge: Array<{ kennung: string; kurz?: string | null; titel: string; objekt?: string | null; status: string; aktualisiert?: string }>,
+  elemente: Record<string, { vorgang?: string | null; titel?: string | null; datum?: string | null; bewertung?: { fakten?: { nummern?: string[] } } | null }>,
+  jetzt = new Date(),
+): string[] {
+  const NUMMER = /\b[A-Z]{0,4}[-_/]?\d[\dA-Z\-_/.]{4,}\b/gi;
+  const ziffern = (n: string) => (n.match(/\d/g) ?? []).length;
+  const tauglich = (n: string) => n.length >= 6 && ziffern(n) >= 5 && !/^20\d{6}$/.test(n) && !/^\d{1,2}\d{2}20\d{2}$/.test(n);
+  const inNeu = new Set<string>();
+  for (const m of `${neu.titel ?? ''}\n${String(neu.text ?? '').slice(0, 6000)}`.matchAll(NUMMER)) {
+    const n = nummerNorm(m[0]);
+    if (tauglich(n)) inNeu.add(n);
+  }
+  if (!inNeu.size) return [];
+  const grenze = new Date(jetzt.getTime() - 365 * 86_400_000).toISOString();
+  const alt = new Map(vorgaenge.filter((v) => ['erledigt', 'ruhend', 'abgelegt'].includes(v.status) && (v.aktualisiert ?? '') >= grenze)
+    .map((v) => [v.kennung, v]));
+  const treffer = new Map<string, { nummer: string; datum: string }>();
+  for (const e of Object.values(elemente)) {
+    const v = e.vorgang ? alt.get(e.vorgang) : undefined;
+    if (!v) continue;
+    const quellen = [...(e.bewertung?.fakten?.nummern ?? []).map(String), String(e.titel ?? '')];
+    for (const q of quellen) {
+      for (const m of q.matchAll(NUMMER)) {
+        const n = nummerNorm(m[0]);
+        if (tauglich(n) && inNeu.has(n)) {
+          const d = String(e.datum ?? '');
+          if (!treffer.has(v.kennung) || d > treffer.get(v.kennung)!.datum) treffer.set(v.kennung, { nummer: m[0], datum: d });
+        }
+      }
+    }
+  }
+  return [...treffer].sort((a, b) => b[1].datum.localeCompare(a[1].datum)).slice(0, 5).map(([k, t]) => {
+    const v = alt.get(k)!;
+    return `${v.kennung} | ${v.kurz ?? '–'} | ${v.titel} | ${v.objekt ?? '–'} | ${v.status} | gleiche Nummer ${t.nummer}`;
+  });
+}

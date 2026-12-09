@@ -93,8 +93,12 @@ export async function stelleSchritteSicher(): Promise<number> {
         AND (v.status = 'offen' OR v.vorschlag IN ('c','e'))   -- a/b/d: „wartet“ (z. B. auf Lastschrift) ist nichts freizugeben
         AND NOT (v.status = 'wartet' AND v.daten ? 'eigeneAntwort')   -- Owner hat selbst geantwortet (gesendet.ts)
         AND NOT EXISTS (SELECT 1 FROM sek_schritte s WHERE s.vorgang = v.id AND s.art = 'freigabe'
-                          AND (s.status IN ('offen','uebergeben','pruefen')
-                               OR (s.status = 'abgelehnt' AND s.updated_at >= v.updated_at)))`, [[...FREIGABE_ARTEN]]);
+                          AND (s.status IN ('offen','uebergeben')
+                               OR (s.status = 'abgelehnt' AND s.updated_at >= v.updated_at)))
+        /* „Ergebnis prüfen“ sperrt nur denselben Schritt. Hat cc einen Folgeschritt in die Akte geschrieben, wird er
+           freigebbar (Owner 09.12.2026: „nur Ruhen lassen und Erledigt — wieder keine Freigabemöglichkeit“). */
+        AND NOT EXISTS (SELECT 1 FROM sek_schritte s WHERE s.vorgang = v.id AND s.art = 'freigabe' AND s.status = 'pruefen'
+                          AND s.inhalt->>'naechsterSchritt' IS NOT DISTINCT FROM v.daten->>'naechsterSchritt')`, [[...FREIGABE_ARTEN]]);
   for (const r of rows) {
     const inhalt = freigabeInhalt(r.daten);
     await query(`INSERT INTO sek_schritte (vorgang, art, inhalt, inhalt_hash) VALUES ($1, 'freigabe', $2::jsonb, $3)`,
@@ -447,6 +451,11 @@ export async function freigeben(schluessel: string, schrittId: number, token: st
       [kennung, schrittId, `Auftrag an cc: ${name}`, JSON.stringify({ datei: name }), auftragNr, zeit]);
     const upd = await c.query(`UPDATE sek_schritte SET status = 'uebergeben', updated_at = now() WHERE id = $1 AND status = 'offen'`, [schrittId]);
     if (upd.rowCount !== 1) throw new AkteFehler(409, 'SCHRITT_NICHT_OFFEN', 'Schritt wurde parallel bearbeitet');
+    /* Wer den Folgeschritt freigibt, hat das vorige Ergebnis gesehen: zu prüfende Schritte davor sind damit erledigt. */
+    const alt = await c.query(`UPDATE sek_schritte SET status = 'erledigt', updated_at = now() WHERE vorgang = $1 AND status = 'pruefen' AND id < $2 RETURNING id`, [kennung, schrittId]);
+    if (alt.rowCount) await c.query(
+      `INSERT INTO sek_ereignisse (vorgang, schritt, art, kanal, akteur, text, daten, zeit) VALUES ($1,$2,'vermerk','dashboard',$3,$4,'{}'::jsonb,$5)`,
+      [kennung, alt.rows[0].id, s.actor, 'Ergebnis geprüft (mit Freigabe des Folgeschritts)', zeit]);
     v.status = 'freigegeben';
     v.aktualisiert = zeit;
     await c.query(`UPDATE sek_vorgaenge SET status = 'freigegeben', daten = $2::jsonb, updated_at = now() WHERE id = $1`, [kennung, JSON.stringify(v)]);

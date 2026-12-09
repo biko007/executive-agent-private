@@ -63,10 +63,11 @@ describe('Prompt-Cache', () => {
 });
 
 describe('Kosten', () => {
-  test('Cache-Lesen kostet ein Zehntel', () => {
-    expect(kostenUsd(1_000_000, 0)).toBe(3);
-    expect(kostenUsd(1_000_000, 0, 1_000_000, 0)).toBeCloseTo(0.3, 6);
-    expect(kostenUsd(1_000_000, 0, 0, 1_000_000)).toBeCloseTo(3.75, 6);
+  test('Listenpreis claude-sonnet-5-5 (seit 09.12.2026): 2 $ ein, Cache lesen 0,10 $, schreiben 2,50 $, aus 10 $', () => {
+    expect(kostenUsd(1_000_000, 0)).toBe(2);
+    expect(kostenUsd(1_000_000, 0, 1_000_000, 0)).toBeCloseTo(0.1, 6);
+    expect(kostenUsd(1_000_000, 0, 0, 1_000_000)).toBeCloseTo(2.5, 6);
+    expect(kostenUsd(0, 1_000_000)).toBe(10);
   });
 });
 

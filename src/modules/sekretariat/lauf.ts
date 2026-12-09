@@ -15,13 +15,13 @@
  *   laeufe.jsonl         Zähler je Stufe und Lauf (Statuskette)
  */
 
-import { vorgangPerNummer } from './nummern.js';
+import { kandidatenNachNummer, vorgangPerNummer } from './nummern.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { ladeJson } from '../neuheiten/bericht.js';
 import { vorfilter, zweitesNetz, type Element, type NetzTreffer } from './element.js';
-import { bewerteMitKi, kostenUsd, type Kontext, type KiClient } from './ki.js';
+import { bewerteMitKi, kostenUsd, SEK_MODELL, type Kontext, type KiClient } from './ki.js';
 import { VORSCHLAG_TEXT, type Bewertung, type Vorschlag } from './schema.js';
 import { vergibKurz } from './kurz.js';
 import { ladeStand, sichereStand, type Stand } from './speicher.js';
@@ -398,7 +398,7 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
     }
     let antwort;
     try {
-      antwort = await bewerteMitKi(e, kontext, d.ki);
+      antwort = await bewerteMitKi(e, kontext, d.ki, kandidatenNachNummer(e, s.vorgaenge, s.elemente));
     } catch (x: any) {
       antwort = { bewertung: null, fehler: String(x?.message ?? x).slice(0, 200), tokensEin: 0, tokensAus: 0, aufrufe: 1 };
     }
@@ -411,7 +411,7 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
     /* Laufzeit statt Wanduhr: dieselbe Uhr wie der Deckel in aufrufeLetzteStunde. */
     haenge(d, 'kosten', { zeit, kennung: e.kennung, aufrufe: antwort.aufrufe, tokensEin: antwort.tokensEin,
       tokensAus: antwort.tokensAus, cacheLesen: lesen, cacheSchreiben: schreiben,
-      kostenUsd: kostenUsd(antwort.tokensEin, antwort.tokensAus, lesen, schreiben), modell: 'claude-sonnet-4-6', deckel: d.deckelProStunde });
+      kostenUsd: kostenUsd(antwort.tokensEin, antwort.tokensAus, lesen, schreiben), modell: SEK_MODELL, deckel: d.deckelProStunde });
 
     if (!antwort.bewertung) {
       st.versuche = (st.versuche ?? 0) + 1;

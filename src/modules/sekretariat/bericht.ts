@@ -11,6 +11,7 @@
 
 import { zelle, datumKurz } from '../neuheiten/bericht.js';
 import { VORSCHLAG_TEXT } from './schema.js';
+import { SEK_MODELL } from './ki.js';
 import { anzeigeName } from './kurz.js';
 import { absenderZeile, bestimmeAbsender, brauchtEntwurf, entwurfZiel, hansDampfPostfach } from '../absender/index.js';
 import { vorgangsFrist, type ElementStand, type LaufErgebnis, type Vorgang } from './lauf.js';
@@ -91,7 +92,7 @@ export function stundenReportSekretariat(p: {
   }
   out.push('## Statuskette dieses Laufs', '',
     `erfasst ${z.erfasst} · vorgefiltert ${z.vorgefiltert} · KI bewertet ${z.bewertet} (nicht relevant ${z.abgelegtKi}, Vorschlag ${z.vorschlag}, Netz ${z.netzEinzeln}) · wartet ${z.wartet} · Fehler ${z.fehler}`,
-    '', `KI: ${p.ergebnis.tokensEin} Tokens ein${p.ergebnis.cacheLesen ? ` (davon ${p.ergebnis.cacheLesen} aus dem Cache)` : ''} / ${p.ergebnis.tokensAus} aus, ≈ ${p.ergebnis.kostenUsd.toFixed(2).replace('.', ',')} $ (claude-sonnet-4-6).`, '');
+    '', `KI: ${p.ergebnis.tokensEin} Tokens ein${p.ergebnis.cacheLesen ? ` (davon ${p.ergebnis.cacheLesen} aus dem Cache)` : ''} / ${p.ergebnis.tokensAus} aus, ≈ ${p.ergebnis.kostenUsd.toFixed(2).replace('.', ',')} $ (${SEK_MODELL}).`, '');
   if (p.ergebnis.alarm.length || p.hinweise.length) out.push('## Hinweis', '', ...[...p.ergebnis.alarm, ...p.hinweise].map((h) => `- ${h}`), '');
   out.push('Freigabe in Stufe 1: `Freigabe Vorgang <Kurzbezeichnung>` im Chat (mehrere durch Leerzeichen; die Kennung geht weiterhin) — cc führt den Schritt als Auftrag aus (Entwurf, Buchungs- oder Fristvorschlag; nie senden, nie löschen).',
     'Nicht relevant Bewertetes liegt mit Begründung in `artifacts/personal/sekretariat/nicht-relevant.jsonl`.', '');

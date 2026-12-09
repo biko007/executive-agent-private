@@ -25,7 +25,7 @@ import { log as auditLog } from '../../shared/audit/index.js';
 import { aendereVorgang, schreibeAbbild } from './speicher.js';
 import { jsonAus } from './belegautomatik.js';
 import { KURZFASSUNG_REGEL, kurzfassungKuerzen } from './schema.js';
-import type { KiClient } from './ki.js';
+import { kostenUsd, type KiClient } from './ki.js';
 import type { Vorgang } from './lauf.js';
 
 export interface Umsatz {
@@ -194,7 +194,7 @@ export async function neuerSchritt(v: Vorgang, tatsachen: string[], ersatz: { na
   if (ki) {
     try {
       const r = await ki(KI_SYSTEM, JSON.stringify({ titel: v.titel, naechsterSchritt: v.naechsterSchritt, wartetAuf: v.wartetAuf ?? null, tatsachen }));
-      kosten = (r.tokensEin * 3 + r.tokensAus * 15) / 1e6;
+      kosten = kostenUsd(r.tokensEin, r.tokensAus, r.cacheLesen, r.cacheSchreiben);
       const a = JSON.parse(jsonAus(r.text));
       if (typeof a?.naechsterSchritt === 'string' && a.naechsterSchritt.trim()) {
         neu = { naechsterSchritt: a.naechsterSchritt.trim().slice(0, 1500), kurzfassung: kurzfassungKuerzen(a.kurzfassung) || ersatz.kurzfassung };

@@ -2,7 +2,8 @@
  * sekretariat/ki — Kontext aus bikosoc, Prompt und Aufruf des Modells.
  *
  * Modell: der bereits konfigurierte Anbieter Anthropic mit ANTHROPIC_MODEL
- * (claude-sonnet-4-6, wie Reise-Anreicherung und Trading). Kein neuer Anbieter.
+ * (seit 09.12.2026 `SEK_MODELL` claude-sonnet-5-5 nach Vergleichstest an 61 Mails, Owner „ja, umstellen“;
+ * vorher claude-sonnet-4-6 wie Reise-Anreicherung und Trading). Kein neuer Anbieter.
  * Gesundheitspost erreicht diese Datei nie — der Vorfilter nimmt sie vorher
  * heraus, und `bewerteMitKi` prüft das noch einmal selbst.
  */
@@ -50,8 +51,11 @@ export type KiClient = (system: string | string[], nutzer: string) => Promise<{
 }>;
 
 /** Anthropic Messages API, wie in travel/enrichment.ts. */
-/** `maxTokens`: Modelle mit ständigem Denken (Opus 5.5, Aktenprüfung) brauchen mehr als 1500. */
-export function anthropicClient(apiKey: string, model = ANTHROPIC_MODEL, maxTokens = 1500): KiClient {
+/** Modell des Sekretariats (Owner 09.12.2026: Test 61 Mails — Zuordnung gleich, Objekt besser, 20 % billiger, halbe Zeit). */
+export const SEK_MODELL = 'claude-sonnet-5-5';
+
+/** `maxTokens`: Sonnet/Opus 5.x denken immer mit; 1500 reichte nur für Sonnet 4.6. */
+export function anthropicClient(apiKey: string, model = SEK_MODELL, maxTokens = 8000): KiClient {
   return async (system, nutzer) => {
     const res = await fetchWithTimeout('https://api.anthropic.com/v1/messages', {
       method: 'POST',
@@ -150,10 +154,14 @@ export function nutzerPrompt(e: Element): string {
 }
 
 /** Eine Neuheit bewerten. Ungültiges JSON → ein zweiter Versuch mit Hinweis. */
-export async function bewerteMitKi(e: Element, k: Kontext, client: KiClient): Promise<KiAntwort> {
+export async function bewerteMitKi(e: Element, k: Kontext, client: KiClient, kandidaten: string[] = []): Promise<KiAntwort> {
   if (gesundheitImText(e)) throw new Error('Gesundheitspost darf nicht an das Modell');
   const system = systemBloecke(k);
-  let nutzer = nutzerPrompt(e);
+  /* Erledigte/ruhende Vorgänge mit gleicher Nummer (nummern.ts) — in der Nutzernachricht, der Systemteil bleibt im Cache. */
+  const zusatz = kandidaten.length
+    ? `\n\n## Erledigte oder ruhende Vorgänge mit gleicher Nummer wie in dieser Post — Kennung | Kurzbezeichnung | Titel | Objekt | Status | Nummer\nGeht es um dieselbe Sache, diese Kennung als „bestehend“ wählen (der Vorgang wird dann wieder geöffnet); sonst ignorieren.\n${kandidaten.join('\n')}`
+    : '';
+  let nutzer = nutzerPrompt(e) + zusatz;
   let ein = 0; let aus = 0; let lesen = 0; let schreiben = 0; let letzterFehler = ''; let aufrufe = 0;
   for (let versuch = 0; versuch < 2; versuch++) {
     aufrufe++;
@@ -167,7 +175,7 @@ export async function bewerteMitKi(e: Element, k: Kontext, client: KiClient): Pr
       if (p.ok) return { bewertung: maskiereBewertung(p.wert), fehler: null, tokensEin: ein, tokensAus: aus, aufrufe, cacheLesen: lesen, cacheSchreiben: schreiben };
       letzterFehler = p.fehler.join('; ');
     } else if (!letzterFehler) letzterFehler = 'kein JSON in der Antwort';
-    nutzer = `${nutzerPrompt(e)}\n\nDeine letzte Antwort war ungültig (${letzterFehler}). Antworte nur mit gültigem JSON nach Schema.`;
+    nutzer = `${nutzerPrompt(e)}${zusatz}\n\nDeine letzte Antwort war ungültig (${letzterFehler}). Antworte nur mit gültigem JSON nach Schema.`;
   }
   return { bewertung: null, fehler: letzterFehler, tokensEin: ein, tokensAus: aus, aufrufe, cacheLesen: lesen, cacheSchreiben: schreiben };
 }
@@ -211,10 +219,10 @@ export function maskiereBewertung(b: Bewertung): Bewertung {
 }
 
 /**
- * Geschätzte Kosten (Listenpreis claude-sonnet-4-6: 3 $ / 15 $ je Mio. Tokens;
- * Cache lesen 0,30 $, Cache schreiben 3,75 $). `ein` enthält die Cache-Tokens.
+ * Geschätzte Kosten (Listenpreis claude-sonnet-5-5: 2 $ / 10 $ je Mio. Tokens;
+ * Cache lesen 0,10 $, Cache schreiben 2,50 $). `ein` enthält die Cache-Tokens.
  */
 export function kostenUsd(ein: number, aus: number, cacheLesen = 0, cacheSchreiben = 0): number {
   const normal = Math.max(0, ein - cacheLesen - cacheSchreiben);
-  return Math.round(((normal * 3 + cacheLesen * 0.3 + cacheSchreiben * 3.75 + aus * 15) / 1_000_000) * 10000) / 10000;
+  return Math.round(((normal * 2 + cacheLesen * 0.1 + cacheSchreiben * 2.5 + aus * 10) / 1_000_000) * 10000) / 10000;
 }
