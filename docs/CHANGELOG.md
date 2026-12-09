@@ -6,6 +6,18 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 
 
+## 09.12.2026 — Sekretariat: „Freigeben“ auch für Belege, Fakten, Fristen (Art a/b/d)
+
+Befund Owner (Starlink abc-raum, v-d578311d): Beim Buchungsvorschlag gab es nur „Ruhen lassen“ und „Erledigt“,
+kein „Ja, so buchen“. Ursache: Freigabeschritte entstanden nur für Art c (Pilot Antwortentwürfe 03.12.2026);
+„Erledigt“ führt den Schritt nicht aus.
+
+- `akte.ts`: `stelleSchritteSicher` legt Freigabeschritte für a–e an (`FREIGABE_ARTEN`); a/b/d nur bei Status `offen`, nicht `wartet`. Anweisung erzeugt ebenso einen Schritt.
+- `auftrag.ts`: Auftragstext je Art. a: ablegen und buchen wie vorgeschlagen, vorher Doppelbuchung prüfen; b: Fakten in bikosoc; d: Frist anlegen. Keine Mail, keine Zahlung. Owner-Hinweis mit „Entwurf/Mail/Antwort“ macht daraus einen Entwurfsauftrag.
+- `rueckmeldung.ts`: Report mit `status: ok` zu einem a/b/d-Auftrag schließt Schritt und Vorgang (Schritt 3); hinweis/aktion/fehler bleiben „Ergebnis prüfen“.
+- Dashboard: Vorschau nennt die Art („Beleg wird abgelegt und gebucht (cc)“) statt „Mailentwurf“. Nach „Freigabe bestätigen“ geht es zum nächsten Vorgang (08.12.2026).
+- Folge: offene a/b/d-Vorgänge stehen jetzt unter „Für Sie“ (Regel 03.12.2026: „Für Sie“ = jetzt freizugeben).
+
 ## 08.12.2026 — Hausverwaltung N24/MG24: Entwürfe aus data@
 
 - Eigene Antworten (`gesendet.ts`) jetzt auch aus Gesendet von `data@` und `rechnung@` (Stundenlauf); ein nicht lesbares Postfach hält die übrigen nicht auf.

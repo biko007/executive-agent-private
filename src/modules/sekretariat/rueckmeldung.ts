@@ -20,6 +20,7 @@ import { query, getClient } from '../../shared/db/index.js';
 import { log as auditLog } from '../../shared/audit/index.js';
 import { entwurfZiel, hansDampfPostfach } from '../absender/index.js';
 import { schreibeAbbild } from './speicher.js';
+import { ENTWURF_ARTEN } from './auftrag.js';
 import type { Vorgang } from './lauf.js';
 
 export interface ReportKopf {
@@ -158,6 +159,39 @@ export async function rueckmeldungen(o: RueckmeldungOptionen): Promise<{ ergebni
       } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
       await auditLog({ actor: 'system', module: 'sekretariat', action: 'vorgang.abschluss', entityType: 'vorgang', entityId: p.vorgang,
         after: { schritt: p.schritt, postfach, report: k.datei }, source: 'rueckmeldung' });
+      log(`[sekretariat] ${p.vorgang} abgeschlossen: ${verweis}`);
+    }
+  }
+  // 3. Ausführungsschritte (Art a/b/d, Owner 09.12.2026): kein Entwurf zu suchen — Report mit status ok schließt ab.
+  {
+    const { rows: fertig } = await query<{ schritt: number; vorgang: string; daten: ReportKopf; art: string }>(
+      `SELECT DISTINCT ON (e.schritt) e.schritt, e.vorgang, e.daten, v.vorschlag AS art
+         FROM sek_ereignisse e JOIN sek_schritte s ON s.id = e.schritt JOIN sek_vorgaenge v ON v.id = e.vorgang
+        WHERE e.art = 'ergebnis' AND s.status = 'pruefen' ORDER BY e.schritt, e.zeit DESC`);
+    for (const p of fertig) {
+      const k = p.daten ?? {} as ReportKopf;
+      if (ENTWURF_ARTEN.has(p.art) || k.betreff || k.status !== 'ok') continue;
+      const verweis = `cc-Report ${k.datei ?? ''}`.trim();
+      const c = await getClient();
+      try {
+        await c.query('BEGIN');
+        const upd = await c.query(`UPDATE sek_schritte SET status = 'erledigt', updated_at = now() WHERE id = $1 AND status = 'pruefen'`, [p.schritt]);
+        if (upd.rowCount === 1) {
+          const { rows } = await c.query('SELECT daten FROM sek_vorgaenge WHERE id = $1 FOR UPDATE', [p.vorgang]);
+          const v: Vorgang = rows[0].daten;
+          v.status = 'erledigt';
+          v.verweis = verweis;
+          v.aktualisiert = zeit;
+          await c.query(`UPDATE sek_vorgaenge SET status = 'erledigt', daten = $2::jsonb, updated_at = now() WHERE id = $1`, [p.vorgang, JSON.stringify(v)]);
+          await c.query(
+            `INSERT INTO sek_ereignisse (vorgang, schritt, art, kanal, akteur, text, daten, zeit) VALUES ($1,$2,'abschluss','system','sekretariat',$3,$4::jsonb,$5)`,
+            [p.vorgang, p.schritt, verweis, JSON.stringify({ report: k.datei ?? null, status: k.status }), zeit]);
+          abgeschlossen++;
+        }
+        await c.query('COMMIT');
+      } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
+      await auditLog({ actor: 'system', module: 'sekretariat', action: 'vorgang.abschluss', entityType: 'vorgang', entityId: p.vorgang,
+        after: { schritt: p.schritt, report: k.datei }, source: 'rueckmeldung' });
       log(`[sekretariat] ${p.vorgang} abgeschlossen: ${verweis}`);
     }
   }

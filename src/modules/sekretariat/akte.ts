@@ -26,7 +26,7 @@ import { canonicalHash } from '../../util/canonical.js';
 import { createApprovalPreview, validateApprovalToken } from '../../middleware/approval.js';
 import { VORSCHLAG_TEXT } from './schema.js';
 import { schreibeAbbild } from './speicher.js';
-import { auftragAbsender, auftragDateiname, auftragText } from './auftrag.js';
+import { auftragAbsender, auftragDateiname, auftragText, ENTWURF_ARTEN, FREIGABE_ARTEN } from './auftrag.js';
 import { bezuegeVon } from './bezug.js';
 import { vorgeschichte } from './chronik.js';
 import { bezugsschreiben } from './original.js';
@@ -80,7 +80,7 @@ async function findeVorgang(schluessel: string): Promise<{ v: Vorgang; updatedAt
 // ── Schritte bei Bedarf anlegen ─────────────────────────────────────────
 
 /**
- * Jeder offene oder wartende Vorgang mit Vorschlag c braucht einen Schritt
+ * Jeder offene oder wartende Vorgang mit Vorschlag a–e (FREIGABE_ARTEN, bis 09.12.2026 nur c) braucht einen Schritt
  * „freigabe“. Die Übernahme hat sie für den Bestand angelegt; neue Vorgänge
  * aus dem Stundenlauf bekommen ihn hier. Nach einer Ablehnung erst wieder,
  * wenn der Vorgang sich danach geändert hat (neue Post) — sonst wäre die
@@ -89,11 +89,12 @@ async function findeVorgang(schluessel: string): Promise<{ v: Vorgang; updatedAt
 export async function stelleSchritteSicher(): Promise<number> {
   const { rows } = await query<{ id: string; daten: Vorgang }>(
     `SELECT v.id, v.daten FROM sek_vorgaenge v
-      WHERE v.status IN ('offen','wartet') AND v.vorschlag = 'c'
+      WHERE v.status IN ('offen','wartet') AND v.vorschlag = ANY($1::text[])
+        AND (v.status = 'offen' OR v.vorschlag IN ('c','e'))   -- a/b/d: „wartet“ (z. B. auf Lastschrift) ist nichts freizugeben
         AND NOT (v.status = 'wartet' AND v.daten ? 'eigeneAntwort')   -- Owner hat selbst geantwortet (gesendet.ts)
         AND NOT EXISTS (SELECT 1 FROM sek_schritte s WHERE s.vorgang = v.id AND s.art = 'freigabe'
                           AND (s.status IN ('offen','uebergeben','pruefen')
-                               OR (s.status = 'abgelehnt' AND s.updated_at >= v.updated_at)))`);
+                               OR (s.status = 'abgelehnt' AND s.updated_at >= v.updated_at)))`, [[...FREIGABE_ARTEN]]);
   for (const r of rows) {
     const inhalt = freigabeInhalt(r.daten);
     await query(`INSERT INTO sek_schritte (vorgang, art, inhalt, inhalt_hash) VALUES ($1, 'freigabe', $2::jsonb, $3)`,
@@ -133,7 +134,7 @@ export function ansichtVon(status: string, vorschlag: string, schrittStatus: str
   if (schrittStatus === 'pruefen') return 'fuer-sie';               // Ergebnis prüfen ist Owner-Sache
   if (status === 'freigegeben' || schrittStatus === 'uebergeben') return 'in-arbeit';
   if (vorschlag === 'f') return 'kenntnis';
-  /* Owner 03.12.2026: „Für Sie“ nur, was jetzt freizugeben ist (Pilot: die Antwortentwürfe);
+  /* Owner 03.12.2026: „Für Sie“ nur, was jetzt freizugeben ist (seit 09.12.2026 Art a–e, vorher nur Antwortentwürfe);
      alle anderen offenen Vorgänge stehen unter „Weitere offen“. */
   if (schrittStatus === 'offen') return 'fuer-sie';
   return 'weitere';
@@ -310,7 +311,7 @@ export async function ereignis(schluessel: string, e: EreignisEingabe, akteur: s
       await c.query(`UPDATE sek_schritte SET status = 'erloschen', updated_at = now() WHERE vorgang = $1 AND status = 'offen'`, [v.kennung]);
     }
     /* Anweisung zu einem Antwortentwurf: neuer Freigabeschritt, falls keiner offen ist — die Anweisung geht in den Auftrag. */
-    if (e.art === 'anweisung' && v.vorschlag === 'c' && ['offen', 'wartet'].includes(v.status)) {
+    if (e.art === 'anweisung' && (FREIGABE_ARTEN as readonly string[]).includes(v.vorschlag) && ['offen', 'wartet'].includes(v.status)) {
       const { rows: offen } = await c.query(
         `SELECT 1 FROM sek_schritte WHERE vorgang = $1 AND art = 'freigabe' AND status IN ('offen','uebergeben','pruefen')`, [v.kennung]);
       if (!offen.length) {
@@ -438,7 +439,7 @@ export async function freigeben(schluessel: string, schrittId: number, token: st
     const hinweise = await ownerHinweise(kennung, c);
     await c.query(
       `INSERT INTO sek_ereignisse (vorgang, schritt, art, kanal, akteur, text, daten, zeit) VALUES ($1,$2,'freigabe','dashboard',$3,$4,$5::jsonb,$6)`,
-      [kennung, schrittId, s.actor, 'Antwortentwurf freigegeben', JSON.stringify({ inhalt: schritt.inhalt, inhalt_hash: schritt.inhalt_hash }), zeit]);
+      [kennung, schrittId, s.actor, ENTWURF_ARTEN.has(v.vorschlag) ? 'Antwortentwurf freigegeben' : 'Vorgeschlagenen Schritt freigegeben', JSON.stringify({ inhalt: schritt.inhalt, inhalt_hash: schritt.inhalt_hash }), zeit]);
     const name = auftragDateiname(jetzt, v.kurz || v.kennung);
     await c.query(
       `INSERT INTO sek_ereignisse (vorgang, schritt, art, kanal, akteur, text, daten, auftrag_nr, zeit) VALUES ($1,$2,'uebergabe','system','sekretariat',$3,$4::jsonb,$5,$6)`,

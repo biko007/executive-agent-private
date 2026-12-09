@@ -279,3 +279,44 @@ describe('Bereinigte Testdaten (08.12.2026)', () => {
     expect((await akte.liste({ ansicht: 'erledigt' })).vorgaenge.map((x) => x.kennung)).not.toContain('v-000000ff');
   });
 });
+
+describe('Freigabe für Belege (Art a, Owner 09.12.2026, Starlink abc-raum)', () => {
+  test('Art a bekommt „Freigeben“; Auftrag ohne Entwurf; Report status ok schließt den Vorgang', async () => {
+    await sp.aendereVorgang(u.zustand, 'v-0000000c', (x) => {
+      x.vorschlag = 'a';
+      x.naechsterSchritt = 'Beleg INV-1 (50,00 €) ablegen; Buchungsvorschlag: abc-raum, Internet, 50,00 €';
+    });
+    await akte.stelleSchritteSicher();
+    const id = await offenerSchritt('N24-Kenntnis-C');
+    const v = await akte.vorschau('N24-Kenntnis-C', id, owner);
+    expect(v.auftrag).toContain('ablegen und buchen');
+    expect(v.auftrag).not.toContain('NUR Entwurf');
+    expect(v.auftrag).not.toContain('betreff:');
+    const r = await akte.freigeben('N24-Kenntnis-C', id, v.token, v.body, owner, u);
+    expect((await akte.detail('N24-Kenntnis-C'))!.zeitleiste.some((z: any) => z.text === 'Vorgeschlagenen Schritt freigegeben')).toBe(true);
+
+    const { rueckmeldungen } = await import('../rueckmeldung.js');
+    const spec = path.join(wurzel, 'spec-a');
+    fs.mkdirSync(spec, { recursive: true });
+    fs.writeFileSync(path.join(spec, 'report-beleg-c-20261209-1000.md'),
+      `---\ntitel: Beleg abgelegt\nstatus: ok\nvorgang: v-0000000c\nauftrag: ${r.auftrag}\n---\n# Ergebnis\n`);
+    const e = await rueckmeldungen({ specDir: spec, zustand: u.zustand });
+    expect(e).toEqual({ ergebnisse: 1, abgeschlossen: 1 });
+    const d = await akte.detail('N24-Kenntnis-C');
+    expect(d!.vorgang.status).toBe('erledigt');
+    expect(d!.vorgang.verweis).toContain('report-beleg-c-20261209-1000.md');
+  });
+
+  test('Art a mit Status „wartet“ bekommt keinen Schritt', async () => {
+    /* E hat aus „Aufwecken“ (Art c) schon einen Schritt; der wird erst abgelehnt, damit nur Neues zählt. */
+    const alt = (await akte.detail('MG24-Ruhend-E'))!.schritte.find((s: any) => s.status === 'offen');
+    if (alt) await akte.ablehnen('MG24-Ruhend-E', alt.id, 'Testaufbau', owner, u);
+    await sp.aendereVorgang(u.zustand, 'v-0000000e', (x) => { x.vorschlag = 'a'; x.status = 'wartet'; });
+    await akte.stelleSchritteSicher();
+    const d = await akte.detail('MG24-Ruhend-E');
+    expect(d!.schritte.filter((s: any) => s.status === 'offen').length).toBe(0);
+    await sp.aendereVorgang(u.zustand, 'v-0000000e', (x) => { x.status = 'offen'; });   // Gegenprobe: offen → Schritt
+    await akte.stelleSchritteSicher();
+    expect((await akte.detail('MG24-Ruhend-E'))!.schritte.filter((s: any) => s.status === 'offen').length).toBe(1);
+  });
+});
