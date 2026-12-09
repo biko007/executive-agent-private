@@ -71,4 +71,9 @@ describe('Hilfen', () => {
     expect(r.naechsterSchritt).toContain('Zahlung erledigt: Abgang 4.860,00 € am 9.12.2026 (Daniela Sambale), Mietkonto');
     expect(r.kurzfassung).toBe('Beleg buchen: S28, Heizöl Sambale, 4.860,00 € brutto – bezahlt 09.12.');
   });
+  test('ohne KI: Teilsätze zum Zahlungseingang entfallen, Eingang heißt „eingegangen“', () => {
+    const r = schrittOhneKi({ naechsterSchritt: 'Beleg buchen.', kurzfassung: 'Beleg buchen: N24, Mieterlöse Rietzler, 1.789,00 € brutto, Zahlungseingang 07.12. prüfen' },
+      { umsatz: 1, datum: '2026-12-04', betrag: 1789, gegenueber: 'RF Maschinen', konto: 'Geschäftsgiro', gesehen: '' });
+    expect(r.kurzfassung).toBe('Beleg buchen: N24, Mieterlöse Rietzler, 1.789,00 € brutto – eingegangen 04.12.');
+  });
 });

@@ -110,15 +110,19 @@ export function zahlungText(z: Zahlung): string {
   return `${z.betrag < 0 ? 'Abgang' : 'Eingang'} ${euro(Math.abs(z.betrag))} am ${tagText(z.datum)}${z.gegenueber ? ` (${z.gegenueber})` : ''}, ${z.konto}`;
 }
 
-const ZAHLUNG_WORT = /überweis|ueberweis|zahl|lastschrift|abbuch|begleich|erstatt|gutschrift|eingang/i;
+const ZAHLUNG_WORT = /überweis|ueberweis|zahl|lastschrift|abbuch|begleich|erstatt|gutschrift|eingang|fällig|faellig/i;
 
-/** Feste Regel ohne KI: Sätze über das Zahlen entfallen, die Zahlung wird genannt. */
+/** Feste Regel ohne KI: Sätze und Teilsätze über das Zahlen entfallen, die Zahlung wird genannt. */
 export function schrittOhneKi(v: Pick<Vorgang, 'naechsterSchritt' | 'kurzfassung'>, z: Zahlung): { naechsterSchritt: string; kurzfassung: string } {
   const saetze = String(v.naechsterSchritt ?? '').split(/(?<=[.;])\s+/).filter((s) => !ZAHLUNG_WORT.test(s));
-  const k = String(v.kurzfassung ?? '').split(/\s+[–-]\s+/).filter((t, i) => i === 0 || !ZAHLUNG_WORT.test(t)).join(' – ');
+  /* Kurzfassung: Abschnitte („ – “) und darin Teilsätze („, “); der erste Teilsatz (die Handlung) bleibt immer. */
+  const k = String(v.kurzfassung ?? '').replace(/…$/, '').split(/\s+[–-]\s+/)
+    .map((abschnitt, i) => abschnitt.split(/,\s+/).filter((t, j) => (i === 0 && j === 0) || !ZAHLUNG_WORT.test(t)).join(', '))
+    .filter(Boolean).join(' – ').replace(/[.,;\s]+$/, '');
+  const wort = z.betrag > 0 ? 'eingegangen' : 'bezahlt';
   return {
     naechsterSchritt: [...saetze, `Zahlung erledigt: ${zahlungText(z)}.`].join(' ').trim(),
-    kurzfassung: kurzfassungKuerzen(`${k.replace(/[.\s]+$/, '')}${k ? ' – ' : ''}bezahlt ${tagKurz(z.datum)}`),
+    kurzfassung: kurzfassungKuerzen(`${k}${k ? ' – ' : ''}${wort} ${tagKurz(z.datum)}`),
   };
 }
 
@@ -126,7 +130,28 @@ export const KI_SYSTEM = `Ein Vorgang im Sekretariat eines Unternehmers hat eine
 Passe den nächsten Schritt an: Alles zum Zahlen, Überweisen oder Abwarten der Lastschrift entfällt; was sonst noch zu tun ist
 (z. B. Beleg ablegen und buchen), bleibt. Ist danach nichts mehr zu tun, setze "erledigt": true.
 "kurzfassung": ${KURZFASSUNG_REGEL}
+In der Kurzfassung: das Objekt aus dem Titel (z. B. S28, N24, abc-raum, privat) immer nennen; die Zahlung genau als
+„bezahlt TT.MM.“ (Abgang) bzw. „eingegangen TT.MM.“ (Eingang) am Ende — nie „gebucht“, das hieße Buchhaltung.
 Antworte nur mit JSON: {"naechsterSchritt": "...", "kurzfassung": "...", "erledigt": true|false}`;
+
+/** Nächster Schritt nach der Zahlung: KI, wenn vorhanden; sonst und bei Fehlern die feste Regel. */
+export async function neuerSchritt(v: Vorgang, z: Zahlung, ki: KiClient | undefined, log: (s: string) => void = () => {}) {
+  let neu = schrittOhneKi(v, z);
+  let erledigt = false;
+  let kosten = 0;
+  if (ki) {
+    try {
+      const r = await ki(KI_SYSTEM, JSON.stringify({ titel: v.titel, naechsterSchritt: v.naechsterSchritt, wartetAuf: v.wartetAuf ?? null, zahlung: zahlungText(z) }));
+      kosten = (r.tokensEin * 3 + r.tokensAus * 15) / 1e6;
+      const a = JSON.parse(jsonAus(r.text));
+      if (typeof a?.naechsterSchritt === 'string' && a.naechsterSchritt.trim()) {
+        neu = { naechsterSchritt: a.naechsterSchritt.trim().slice(0, 1500), kurzfassung: kurzfassungKuerzen(a.kurzfassung) || neu.kurzfassung };
+        erledigt = a.erledigt === true;
+      }
+    } catch (e: any) { log(`[sekretariat] Zahlungsabgleich KI ${v.kennung}: ${String(e?.message ?? e).slice(0, 120)} — feste Regel`); }
+  }
+  return { neu, erledigt, kosten };
+}
 
 export interface AbgleichOptionen { zustand: string; ki?: KiClient; jetzt?: Date; log?: (s: string) => void; /** nur zeigen, nichts schreiben, keine KI */ trocken?: boolean }
 export interface AbgleichTreffer { vorgang: string; kurz: string | null; zahlung: Zahlung; erledigt: boolean }
@@ -199,19 +224,8 @@ export async function zahlungsabgleich(o: AbgleichOptionen): Promise<{ geprueft:
     }
     const z: Zahlung = { umsatz: u.id, datum: u.datum, betrag: u.betrag, gegenueber: u.gegenueber, konto: u.konto, gesehen: jetzt.toISOString() };
 
-    let neu = schrittOhneKi(v, z);
-    let erledigt = false;
-    if (o.ki) {
-      try {
-        const r = await o.ki(KI_SYSTEM, JSON.stringify({ titel: v.titel, naechsterSchritt: v.naechsterSchritt, wartetAuf: v.wartetAuf ?? null, zahlung: zahlungText(z) }));
-        kostenUsd += (r.tokensEin * 3 + r.tokensAus * 15) / 1e6;
-        const a = JSON.parse(jsonAus(r.text));
-        if (typeof a?.naechsterSchritt === 'string' && a.naechsterSchritt.trim()) {
-          neu = { naechsterSchritt: a.naechsterSchritt.trim().slice(0, 1500), kurzfassung: kurzfassungKuerzen(a.kurzfassung) || neu.kurzfassung };
-          erledigt = a.erledigt === true;
-        }
-      } catch (e: any) { log(`[sekretariat] Zahlungsabgleich KI ${v.kennung}: ${String(e?.message ?? e).slice(0, 120)} — feste Regel`); }
-    }
+    const { neu, erledigt, kosten } = await neuerSchritt(v, z, o.ki, log);
+    kostenUsd += kosten;
     const zeit = jetzt.toISOString();
     await aendereVorgang(o.zustand, v.kennung, (x) => {
       x.zahlung = z;
