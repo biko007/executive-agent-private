@@ -54,6 +54,7 @@ import {
 import { fristAbgleich, type GesendeteMail } from '../src/modules/sekretariat/fristabgleich.js';
 import { eigeneAntworten } from '../src/modules/sekretariat/gesendet.js';
 import { zahlungsabgleich, buchungenNachziehen } from '../src/modules/sekretariat/zahlungsabgleich.js';
+import { aktenpruefung, pruefReport } from '../src/modules/sekretariat/aktenpruefung.js';
 import { fremdbuchungenAbgleichen, termineAbgleichen } from '../src/modules/sekretariat/rueckkanaele.js';
 import { graphKalenderApi, graphZugangAusEnv } from '../src/modules/reise-import/kalender-graph.js';
 import { stammAbgleich, bezuegeAbgleichen } from '../src/modules/sekretariat/bezug.js';
@@ -808,6 +809,29 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
           if (tk.gefunden) log(`sekretariat-termine: ${tk.gefunden} von ${tk.geprueft} Termin(en) im Kalender ≈ ${tk.kostenUsd} $`);
         }
       } catch (e: any) { warn(`neuheiten: Terminabgleich nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }
+      /* Aktenprüfung (Owner 09.12.2026): einmal täglich ab 05:00 Berlin, vor dem Morgenbriefing. Fehlerklassen
+         statt Einzelfunde — Doppel, Objekt ≠ Titel, überholter Schritt, liegengeblieben, Titel/fremde Belege (KI
+         claude-opus-5-5, nur Vorgänge mit neuen Belegen). Report nur bei Befunden. */
+      try {
+        const berlin = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Berlin', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hour12: false })
+          .format(jetzt); // „2026-12-10 05“
+        const [tag, stunde] = [berlin.slice(0, 10), Number(berlin.slice(11, 13))];
+        const marke = path.join(SEK_ZUSTAND, 'aktenpruefung-letzte.txt');
+        const letzte = fs.existsSync(marke) ? fs.readFileSync(marke, 'utf-8').trim() : '';
+        if (stunde >= 5 && letzte !== tag) {
+          const kiAn = sekEinstellungen().modus === 'ki' && env('ANTHROPIC_API_KEY');
+          const ap = await aktenpruefung({ zustand: SEK_ZUSTAND, jetzt, log,
+            ki: kiAn ? anthropicClient(env('ANTHROPIC_API_KEY'), 'claude-opus-5-5', 8000) : undefined,
+            schrittKi: kiAn ? anthropicClient(env('ANTHROPIC_API_KEY')) : null });
+          fs.writeFileSync(marke, tag, 'utf-8');
+          log(`sekretariat-aktenpruefung: ${ap.geprueft} geprüft, ${ap.befunde.length} Befund(e), ${ap.korrigiert} korrigiert ≈ ${ap.kostenUsd} $`);
+          const text = pruefReport(ap, tag);
+          if (text) {
+            /* Letzte Sperre wie beim Stundenreport: Mieternamen und Zugangsdaten raus. */
+            fs.writeFileSync(path.join(SPEC, `report-aktenpruefung-${tag.replace(/-/g, '')}-0500.md`), ohneMieter(text), 'utf-8');
+          }
+        }
+      } catch (e: any) { warn(`neuheiten: Aktenprüfung nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }
       if (sekEinstellungen().modus === 'ki' && env('ANTHROPIC_API_KEY')) {
         try {
           const ab = await erzeugeAbschluesse({ ki: anthropicClient(env('ANTHROPIC_API_KEY')), zustand: SEK_ZUSTAND, jetzt, log });

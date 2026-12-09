@@ -406,6 +406,12 @@ Owner-Befunde gefunden (Mailkonten 08.12., Zahlungen und Buchungen 09.12.); das 
 Schutz: Ohne Zahlungs-Tatsache bleibt eine verlangte Zahlung stehen (`zahlungBleibtOffen`). Zuordnung nur
 eindeutig; sonst geschieht nichts.
 
+**Aktenprüfung (Owner 09.12.2026):** Täglich ab 05:00 Berlin prüft `sekretariat/aktenpruefung.ts` alle offenen
+Vorgänge auf Fehlerklassen (Doppel, Objekt ≠ Titel, Schritt ≠ Tatsache, liegengeblieben, Titel falsch/zu eng,
+fremde Belege; Titel/Belege mit `claude-opus-5-5`). Selbst korrigiert: Titel (gleiches Kürzel, keine neuen Nummern)
+und überholte Schritte; alles andere Vermerk + Report `report-aktenpruefung-*`. Neue Fehlerklassen, die der Owner
+findet, kommen als Regel dorthin — nicht nur als Einzelkorrektur.
+
 **Absender A/B für jeden Entwurf (Owner-Freigabe 28.11.2026, 22:45):**
 Gilt für Sekretariat, Nachfass-Logik und alle Mailentwürfe von cc.
 

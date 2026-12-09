@@ -50,7 +50,8 @@ export type KiClient = (system: string | string[], nutzer: string) => Promise<{
 }>;
 
 /** Anthropic Messages API, wie in travel/enrichment.ts. */
-export function anthropicClient(apiKey: string, model = ANTHROPIC_MODEL): KiClient {
+/** `maxTokens`: Modelle mit ständigem Denken (Opus 5.5, Aktenprüfung) brauchen mehr als 1500. */
+export function anthropicClient(apiKey: string, model = ANTHROPIC_MODEL, maxTokens = 1500): KiClient {
   return async (system, nutzer) => {
     const res = await fetchWithTimeout('https://api.anthropic.com/v1/messages', {
       method: 'POST',
@@ -58,7 +59,7 @@ export function anthropicClient(apiKey: string, model = ANTHROPIC_MODEL): KiClie
       /* System-Prompt mit Prompt-Caching: Der Cache greift nur, wenn der Anfang
          Zeichen für Zeichen gleich bleibt. Deshalb Blöcke — fester Teil, Vorgänge
          vom Laufbeginn (je mit Cache-Grenze), dann das im Lauf Geänderte ohne. */
-      body: JSON.stringify({ model, max_tokens: 1500,
+      body: JSON.stringify({ model, max_tokens: maxTokens,
         system: systemBloeckeApi(system),
         messages: [{ role: 'user', content: nutzer }] }),
     }, 60_000);
@@ -66,7 +67,8 @@ export function anthropicClient(apiKey: string, model = ANTHROPIC_MODEL): KiClie
     const d: any = await res.json();
     const u = d?.usage ?? {};
     return {
-      text: String(d?.content?.[0]?.text ?? ''),
+      /* Erster Textblock — bei Modellen mit Denken steht davor ein thinking-Block. */
+      text: String((d?.content ?? []).find((b: any) => b?.type === 'text')?.text ?? ''),
       tokensEin: Number(u.input_tokens ?? 0) + Number(u.cache_creation_input_tokens ?? 0) + Number(u.cache_read_input_tokens ?? 0),
       tokensAus: Number(u.output_tokens ?? 0),
       cacheLesen: Number(u.cache_read_input_tokens ?? 0),
