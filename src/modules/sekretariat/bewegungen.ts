@@ -1,0 +1,118 @@
+/**
+ * sekretariat/bewegungen — Jede Geldbewegung gehört zu einem Vorgang oder ist ausdrücklich „ohne Vorgang“
+ * (Owner-Freigabe 10.12.2026, Punkt 2; Anlass: ESt Q4 52.578 € und it business 1.961,12 € liefen ohne Vorgang durch).
+ *
+ * Liste: Bewegungen über 100 € der letzten 30 Tage (aktive Konten des Owners, ohne Dubletten), die weder
+ *   - einem Vorgang zugeordnet sind (`zahlung.umsatz` am Vorgang),
+ *   - gebucht sind (bestätigter Buchungsvorschlag) noch einer Miete zugeordnet (rent_payment_links),
+ *   - noch ausdrücklich „ohne Vorgang“ markiert sind (Owner im Dashboard, mit Grund; Datei `ohne-vorgang.json`).
+ * Feste Regeln „ohne Vorgang“, sichtbar gezählt statt still weggelassen:
+ *   - Kartenausgleich: „2002 LSV-ZAHLUNG“/„2007 UEBERTRAG VON KONTO“ auf dem Kartenkonto (kreditkarte-csv.ts) —
+ *     keine Ausgabe, sonst doppelt gezählt (Kartenumsatz + Abbuchung der Abrechnung);
+ *   - Umbuchung zwischen eigenen Konten (Gegen-IBAN ist ein Konto in banking_accounts) — aus demselben Grund.
+ *
+ * Nur lesend gegenüber Bank und Buchhaltung; geschrieben wird nur die Markierungsdatei bzw. `zahlung` am Vorgang.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { query } from '../../shared/db/index.js';
+import { log as auditLog } from '../../shared/audit/index.js';
+import { aendereVorgang, schreibeAbbild } from './speicher.js';
+
+export const SCHWELLE_EUR = 100;
+export const FENSTER_TAGE = 30;
+export const KARTENAUSGLEICH = ['KARTENABRECHNUNG', 'UEBERTRAG'];
+
+export interface Bewegung {
+  id: number; datum: string; betrag: number; konto: string; gegenueber: string; zweck: string; ibanGegen: string; code: string;
+}
+export type Einordnung = 'offen' | 'vorgang' | 'gebucht' | 'miete' | 'markiert' | 'kartenausgleich' | 'eigene-konten';
+export interface OhneVorgangMarke { grund: string; von: string; zeit: string }
+
+/** Ordnet eine Bewegung ein (rein, getestet). Reihenfolge: Zuordnung vor Regel vor Markierung. */
+export function einordnen(b: Bewegung, z: { vorgang: Set<number>; gebucht: Set<number>; miete: Set<number>; markiert: Set<number>; eigeneIbans: Set<string> }): Einordnung {
+  if (z.vorgang.has(b.id)) return 'vorgang';
+  if (z.gebucht.has(b.id)) return 'gebucht';
+  if (z.miete.has(b.id)) return 'miete';
+  if (KARTENAUSGLEICH.includes(b.code)) return 'kartenausgleich';
+  if (b.ibanGegen && z.eigeneIbans.has(b.ibanGegen)) return 'eigene-konten';
+  if (z.markiert.has(b.id)) return 'markiert';
+  return 'offen';
+}
+
+const markenDatei = (zustand: string) => path.join(zustand, 'ohne-vorgang.json');
+export function leseMarken(zustand: string): Record<string, OhneVorgangMarke> {
+  try { return JSON.parse(fs.readFileSync(markenDatei(zustand), 'utf-8')); } catch { return {}; }
+}
+
+export interface BewegungsListe {
+  stand: string; schwelle: number; tage: number;
+  offen: (Bewegung & { tageAlt: number })[];
+  zaehler: Record<Einordnung, number>;
+  summeOffen: number;
+}
+
+export async function bewegungenOhneVorgang(zustand: string, jetzt = new Date()): Promise<BewegungsListe> {
+  const { rows } = await query<any>(
+    `SELECT t.id, t.booking_date, t.amount, a.display_name AS konto, coalesce(t.counterparty_name, '') AS g, coalesce(t.reference, '') AS z,
+            upper(replace(coalesce(t.counterparty_iban, ''), ' ', '')) AS iban, coalesce(t.transaction_code, '') AS code
+       FROM banking_transactions t JOIN banking_accounts a ON a.id = t.account_id
+      WHERE t.duplicate_of IS NULL AND abs(t.amount) > $1 AND a.status = 'active' AND coalesce(a.account_type, '') <> 'familie'
+        AND t.booking_date >= ($2::date - $3::int) ORDER BY t.booking_date DESC, t.id DESC`,
+    [SCHWELLE_EUR, jetzt.toISOString().slice(0, 10), FENSTER_TAGE]);
+  const ids = async (sql: string) => new Set((await query<{ id: string | null }>(sql)).rows.map((r) => Number(r.id)).filter((n) => Number.isFinite(n) && n > 0));
+  const z = {
+    vorgang: await ids(`SELECT daten->'zahlung'->>'umsatz' AS id FROM sek_vorgaenge WHERE daten ? 'zahlung'`),
+    gebucht: await ids(`SELECT transaction_id AS id FROM expense_booking_proposals WHERE status = 'bestaetigt' AND transaction_id IS NOT NULL`),
+    miete: await ids(`SELECT transaction_id AS id FROM rent_payment_links`),
+    markiert: new Set(Object.keys(leseMarken(zustand)).map(Number)),
+    eigeneIbans: new Set((await query<{ iban: string }>(`SELECT upper(replace(iban, ' ', '')) AS iban FROM banking_accounts`)).rows.map((r) => r.iban)),
+  };
+  const zaehler: Record<Einordnung, number> = { offen: 0, vorgang: 0, gebucht: 0, miete: 0, markiert: 0, kartenausgleich: 0, 'eigene-konten': 0 };
+  const offen: BewegungsListe['offen'] = [];
+  for (const r of rows) {
+    const datum = new Date(r.booking_date).toISOString().slice(0, 10);
+    const b: Bewegung = { id: Number(r.id), datum, betrag: Number(r.amount), konto: r.konto ?? '', gegenueber: r.g, zweck: String(r.z).slice(0, 140), ibanGegen: r.iban, code: r.code };
+    const e = einordnen(b, z);
+    zaehler[e]++;
+    if (e === 'offen') offen.push({ ...b, ibanGegen: b.ibanGegen ? `…${b.ibanGegen.slice(-4)}` : '', tageAlt: Math.round((jetzt.getTime() - new Date(`${datum}T12:00:00Z`).getTime()) / 86400000) });
+  }
+  return { stand: jetzt.toISOString(), schwelle: SCHWELLE_EUR, tage: FENSTER_TAGE, offen, zaehler,
+    summeOffen: Math.round(offen.reduce((a, b) => a + b.betrag, 0) * 100) / 100 };
+}
+
+export class BewegungFehler extends Error { constructor(public status: number, public code: string, msg: string) { super(msg); } }
+
+/**
+ * Owner-Entscheidung im Dashboard: einem Vorgang zuordnen (setzt `zahlung`, wenn der Vorgang noch keine hat)
+ * oder ausdrücklich „ohne Vorgang“ mit Grund. Audit je Entscheidung.
+ */
+export async function bewegungZuordnen(zustand: string, id: number, eingabe: { vorgang?: string; grund?: string }, actor: string, jetzt = new Date()) {
+  const { rows } = await query<any>(
+    `SELECT t.id, t.booking_date, t.amount, coalesce(t.counterparty_name, '') AS g, a.display_name AS konto
+       FROM banking_transactions t JOIN banking_accounts a ON a.id = t.account_id WHERE t.id = $1`, [id]);
+  if (!rows[0]) throw new BewegungFehler(404, 'BEWEGUNG_UNBEKANNT', 'Bewegung unbekannt');
+  const zeit = jetzt.toISOString();
+  if (eingabe.vorgang) {
+    const { rows: v } = await query<{ id: string }>(`SELECT id FROM sek_vorgaenge WHERE id = $1 OR kurz = $1`, [String(eingabe.vorgang).trim()]);
+    if (!v[0]) throw new BewegungFehler(404, 'VORGANG_UNBEKANNT', 'Vorgang unbekannt');
+    const r = rows[0];
+    const zahlung = { umsatz: id, datum: new Date(r.booking_date).toISOString().slice(0, 10), betrag: Number(r.amount), gegenueber: r.g, konto: r.konto ?? 'Konto', gesehen: zeit };
+    let schonBelegt = false;
+    await aendereVorgang(zustand, v[0].id, (x) => { if (x.zahlung) { schonBelegt = true; return false; } x.zahlung = zahlung; x.aktualisiert = zeit; });
+    if (schonBelegt) throw new BewegungFehler(409, 'ZAHLUNG_VORHANDEN', 'Der Vorgang hat schon eine Zahlung');
+    await query(`INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ($1,'vermerk','dashboard',$2,$3,$4::jsonb,$5)`,
+      [v[0].id, actor, `Bewegung zugeordnet: ${zahlung.datum} ${zahlung.betrag.toFixed(2).replace('.', ',')} € ${r.g}`.slice(0, 900), JSON.stringify({ umsatz: id }), zeit]);
+    await schreibeAbbild(zustand);
+    await auditLog({ actor, module: 'sekretariat', action: 'bewegung.vorgang', entityType: 'banking_transaction', entityId: String(id), after: { vorgang: v[0].id }, source: 'dashboard' });
+    return { ok: true, vorgang: v[0].id };
+  }
+  const grund = String(eingabe.grund ?? '').trim();
+  if (grund.length < 3) throw new BewegungFehler(400, 'GRUND_FEHLT', '„Ohne Vorgang“ braucht einen kurzen Grund');
+  const marken = leseMarken(zustand);
+  marken[String(id)] = { grund: grund.slice(0, 200), von: actor, zeit };
+  fs.mkdirSync(zustand, { recursive: true });
+  fs.writeFileSync(markenDatei(zustand), JSON.stringify(marken, null, 1));
+  await auditLog({ actor, module: 'sekretariat', action: 'bewegung.ohne-vorgang', entityType: 'banking_transaction', entityId: String(id), after: { grund }, source: 'dashboard' });
+  return { ok: true, ohneVorgang: true };
+}

@@ -14,6 +14,8 @@
  *   POST /api/sekretariat/vorgaenge/<k>/schritte/<id>/ablehnen   { grund }
  *   POST /api/sekretariat/vorgaenge/<k>/delegieren               { an: doris|matthias|thomas|null, benachrichtigen? }
  *   GET  /api/sekretariat/zahlungen                             Zahlungslauf: überweisen, abgebucht, Eingang, unklar, Konten
+ *   GET  /api/sekretariat/bewegungen                            Bewegungen > 100 € ohne Vorgang (Punkt 2, 10.12.2026)
+ *   POST /api/sekretariat/bewegungen/:id/zuordnen               { vorgang } oder { grund } = ohne Vorgang
  *   GET  /api/sekretariat/elemente/<id>/original                 Mailtext + Anhänge bzw. Dateiangabe (nur lesend)
  *   GET  /api/sekretariat/elemente/<id>/datei[?anhang=n]          Datei bzw. Anhang n als Bytes
  *
@@ -28,6 +30,7 @@ import { chronik, chronikMarkdown } from './chronik.js';
 import { abschlussSetzen } from './abschluss.js';
 import { autoBuchungen, rueckgaengig } from './belegautomatik.js';
 import { zahlungsliste } from './zahlungslauf.js';
+import { bewegungenOhneVorgang, bewegungZuordnen } from './bewegungen.js';
 import { originalAnsicht, originalDatei } from './original.js';
 import { delegieren, DELEGATION_SCHLUESSEL } from './delegation.js';
 import { log as auditLog } from '../../shared/audit/index.js';
@@ -138,6 +141,8 @@ export function registerSekretariatHttpRoutes(api: any) {
         if (methode === 'GET' && pfad === '/api/sekretariat/buchungen-auto') { json(res, 200, { buchungen: await autoBuchungen(60) }); return true; }
         /* Zahlungslauf (Owner 09.12.2026): zu leistende Zahlungen, nur lesend. */
         if (methode === 'GET' && pfad === '/api/sekretariat/zahlungen') { json(res, 200, await zahlungsliste()); return true; }
+        /* Punkt 2 (Owner 10.12.2026): Bewegungen > 100 € der letzten 30 Tage ohne Vorgang. */
+        if (methode === 'GET' && pfad === '/api/sekretariat/bewegungen') { json(res, 200, await bewegungenOhneVorgang(u.zustand)); return true; }
         const dm = pfad.match(new RegExp(`^/api/sekretariat/vorgaenge/${SCHLUESSEL}$`));
         if (methode === 'GET' && dm) {
           const d = await detail(dm[1]);
@@ -186,6 +191,13 @@ export function registerSekretariatHttpRoutes(api: any) {
         if (dgm) {
           const body = await leseKoerper(req);
           json(res, 200, await delegieren(dgm[1], { an: body?.an ?? null, benachrichtigen: !!body?.benachrichtigen }, actor, u.zustand));
+          return true;
+        }
+        /* Punkt 2: Bewegung einem Vorgang zuordnen oder ausdrücklich „ohne Vorgang“ (mit Grund). */
+        const bwm = pfad.match(/^\/api\/sekretariat\/bewegungen\/(\d{1,12})\/zuordnen$/);
+        if (bwm) {
+          const body = await leseKoerper(req);
+          json(res, 200, await bewegungZuordnen(u.zustand, Number(bwm[1]), { vorgang: body?.vorgang ? String(body.vorgang) : undefined, grund: body?.grund ? String(body.grund) : undefined }, actor));
           return true;
         }
         const em = pfad.match(new RegExp(`^/api/sekretariat/vorgaenge/${SCHLUESSEL}/ereignis$`));
