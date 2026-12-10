@@ -13,6 +13,7 @@ import { registerFamilieHttpRoutes, ladeFamilienUebersicht, familieMonatszeilen,
 /* Global Snow Monitor (Owner-Auftrag 30.11.2026): Routen, Boot-Migration, Einschub im Morgenbriefing. */
 import { registerSekretariatHttpRoutes } from "./src/modules/sekretariat/routes.js";
 import { zahlungsliste, zahlungsZeile, wochentagBerlin } from "./src/modules/sekretariat/zahlungslauf.js";
+import { quellenStand, quellenZeile } from "./src/modules/banking/quellen.js";
 import { registerSnowHttpRoutes, offeneBriefingZeile as snowBriefingZeile, markiereImMorgenbriefing as snowImMorgenbriefing } from "./src/modules/snow/index.js";
 import { registerReiseteilnehmerHttpRoutes } from "./src/modules/reiseteilnehmer/index.js";
 import { registerPECommands } from "./src/modules/pe/index.js";
@@ -2189,6 +2190,10 @@ export default function (api) {
         const zahlungenZeile = await zahlungsliste(now)
             .then((l) => zahlungsZeile(l, wochentagBerlin(now), 'https://app.bikobickel.de/dashboard/?tab=sekretariat&ansicht=zahlungen'))
             .catch(() => null);
+        /* Zahlungsquellen (Owner 10.12.2026, Punkt 3c): 14-Tage-Aufforderung für manuelle Quellen. Fehler → ohne Zeile. */
+        const quellenZeileText = await quellenStand(now)
+            .then((q) => quellenZeile(q.quellen, heuteBerlin, wochentagBerlin(now), 'https://app.bikobickel.de/dashboard/?tab=sekretariat&ansicht=zahlungen'))
+            .catch(() => null);
         const kurzZeilen = morgenKurzZeilen({
             datumKurz: datumKurzTag(kurzTag),
             zustellung: eintrag ? zustellText(eintrag) : undefined,
@@ -2224,6 +2229,7 @@ export default function (api) {
             ccLogin: kurzCcLogin(heuteBerlin),
             schnee: snow?.zeile ?? null,
             zahlungen: zahlungenZeile,
+            quellen: quellenZeileText,
         });
         api.logger.info(`[briefing] Kurzfassung Morgen: ${zeilenZahl(kurzZeilen)} Zeilen`);
         const diaetNeu = {
