@@ -27,6 +27,7 @@
  * Audit-Protokoll und lässt sich zurücknehmen (`rueckgaengig`: archiviert, löscht nicht).
  * Den Abschluss der NK-Abrechnung macht weiterhin der Owner.
  */
+import path from 'node:path';
 import { query, getClient } from '../../shared/db/index.js';
 import * as audit from '../../shared/audit/index.js';
 import { graphToken } from '../../shared/m365/index.js';
@@ -37,6 +38,7 @@ import { aendereVorgang } from './speicher.js';
 import { kostenUsd, type KiClient } from './ki.js';
 import { maskiere } from '../mail-register/relevanz.js';
 import type { ElementStand, Vorgang } from './lauf.js';
+import { vermerkeEigeneAblage, quickXorHash } from '../doc-register/eigene-ablage.js';
 
 /** Obergrenze je Rechnung (Owner-Plan 07.12.2026); darüber bleibt es eine Frage an den Owner. */
 export const AUTO_GRENZE = 10_000;
@@ -562,7 +564,7 @@ async function zurueckgenommeneBuchung(propertyId: number, betrag: number, datum
 export interface AblageZiel { siteId: string; driveId: string; siteName: string; driveName: string }
 
 /** Ziel der Ablage: dieselbe Bibliothek, in der der Objektordner schon liegt. */
-async function ablageZiel(ordner: string): Promise<AblageZiel | null> {
+export async function ablageZiel(ordner: string): Promise<AblageZiel | null> {
   const { rows } = await query<{ site_id: string; drive_id: string; site_name: string; drive_name: string }>(
     `SELECT site_id, drive_id, site_name, drive_name FROM sharepoint_files
       WHERE split_part(path, '/', 1) = $1 AND missing_since IS NULL LIMIT 1`, [ordner]);
@@ -594,7 +596,9 @@ export const graphHochladen: Hochladen = async (ziel, pfad, inhalt) => {
  * Legt den Beleg ab und liefert den SharePoint-Pfad. Liegt er schon in SharePoint, bleibt er, wo er ist.
  * Liegt eine Datei mit derselben Rechnungsnummer schon im Objektordner, wird nichts hochgeladen.
  */
-export async function ablegen(e: ElementStand, objekt: string, lieferant: string, nr: string, datum: string, hochladen: Hochladen): Promise<{ pfad: string | null; grund: string }> {
+export async function ablegen(e: ElementStand, objekt: string, lieferant: string, nr: string, datum: string, hochladen: Hochladen,
+  /** Eigene Ablage vermerken (Owner 10.12.2026) — sonst liest der Stundenlauf den Beleg als neue Post. */
+  vermerken?: (x: { id?: string; hash: string; pfad: string }) => void): Promise<{ pfad: string | null; grund: string }> {
   if (e.beleg.startsWith('sharepoint:')) return { pfad: e.beleg.slice('sharepoint:'.length).replace(/^\//, ''), grund: 'liegt bereits in SharePoint' };
   const ordner = OBJEKT_ORDNER[objekt];
   const { rows: da } = await query<{ path: string }>(
@@ -619,6 +623,9 @@ export async function ablegen(e: ElementStand, objekt: string, lieferant: string
   if (!ziel) return { pfad: null, grund: `Objektordner ${ordner} nicht im SharePoint-Index — Ablage offen` };
   const pfad = `${ordner}/2-Rechnungen/${ablageName(datum, objekt, lieferant, nr)}`;
   const item = await hochladen(ziel, pfad, datei.inhalt);
+  /* Vermerk direkt nach dem Hochladen, vor allem anderen: Scheitert danach etwas, ist die Datei
+     trotzdem als eigene erkannt. Ein Fehler beim Vermerken darf die Buchung nicht kippen. */
+  try { vermerken?.({ id: item.id, hash: quickXorHash(datei.inhalt), pfad }); } catch { /* nur Erkennung */ }
   await upsertSingleFileAfterUpload({
     name: pfad.split('/').pop()!, webUrl: item.webUrl, size: item.size ?? datei.inhalt.length,
     lastModifiedDateTime: item.lastModifiedDateTime ?? new Date().toISOString(),
@@ -756,6 +763,8 @@ export interface LaufErgebnis { geprueft: number; gebucht: number; bereits: numb
 export async function belegautomatik(o: {
   zustand: string; seit?: string; nurOffeneVorgaenge?: boolean; trocken?: boolean;
   hochladen?: Hochladen; log?: (s: string) => void;
+  /** Ordner des Dokumenten-Registers für die Vermerke eigener Ablagen; Vorgabe: neben `zustand`. */
+  dokZustand?: string;
   /** KI-Kostenart (Owner 07.12.2026); ohne: nur Regel und Historie. */
   ki?: KiZugang;
   /** Höchstzahl KI-Aufrufe (Vorgabe KI_JE_LAUF; Nachlauf: unbegrenzt). */
@@ -814,7 +823,12 @@ export async function belegautomatik(o: {
       if (p.ergebnis === 'buchen') {
         const b = p.buchung!;
         let ablage: { pfad: string | null; grund: string };
-        try { ablage = await ablegen(e, p.objekt!, b.lieferant, b.nr, b.datum, o.hochladen ?? graphHochladen); } catch (err: any) {
+        const dokZustand = o.dokZustand ?? path.join(path.dirname(o.zustand), 'doc-register');
+        const vermerken = (x: { id?: string; hash: string; pfad: string }) => vermerkeEigeneAblage(dokZustand, {
+          zeit: new Date().toISOString(), quelle: 'sharepoint', id: x.id, hash: x.hash, pfad: x.pfad,
+          vorgang: e.vorgang, durch: 'belegautomatik', anlass: `Rechnung ${b.nr}`,
+        });
+        try { ablage = await ablegen(e, p.objekt!, b.lieferant, b.nr, b.datum, o.hochladen ?? graphHochladen, o.trocken ? undefined : vermerken); } catch (err: any) {
           ablage = { pfad: null, grund: `Ablage fehlgeschlagen: ${String(err?.message ?? err).slice(0, 80)}` };
         }
         const gebucht = await buchen(p, ablage.pfad);

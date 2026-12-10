@@ -38,6 +38,7 @@ import {
 import { ladeDokRegeln, dokRegelnErgaenzen } from '../src/modules/doc-register/relevanz.js';
 import { dokLauf, dokZeile, ABLAGE, pdfErsteSeite, ladeDokRegister, type DokLaufErgebnis } from '../src/modules/doc-register/lauf.js';
 import { dokKennung } from '../src/modules/doc-register/relevanz.js';
+import { ladeEigeneAblagen } from '../src/modules/doc-register/eigene-ablage.js';
 import { erstelleMailboxZugang } from '../src/modules/mail-register/index.js';
 import { nurLesendGraph, dataText } from '../src/modules/mail-register/lesend.js';
 import { kurzId } from '../src/modules/mail-register/relevanz.js';
@@ -423,7 +424,8 @@ function dokNachzuegler(bekannt: (k: string) => boolean, jetzt: Date): Element[]
       try { d = JSON.parse(z); } catch { continue; }
       if (!d?.kennung || (d.erkanntIso ?? '') < grenze || bekannt(d.kennung) || raus.some((x) => x.kennung === d.kennung)) continue;
       raus.push({ typ: 'dokument', kennung: d.kennung, quelle: d.quelle, datum: d.geaendertIso ?? d.erkanntIso, titel: d.name ?? '',
-        von: String(d.pfad ?? '').slice(0, Math.max(0, String(d.pfad ?? '').lastIndexOf('/'))) || '/', pfad: d.pfad, text: '' });
+        von: String(d.pfad ?? '').slice(0, Math.max(0, String(d.pfad ?? '').lastIndexOf('/'))) || '/', pfad: d.pfad, text: '',
+        dateiId: d.id, hash: d.hash });
     }
   }
   return raus;
@@ -434,6 +436,7 @@ function dokElemente(dok: DokLaufErgebnis): Element[] {
     typ: 'dokument' as const, kennung: d.kennung, quelle: d.quelle, datum: d.geaendertIso, titel: d.name,
     von: d.pfad.slice(0, Math.max(0, d.pfad.lastIndexOf('/'))) || '/', pfad: d.pfad,
     text: (dok.texte[d.kennung] ?? '').slice(0, 6000), kopie: d.grund === 'Kopie aus anderer Ablage',
+    dateiId: d.id, hash: d.hash,
   }));
 }
 
@@ -720,6 +723,8 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
       deckelProStunde: nachlaufModus ? null : einst.deckelProStunde, jetzt, log,
       // PDF-Anhänge vor der Bewertung lesen (Owner 07.12.2026: „das geht nie ohne“).
       anhangLesen: (e) => pdfAnhaengeText(e as any),
+      /* Eigene Ablagen (Owner 10.12.2026) sind keine neue Post. */
+      eigeneAblagen: ladeEigeneAblagen(DOK_ZUSTAND),
       ...(vb ? { kostenDeckelUsd: VORBRIEFING_DECKEL_USD } : {}),
       bankVersicherer: /@([a-z0-9.-]*\.)?(ksk-tut\.de|vbsdn\.de|volksbank[a-z-]*\.de|vr-?bank[a-z-]*\.de|dzprivatbank\.com|comdirect\.de|revolut\.com|ubs\.com|gothaer\.(de|info)|allianz\.de|alte-leipziger\.de|standardlife\.de|ruv\.de|helvetia\.(de|ch)|pantaenius\.(de|com)|vohrer\.de|swisslife\.de|nuernberger\.de|debeka\.de|ergo\.de|axa\.de|hdi\.de)$/i,
     });

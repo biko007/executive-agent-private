@@ -28,6 +28,7 @@ import { ladeStand, sichereStand, type Stand } from './speicher.js';
 import { bestimmeAbsender, persoenlicheNamen, type Absender } from '../absender/index.js';
 import type { Regelwerk } from '../mail-register/relevanz.js';
 import type { DokRegeln } from '../doc-register/relevanz.js';
+import { findeEigeneAblage, type EigeneAblage } from '../doc-register/eigene-ablage.js';
 
 export type Status = 'erfasst' | 'abgelegt' | 'wartet' | 'fehler' | 'vorschlag' | 'netz';
 
@@ -159,6 +160,12 @@ export interface SekretariatDeps {
    * „wir müssen immer die PDF-Anhänge lesen, das geht nie ohne“). Im Stundenlauf `pdfAnhaengeText`.
    */
   anhangLesen?: (e: Element) => Promise<string>;
+  /**
+   * Vermerke eigener Ablagen (doc-register/eigene-ablage.ts, Owner 10.12.2026). Ein Dokument, das
+   * cc oder die Belegautomatik selbst abgelegt hat, ist keine neue Post: keine KI, kein neuer
+   * Vorgang, kein Wiederöffnen — nur Zuordnung zum vermerkten Vorgang.
+   */
+  eigeneAblagen?: EigeneAblage[];
 }
 
 export interface Zaehler {
@@ -334,6 +341,25 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
     z.erfasst++;
     const st = s.elemente[e.kennung];
     delete st.fehler;
+
+    /* Eigene Ablage (Befund 09.12.2026: 49 eigene Belege als neue Post, 9 neue Vorgänge, 4 wieder
+       geöffnet). Erkannt über Datei-ID oder Inhalts-Hash, nie über den Namen — SharePoint benennt im
+       Monatsstapel nach dem Hochladen um. Gezählt als vorgefiltert, damit die Statuskette stimmt. */
+    const eigenVermerk = e.typ === 'dokument' && d.eigeneAblagen?.length
+      ? findeEigeneAblage(d.eigeneAblagen, { quelle: e.quelle, id: e.dateiId, hash: e.hash }) : null;
+    if (eigenVermerk) {
+      const v = eigenVermerk.vorgang ? s.vorgaenge.find((x) => x.kennung === eigenVermerk.vorgang) : undefined;
+      if (v && !v.elemente.includes(e.kennung)) v.elemente.push(e.kennung);
+      Object.assign(st, { status: 'abgelegt', vorfilter: 'eigene Ablage', vorgang: v?.kennung, wartend: undefined,
+        begruendung: `Eigene Ablage (${eigenVermerk.durch}${eigenVermerk.anlass ? `, ${eigenVermerk.anlass}` : ''}) — keine neue Post`
+          + (v ? `, zu ${v.kurz ?? v.kennung}` : '') });
+      st.kette.abgelegt = zeit;
+      z.vorgefiltert++;
+      haenge(d, 'nichtRelevant', { zeit, kennung: e.kennung, titel: e.titel, von: e.von, grund: 'eigene Ablage', beleg: st.beleg });
+      log(`[sekretariat] ${e.kennung} eigene Ablage${v ? ` → ${v.kennung}` : ''} (${eigenVermerk.durch})`);
+      await sichere(d, s);
+      continue;
+    }
 
     const vf = vorfilter(e, d.regeln, d.dokRegeln);
     if (vf) {

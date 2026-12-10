@@ -37,6 +37,9 @@ export interface Element {
   /** Dokument: Pfad. */
   pfad?: string;
   kopie?: boolean;
+  /** Dokument: Datei-ID und Inhalts-Hash der Ablage (Register) — Erkennung eigener Ablagen (10.12.2026). */
+  dateiId?: string;
+  hash?: string;
 }
 
 /** Ergebnis des Vorfilters: Grund oder null (= geht zur KI). */

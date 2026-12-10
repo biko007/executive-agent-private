@@ -402,6 +402,12 @@ Owner-Befunde gefunden (Mailkonten 08.12., Zahlungen und Buchungen 09.12.); das 
 | Frist | Gesendete Mails (`fristabgleich.ts`) | teilweise (nur Mail-Bezug) |
 | Termin im Kalender eintragen | Kalender juergen.bickel@, nur lesend (`rueckkanaele.ts` `termineAbgleichen`) | ✓ seit 09.12.2026 |
 | cc-Auftrag | Report mit `auftrag:` (`rueckmeldung.ts`) | ✓ |
+| Beleg ablegen durch cc/Belegautomatik | Vermerk eigene Ablage (`doc-register/eigene-ablage.ts`) — Stundenlauf ordnet zu statt neue Post | ✓ seit 10.12.2026 |
+
+**Eigene Ablagen (Owner 10.12.2026):** cc legt Dateien in SharePoint oder Dropbox **nur** über
+`bun run scripts/eigene-ablage.ts --datei <lokal> --ziel "<SharePoint-Pfad>|dropbox:/<Pfad>" --vorgang v-… --anlass <report>`
+ab (überschreibt nie, vermerkt ID + Hash). Lag die Datei schon anders ab: `--vermerken`. Ohne Vermerk liest der
+Stundenlauf die eigene Ablage als neue Post (Befund 09.12.2026: 9 doppelte Vorgänge).
 
 Schutz: Ohne Zahlungs-Tatsache bleibt eine verlangte Zahlung stehen (`zahlungBleibtOffen`). Zuordnung nur
 eindeutig; sonst geschieht nichts.
