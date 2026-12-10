@@ -31,6 +31,8 @@ export interface Kopfblock {
   datei?: string;
   zeit?: string;
   warteschlange?: string;
+  /** Herkunft des Auftrags („Claude-Chat design“, „Dashboard-Freigabe“); fehlt = Terminal/Owner-Mail (10.12.2026). */
+  quelle?: string;
   /** true, wenn kein Kopfblock gefunden wurde und Vorgabewerte gelten. */
   fehlt?: boolean;
   /** Betreff des Entwurfs; Pflicht, wenn `aktion` „Entwurf … senden“ verlangt (07.11.2026, Vorschlag 4b). */
@@ -166,6 +168,7 @@ export function kopfblockLesen(markdown: string): Kopfblock | null {
     datei: felder.get('datei'),
     zeit: felder.get('zeit'),
     warteschlange: felder.get('warteschlange'),
+    quelle: felder.get('quelle') || undefined,
     betreff: felder.get('betreff') || undefined,
     absender: absenderNormal(felder.get('absender')),
   };
@@ -292,6 +295,7 @@ export function uebernahmeNachricht(k: Kopfblock): string {
 
   if (datei) zeilen.push(`📄 ${htmlEscape(datei)}`);
   if (!sagtMehr && !datei) zeilen.push('(ohne Titel)');
+  if (k.quelle) zeilen.push(`🔖 Quelle: ${htmlEscape(k.quelle)}`);
   const warte = k.warteschlange?.trim() || 'leer';
   zeilen.push(`🕐 ${htmlEscape(k.zeit || '')} · Warteschlange: ${htmlEscape(warte)}`);
   return zeilen.join('\n');
@@ -342,6 +346,7 @@ export function ergebnisNachricht(k: Kopfblock, dateiname: string): string {
   const fuss = [tests, `Rote Zone: ${k.roteZone ? 'ja' : 'nein'}`];
   if (k.dauerMin !== null) fuss.push(`${k.dauerMin} Min.`);
   zeilen.push(`⚙️ ${fuss.join(' · ')}`);
+  if (k.quelle) zeilen.push(`🔖 Quelle: ${htmlEscape(k.quelle)}`);
   if (betreffFehlt(k)) zeilen.push('⚠️ Kopfzeile „betreff:“ fehlt – Versandprüfung im Briefing nur über die Empfänger');
   if (k.absender) zeilen.push(`✉️ Entwurf · Absender: ${htmlEscape(k.absender)}`);
   else if (absenderFehlt(k)) zeilen.push('⚠️ Kopfzeile „absender:“ fehlt (A oder B)');

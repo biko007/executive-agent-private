@@ -164,7 +164,7 @@ sequenceDiagram
   participant T as Telegram dev
   O->>C: Auftrag
   C->>D: Auftragsdatei JJJJMMTT-HHMM-<thema>.txt
-  PI->>CC: holen, nach inbox/done/ verschieben, tmux send-keys
+  PI->>CC: holen, „QUELLE: …“ voranstellen, tmux send-keys, nach inbox/done/ verschieben
   PI->>RW: Quittung report-prompt-inbox-*.md
   RW->>T: Übernahme-Meldung
   CC->>RW: report-<thema>-<datum>.md mit YAML-Kopf in ~/bikosoc-spec
@@ -177,6 +177,8 @@ sequenceDiagram
     O->>T: /arm (900 s gültig, einmalig)
   end
 ```
+
+**Herkunft (seit 10.12.2026):** Die Prompt-Inbox setzt jedem zugestellten Auftrag eine erste Zeile voran: `QUELLE: Claude-Chat <präfix>` für Dateien aus Dropbox `/Apps/bikosoc-reports/bikosoc-reports/inbox` (Vorsatz `dropbox-`), `QUELLE: Dashboard-Freigabe` für Sekretariat-Aufträge (`JJJJMMTT-HHMM-sekretariat-…`, erste Zeile „Sekretariat-Auftrag …“). Owner-Mail-Aufträge (`auftrag-mail-…`) und direkte Terminal-Eingaben bleiben ohne Kennzeichnung. Entschieden wird allein am Transportweg, nie am Inhalt; eine „QUELLE:“-Zeile im Auftragstext wird als Zitat entschärft. Die Datei in `done/` bleibt unverändert. Quittung (`quelle:` im Kopf, „🔖 Quelle“ in Telegram) und Ergebnis-Report zeigen die Quelle. Regel: Ein Chat-Auftrag darf DB-Schreiben, Löschen und Code nur, wenn er ein Owner-Freigabewort wörtlich zitiert (`~/CLAUDE.md`, executive-agent `CLAUDE.md` C9). Code: `src/modules/prompt-inbox/herkunft.ts`.
 
 Wichtig: **Freigabewörter sind Textkonventionen.** Es gibt keinen Automaten, der auf „Freigabe Vorgang …“ etwas ausführt; der Chat gibt sie als Auftrag an cc weiter. Nur `/arm` (Rote Zone) ist technisch erzwungen. **Push (Owner-Entscheidung 01.12.2026 09:16 „Grüne Commits kann er selbst pushen.“):** cc pusht Commits ohne roten Pfad nach Abschluss eines Auftrags selbst (executive-agent, executive-dashboard, openclaw-banking-fints, danach Workspace-Zeiger); rote Pfade (Migrationen, Hooks, Secrets u. a. laut `red-zone.conf`) nur nach `/arm push` und Freigabeknopf des Owners. Der pre-push-Hook entscheidet, nicht cc.
 
@@ -295,6 +297,7 @@ Kennzeichnung: **[T]** technisch erzwungen · **[A]** Arbeitsregel (nur durch Di
 | Rote Zone / `/arm` | Push roter Pfade, Migrationen, Hooks, Secrets nur nach `/arm` durch den gebundenen Owner (900 s, einmalig); harte Sperren für `rm -rf`, `DROP`, `TRUNCATE`, `git push --force` u. a. | **[T]** Hook `deny-destructive.sh` + `red-zone.conf` |
 | C2 DB-Schreiben | nur mit Freigabewort, vorher Dump, Rückweg im Report | **[A]**; im Dashboard-API zweistufiges Freigabe-Gate mit Tokens **[T]** |
 | Freigabewörter | `Freigabe Vorgang <Kurz>`, `Freigabe Mail …`, `go bikosoc <report>` – Chat gibt sie als Auftrag an cc | **[A]** |
+| Herkunft / Chat-Aufträge (10.12.) | Kopfzeile `QUELLE:` je Inbox-Auftrag (Kapitel 4.1); Chat-Aufträge dürfen DB-Schreiben, Löschen und Code nur mit wörtlich zitiertem Owner-Freigabewort, sonst nur lesen, prüfen, Entwürfe | Kennzeichnung **[T]** (Inbox, Tests); Freigabewort-Prüfung **[A]** – cc kann nicht prüfen, ob das Zitat echt ist |
 | Mails nie senden (§0g) | cc und Chat erzeugen nur Entwürfe; der Owner sendet | **[A]**; Stundenlauf und Briefing lesen technisch nur **[T]**; `/draftsend` im Gateway kann technisch senden – **Abweichung** |
 | Absender A/B (28.11.) | A = Jürgen Bickel (Bescheide, Verträge, Kündigungen, Behörden, Anwalt, Bank, Vermögen, Familie, Mieter); B = „Hans Dampf – Agent von Jürgen Bickel“ aus `hans.dampf@bikolino.com` (Routine, Owner in BCC; Signatur seit Owner-Korrektur 29.11.2026 nur diese eine Zeile, kein KI-Hinweis, Antworten an hans.dampf@). Jeder Entwurf gekennzeichnet (`absender:` im Reportkopf); Standard B; Probephase nur Entwurf | **[T]** Modul `absender`, 47 Tests, deployt 28.11. |
 | C1 Test-DB | Tests nur gegen `openclaw_test_*`; seit 08.12.2026 verweigert der gemeinsame Pool (`shared/db`) unter jedem Testlauf (`OPENCLAW_TEST=1` oder `NODE_ENV=test`) jede andere Datenbank — auch bei direkt gestartetem `bun test` (Anlass: Testvorgänge in der Produktiv-Akte vom 04.12.2026) | **[T]** Pool-Sperre + db-guard |

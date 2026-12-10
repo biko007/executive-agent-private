@@ -88,6 +88,24 @@ describe('HTML', () => {
   });
 });
 
+describe('Quelle in Quittung und Ergebnis (10.12.2026)', () => {
+  test('Übernahme zeigt die Quelle', () => {
+    const k = kopfblockLesen('---\ntyp: uebernahme\ntitel: T\ndatei: x.txt\nquelle: Claude-Chat nk\nzeit: "11:26"\nstatus: ok\n---\n')!;
+    expect(k.quelle).toBe('Claude-Chat nk');
+    expect(uebernahmeNachricht(k)).toContain('🔖 Quelle: Claude-Chat nk');
+  });
+  test('Ergebnis zeigt die Quelle, ohne Feld keine Zeile', () => {
+    const mit = kopfblockLesen('---\ntitel: T\nstatus: ok\nquelle: Dashboard-Freigabe\n---\n')!;
+    expect(ergebnisNachricht(mit, 'report-t.md')).toContain('🔖 Quelle: Dashboard-Freigabe');
+    const ohne = kopfblockLesen('---\ntitel: T\nstatus: ok\n---\n')!;
+    expect(ergebnisNachricht(ohne, 'report-t.md')).not.toContain('Quelle');
+  });
+  test('NEGATIV: HTML in der Quelle wird maskiert', () => {
+    const k = kopfblockLesen('---\ntyp: uebernahme\ndatei: x.txt\nquelle: <b>x</b>\nstatus: ok\n---\n')!;
+    expect(uebernahmeNachricht(k)).toContain('&lt;b&gt;x&lt;/b&gt;');
+  });
+});
+
 describe('Nachricht 1: Aufgabe uebernommen', () => {
   const k = kopfblockLesen(
     '---\ntyp: uebernahme\ntitel: Pelletbestand MG24\n'

@@ -1,0 +1,69 @@
+/**
+ * Herkunft eines Inbox-Auftrags (Owner-Auftrag 10.12.2026).
+ *
+ * Die Prompt-Inbox setzt jedem zugestellten Auftrag eine Kopfzeile voran,
+ * damit Claude Code weiß, woher er kommt:
+ *
+ *   QUELLE: Claude-Chat <präfix>   Datei kam über Dropbox
+ *                                  /Apps/bikosoc-reports/bikosoc-reports/inbox
+ *                                  (Vorsatz `dropbox-` der Dropbox-Inbox)
+ *   QUELLE: Dashboard-Freigabe     Sekretariat-Auftrag aus dem Reiter
+ *                                  Sekretariat (`JJJJMMTT-HHMM-sekretariat-…`,
+ *                                  erste Zeile „Sekretariat-Auftrag <Kennung>")
+ *
+ * Ohne Kennzeichnung bleibt alles andere (Owner-Mail „Auftrag:“, sonstige
+ * lokale Dateien). Direkte Terminal-Eingaben laufen nicht durch die Inbox.
+ *
+ * Die Regel dazu steht in ~/CLAUDE.md („Herkunft von Aufträgen“):
+ * Chat-Aufträge dürfen DB-Schreiben, Löschen und Code nur mit wörtlich
+ * zitiertem Owner-Freigabewort.
+ *
+ * FÄLSCHUNGSSCHUTZ: Die Herkunft entscheidet allein der Transportweg
+ * (Dateiname), nie der Inhalt. Ein Chat-Auftrag mit „sekretariat“ im Namen
+ * bleibt Chat, weil der Vorsatz `dropbox-` zuerst geprüft wird. Steht im
+ * Auftragstext selbst eine Zeile „QUELLE: …“, wird sie als Zitat
+ * entschärft — maßgeblich ist nur die erste Zeile, die die Inbox setzt.
+ */
+import { routingPraefix } from './routing.js';
+
+export type Herkunft =
+  | { art: 'chat'; kennung: string }
+  | { art: 'dashboard' }
+  | null;
+
+/** Zeitstempel des Pollers vor dem Namen in done/ (für Namen aus done/). */
+const POLLER_STEMPEL = /^\d{4}-\d{2}-\d{2}T[\d-]+Z-/;
+
+export function herkunftAus(dateiname: string, text: string): Herkunft {
+  const name = dateiname.replace(POLLER_STEMPEL, '');
+  if (/^dropbox-/.test(name)) {
+    const praefix = routingPraefix(name);
+    const stamm = name
+      .replace(/^dropbox-(\d{8}-\d{6}-)?/, '')
+      .replace(/^\d{8}-\d{4}-/, '')
+      .replace(/\.txt$/i, '');
+    return { art: 'chat', kennung: (praefix ?? stamm) || 'unbekannt' };
+  }
+  if (/^\d{8}-\d{4}-sekretariat-[^/]+\.txt$/.test(name)
+      && /^Sekretariat-Auftrag\s+\S+/.test(text.replace(/^﻿/, ''))) {
+    return { art: 'dashboard' };
+  }
+  return null;
+}
+
+/** Klartext der Quelle für Kopfzeile, Quittung und Telegram. */
+export function quellenText(h: Herkunft): string | null {
+  if (!h) return null;
+  return h.art === 'chat' ? `Claude-Chat ${h.kennung}` : 'Dashboard-Freigabe';
+}
+
+/**
+ * Der Text, der in tmux eingetippt wird: Kopfzeile + Auftrag.
+ * Ohne Herkunft unverändert.
+ */
+export function mitQuelle(text: string, h: Herkunft): string {
+  const q = quellenText(h);
+  if (!q) return text;
+  const entschaerft = text.replace(/^([ \t]*)(QUELLE\s*:)/gim, '$1(im Auftragstext zitiert) $2');
+  return `QUELLE: ${q}\n${entschaerft}`;
+}
