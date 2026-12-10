@@ -16,6 +16,7 @@
  * Die gleichen Funktionen soll später das Sprachgespräch nutzen (Kanal
  * „gespraech“); deshalb liegt die Logik hier und nicht in routes.ts.
  */
+import { pruefePflichtdaten, bestaetigungPasst, type Pflichtfeld, type PflichtElement } from './pflichtdaten.js';
 import { ruhenBedingung, RuhenFehler, type RuhenBedingung } from './ruhen.js';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -401,7 +402,11 @@ export async function vorschau(schluessel: string, schrittId: number, s: Sitzung
     throw err;
   } finally { c.release(); }
 
-  const body = { schritt: schrittId, inhalt_hash: schritt.inhalt_hash as string };
+  /* Punkt 4 (Owner 10.12.2026): Pflichtdaten. Fehlen welche, gehören sie in den freigegebenen Inhalt (Token bindet den Body);
+     das Dashboard verlangt dafür eine ausdrückliche Bestätigung. */
+  const pflicht = pruefePflichtdaten(v, await elementeZumVorgang(kennung));
+  const body: { schritt: number; inhalt_hash: string; pflicht_fehlt?: Pflichtfeld[] } = { schritt: schrittId, inhalt_hash: schritt.inhalt_hash as string };
+  if (pflicht.fehlt.length) body.pflicht_fehlt = pflicht.fehlt;
   const p = await createApprovalPreview({
     sessionId: s.sessionId, actor: s.actor, method: 'POST', endpointKey: ENDPOINT_FREIGABE, body,
     entityVersions: {
@@ -417,7 +422,12 @@ export async function vorschau(schluessel: string, schrittId: number, s: Sitzung
   });
   return { token: p.token, expires_at: p.expires_at, body, inhalt: schritt.inhalt, auftrag: auftragVorschau,
     kurzfassung: v.kurzfassung ?? null, entwurf: /NUR Entwurf/.test(auftragVorschau),
-    hinweise, absender: auftragAbsender(v.absender as 'A' | 'B' | undefined, hinweise) };
+    hinweise, absender: auftragAbsender(v.absender as 'A' | 'B' | undefined, hinweise), pflicht };
+}
+
+async function elementeZumVorgang(kennung: string, c: { query: (s: string, p?: unknown[]) => Promise<{ rows: any[] }> } = { query }): Promise<PflichtElement[]> {
+  const { rows } = await c.query(`SELECT daten FROM sek_elemente WHERE vorgang = $1`, [kennung]);
+  return rows.map((r) => r.daten as PflichtElement);
 }
 
 async function ownerHinweise(kennung: string, c: { query: (s: string, p?: unknown[]) => Promise<{ rows: any[] }> } = { query }) {
@@ -434,7 +444,7 @@ async function ownerHinweise(kennung: string, c: { query: (s: string, p?: unknow
  */
 export async function freigeben(schluessel: string, schrittId: number, token: string, body: unknown, s: Sitzung, u: Umgebung) {
   if (!token) throw new AkteFehler(403, 'APPROVAL_REQUIRED', 'Freigabe-Kennung fehlt — erst Vorschau');
-  const b = body as { schritt?: unknown; inhalt_hash?: unknown };
+  const b = body as { schritt?: unknown; inhalt_hash?: unknown; pflicht_fehlt?: unknown };
   if (Number(b?.schritt) !== schrittId || typeof b?.inhalt_hash !== 'string') throw new AkteFehler(400, 'BODY_UNGUELTIG', 'schritt/inhalt_hash fehlen');
   const f = await findeVorgang(schluessel);
   if (!f) throw new AkteFehler(404, 'VORGANG_UNBEKANNT', 'Vorgang unbekannt');
@@ -447,6 +457,7 @@ export async function freigeben(schluessel: string, schrittId: number, token: st
   let datei: string | null = null;
   let auftragNr = '';
   let v: Vorgang;
+  let pflichtFehlt: Pflichtfeld[] = [];
   try {
     await c.query('BEGIN');
     const pruefung = await validateApprovalToken(token, s.sessionId, s.actor, 'POST', ENDPOINT_FREIGABE, body, c);
@@ -456,12 +467,19 @@ export async function freigeben(schluessel: string, schrittId: number, token: st
     if (schritt.inhalt_hash !== b.inhalt_hash) throw new AkteFehler(409, 'BODY_CHANGED', 'Inhalt hat sich seit der Vorschau geändert');
     const { rows } = await c.query('SELECT daten FROM sek_vorgaenge WHERE id = $1 FOR UPDATE', [kennung]);
     v = rows[0].daten;
+    /* Punkt 4: fehlen Pflichtdaten, muss die Freigabe genau diese Lücken bestätigt haben (sonst neue Vorschau). */
+    const pflicht = pruefePflichtdaten(v, await elementeZumVorgang(kennung, c));
+    if (!bestaetigungPasst(pflicht.fehlt, b.pflicht_fehlt)) {
+      throw new AkteFehler(409, 'PFLICHTDATEN_FEHLEN', `Freigabe gesperrt: ${pflicht.gruende.join('; ')}. Bitte Vorschau neu öffnen und ausdrücklich bestätigen.`);
+    }
+    pflichtFehlt = pflicht.fehlt;
 
     auftragNr = `${v.kurz || v.kennung}-s${schrittId}-${token.slice(0, 8)}`;
     const hinweise = await ownerHinweise(kennung, c);
     await c.query(
       `INSERT INTO sek_ereignisse (vorgang, schritt, art, kanal, akteur, text, daten, zeit) VALUES ($1,$2,'freigabe','dashboard',$3,$4,$5::jsonb,$6)`,
-      [kennung, schrittId, s.actor, ENTWURF_ARTEN.has(v.vorschlag) ? 'Antwortentwurf freigegeben' : 'Vorgeschlagenen Schritt freigegeben', JSON.stringify({ inhalt: schritt.inhalt, inhalt_hash: schritt.inhalt_hash }), zeit]);
+      [kennung, schrittId, s.actor, `${ENTWURF_ARTEN.has(v.vorschlag) ? 'Antwortentwurf freigegeben' : 'Vorgeschlagenen Schritt freigegeben'}${pflichtFehlt.length ? ` – trotz fehlender Pflichtdaten (${pflichtFehlt.join(', ')}), ausdrücklich bestätigt` : ''}`,
+        JSON.stringify({ inhalt: schritt.inhalt, inhalt_hash: schritt.inhalt_hash, pflichtFehlt }), zeit]);
     const name = auftragDateiname(jetzt, v.kurz || v.kennung);
     await c.query(
       `INSERT INTO sek_ereignisse (vorgang, schritt, art, kanal, akteur, text, daten, auftrag_nr, zeit) VALUES ($1,$2,'uebergabe','system','sekretariat',$3,$4::jsonb,$5,$6)`,
@@ -492,7 +510,7 @@ export async function freigeben(schluessel: string, schrittId: number, token: st
   } finally { c.release(); }
 
   await auditLog({ actor: s.actor, module: 'sekretariat', action: 'vorgang.freigabe', entityType: 'vorgang', entityId: kennung,
-    after: { schritt: schrittId, auftrag: auftragNr, datei: path.basename(datei!) }, source: 'dashboard' });
+    after: { schritt: schrittId, auftrag: auftragNr, datei: path.basename(datei!), pflichtFehlt }, source: 'dashboard' });
   await schreibeAbbild(u.zustand);
   return { ok: true, auftrag: auftragNr, datei: path.basename(datei!) };
 }

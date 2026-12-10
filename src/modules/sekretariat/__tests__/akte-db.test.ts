@@ -295,8 +295,12 @@ describe('Freigabe für Belege (Art a, Owner 09.12.2026, Starlink abc-raum)', ()
     expect(v.auftrag).toContain('ablegen und buchen');
     expect(v.auftrag).not.toContain('NUR Entwurf');
     expect(v.auftrag).not.toContain('betreff:');
+    /* Punkt 4 (Owner 10.12.2026): Beleg ohne Gegenkonto → Vorschau nennt den Grund, Body trägt die Lücke (Bestätigung). */
+    expect(v.pflicht).toMatchObject({ gilt: true });
+    expect(v.pflicht.fehlt).toContain('gegenkonto');
+    expect((v.body as any).pflicht_fehlt).toEqual(v.pflicht.fehlt);
     const r = await akte.freigeben('N24-Kenntnis-C', id, v.token, v.body, owner, u);
-    expect((await akte.detail('N24-Kenntnis-C'))!.zeitleiste.some((z: any) => z.text === 'Vorgeschlagenen Schritt freigegeben')).toBe(true);
+    expect((await akte.detail('N24-Kenntnis-C'))!.zeitleiste.some((z: any) => String(z.text).startsWith('Vorgeschlagenen Schritt freigegeben – trotz fehlender Pflichtdaten'))).toBe(true);
 
     const { rueckmeldungen } = await import('../rueckmeldung.js');
     const spec = path.join(wurzel, 'spec-a');
