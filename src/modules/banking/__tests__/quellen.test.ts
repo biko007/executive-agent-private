@@ -161,3 +161,19 @@ describe('Bankordner-Lauf PayPal/Revolut (Owner-Lieferung 10.12.2026)', () => {
     expect(st.quellen.find((x) => x.kennung === 'revolut')!).toMatchObject({ status: 'ok', abgedecktBis: '2026-12-05' });
   });
 });
+
+test('„Format unbekannt“ wird neu geprüft, sobald ein Importer passt; unverändert unbekannt erzeugt keinen neuen Vermerk', async () => {
+  const { PP_DATEI } = await import('./fremd-csv-beispiele.js');
+  const eigene = fs.mkdtempSync(path.join(os.tmpdir(), 'bank-quellen-2-'));
+  const name = 'X-CSR-20260101000000-20261210195959-1.CSV';
+  fs.writeFileSync(path.join(eigene, 'importe.json'), JSON.stringify([{ datei: `/Austausch/privat/Bank/${name}`, groesse: Buffer.byteLength(PP_DATEI), geaendert: '2026-12-10T20:52:09Z',
+    sha256: 'x', quelle: null, zeit: '2026-12-10T21:07:10Z', status: 'format-unbekannt' }]));
+  const dateien: Record<string, string> = { [name]: PP_DATEI.replace(/T(\d)"/g, 'U$1"'), 'fremd.csv': 'a;b\n' };
+  const o = { async listFolder() { return Object.entries(dateien).map(([n, d]) => ({ tag: 'file', name: n, pathDisplay: `/Austausch/privat/Bank/${n}`, size: Buffer.byteLength(d), serverModified: n === name ? '2026-12-10T20:52:09Z' : '2026-12-10T20:00:00Z' })); },
+    async downloadFile(p: string) { return Buffer.from(dateien[path.basename(p)], 'utf-8'); } };
+  const r = await q.bankOrdnerLauf({ adapter: o, ablage: eigene });
+  expect(r.neu.map((x) => `${x.quelle}:${x.status}`).sort()).toEqual(['null:format-unbekannt', 'paypal:importiert']);
+  const r2 = await q.bankOrdnerLauf({ adapter: o, ablage: eigene });
+  expect(r2.neu).toHaveLength(0);
+  fs.rmSync(eigene, { recursive: true, force: true });
+});

@@ -62,6 +62,7 @@ export const QUELLEN: QuelleDef[] = [
 ];
 
 export type ImportStatus = 'importiert' | 'bereits-importiert' | 'format-unbekannt' | 'kein-umsatz' | 'fehler';
+const FERTIG: ImportStatus[] = ['importiert', 'bereits-importiert', 'kein-umsatz'];
 export interface JournalEintrag {
   datei: string; groesse: number; geaendert: string; sha256: string; quelle: string | null; zeit: string;
   status: ImportStatus; gelesen?: number; neu?: number; vorhanden?: number; meldung?: string;
@@ -132,7 +133,8 @@ export async function quellenStand(jetzt = new Date(), ablage = QUELLEN_ABLAGE):
     if (geliefert && (!letzter || geliefert > letzter)) letzter = geliefert;
     /* Ungelesene Dateien nach dem letzten erfolgreichen Import (neues Format, noch kein Importer). */
     const letzterErfolg = eigene.filter((j) => j.status === 'importiert' || j.status === 'bereits-importiert').map((j) => j.zeit).sort().pop() ?? '';
-    const ohne = eigene.filter((j) => j.status === 'format-unbekannt' && j.zeit > letzterErfolg).map((j) => j.datei);
+    const ohne = eigene.filter((j) => j.status === 'format-unbekannt' && j.zeit > letzterErfolg
+      && !journal.some((k) => k.datei === j.datei && FERTIG.includes(k.status) && k.zeit > j.zeit)).map((j) => j.datei);
     quellen.push(bewerte(def, letzter, bis, ohne, heute));
   }
   return { stand: jetzt.toISOString(), ordner: BANK_ORDNER, quellen, journal: journal.slice(-20) };
@@ -180,7 +182,11 @@ export async function bankOrdnerLauf(o: { adapter: OrdnerAdapter; jetzt?: Date; 
   const neu: JournalEintrag[] = [];
   for (const e of eintraege) {
     const geaendert = e.serverModified ?? '';
-    if (journal.some((j) => j.datei === e.pathDisplay && j.groesse === e.size && j.geaendert === geaendert)) continue;
+    /* Fertige Vermerke überspringen. „Format unbekannt“ und „Fehler“ werden erneut geprüft — ein neuer Importer
+       (Befund 10.12.2026: PayPal/Revolut lagen vor dem Importer im Ordner) soll sie ohne Handgriff übernehmen. */
+    const gleich = journal.filter((j) => j.datei === e.pathDisplay && j.groesse === e.size && j.geaendert === geaendert);
+    if (gleich.some((j) => FERTIG.includes(j.status))) continue;
+    const vorherStatus = gleich.length ? gleich[gleich.length - 1].status : null;
     let roh: Buffer;
     try { roh = await o.adapter.downloadFile(e.pathDisplay); }
     catch (err: any) { o.log?.(`bankordner: ${e.name} nicht ladbar: ${String(err?.message ?? err).slice(0, 120)}`); continue; }
@@ -212,6 +218,7 @@ export async function bankOrdnerLauf(o: { adapter: OrdnerAdapter; jetzt?: Date; 
     } catch (err: any) {
       eintrag = { ...basis, quelle: null, status: 'fehler', meldung: String(err?.message ?? err).slice(0, 200) };
     }
+    if (vorherStatus === eintrag.status) continue; // unverändert unbekannt/fehlerhaft: kein neuer Vermerk je Stunde
     journal.push(eintrag);
     neu.push(eintrag);
     schreibeJournal(ablage, journal);
