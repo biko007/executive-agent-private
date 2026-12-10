@@ -164,6 +164,12 @@ Gate-Skripten sind REVIEW-pflichtig. Pflicht-Tests dürfen NIEMALS gelöscht ode
 
 ---
 
+**Timer laufen aus dem ausgerollten Stand (Owner 10.12.2026, Punkt 6):** Sieben Timer starten über `scripts/aus-deploy.sh`
+aus LAST_GOOD (eigener Arbeitsbaum `~/.openclaw/deployed/executive-agent`). Änderungen in der Arbeitskopie wirken dort erst nach
+`scripts/deploy.sh` — nie den Arbeitsbaum von Hand ändern (Abbruch, Exit 3). Inbox-Timer (C7) noch aus der Arbeitskopie.
+
+---
+
 ## §5 Auftrags-Klassen + Plan Mode
 
 ### AUTO

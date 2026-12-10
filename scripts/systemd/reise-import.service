@@ -5,5 +5,6 @@ Documentation=file:///home/biko/bikosoc-spec/report-reise-import-austausch-20261
 [Service]
 Type=oneshot
 WorkingDirectory=%h/.openclaw/workspace/.openclaw/extensions/executive-agent
-ExecStart=/home/biko/.bun/bin/bun scripts/reise-import.ts
+# Punkt 6 (Owner 10.12.2026): nur der zuletzt grün ausgerollte Stand, nie die Arbeitskopie (scripts/aus-deploy.sh)
+ExecStart=/bin/bash %h/.openclaw/workspace/.openclaw/extensions/executive-agent/scripts/aus-deploy.sh /home/biko/.bun/bin/bun scripts/reise-import.ts
 EnvironmentFile=-%h/.config/openclaw/env

@@ -6,7 +6,8 @@ Documentation=file:///home/biko/bikosoc-spec/report-paket-briefing-kalender-volk
 Type=oneshot
 WorkingDirectory=%h/.openclaw/workspace/.openclaw/extensions/executive-agent
 # Seit 15.11.2026 nach Ortszeit-Zeitplan: ohne fälligen Plan-Eintrag endet der Lauf sofort.
-ExecStart=/home/biko/.bun/bin/bun scripts/neuheiten-stunde.ts --vorbriefing --nach-plan
+# Punkt 6 (Owner 10.12.2026): nur der zuletzt grün ausgerollte Stand, nie die Arbeitskopie (scripts/aus-deploy.sh)
+ExecStart=/bin/bash %h/.openclaw/workspace/.openclaw/extensions/executive-agent/scripts/aus-deploy.sh /home/biko/.bun/bin/bun scripts/neuheiten-stunde.ts --vorbriefing --nach-plan
 EnvironmentFile=-%h/.config/openclaw/env
 # Das Skript bricht selbst nach 10 Minuten ab und schreibt den Abbruch in die
 # Zustandsdatei; systemd ist nur die zweite Grenze.
