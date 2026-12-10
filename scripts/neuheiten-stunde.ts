@@ -56,6 +56,7 @@ import {
 import { fristAbgleich, type GesendeteMail } from '../src/modules/sekretariat/fristabgleich.js';
 import { eigeneAntworten } from '../src/modules/sekretariat/gesendet.js';
 import { zahlungsabgleich, buchungenNachziehen } from '../src/modules/sekretariat/zahlungsabgleich.js';
+import { bankOrdnerLauf } from '../src/modules/banking/quellen.js';
 import { aktenpruefung, pruefReport } from '../src/modules/sekretariat/aktenpruefung.js';
 import { fremdbuchungenAbgleichen, termineAbgleichen } from '../src/modules/sekretariat/rueckkanaele.js';
 import { graphKalenderApi, graphZugangAusEnv } from '../src/modules/reise-import/kalender-graph.js';
@@ -798,6 +799,15 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
         }
         await schreibeAbbild(SEK_ZUSTAND);
       } catch (e: any) { warn(`neuheiten: Belegautomatik nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }
+      /* Bankordner (Owner-Freigabe 10.12.2026, Punkt 3b): neue CSV-Exporte manueller Quellen in /Austausch/privat/Bank/
+         importieren — vor dem Zahlungsabgleich, damit neue Kartenumsätze gleich zugeordnet werden. Original bleibt liegen. */
+      try {
+        const vz = dropboxVollzugang((k) => process.env[k]);
+        if (vz) {
+          const bo = await bankOrdnerLauf({ adapter: vz.adapter, jetzt, log });
+          if (bo.neu.length) log(`bankordner: ${bo.neu.length} neue Datei(en): ${bo.neu.map((x) => `${path.basename(x.datei)} ${x.status}`).join(', ')}`);
+        }
+      } catch (e: any) { warn(`neuheiten: Bankordner nicht prüfbar: ${String(e?.message ?? e).slice(0, 200)}`); }
       /* Zahlungsabgleich (Owner 09.12.2026, Befund Heizöl Sambale): Bankumsätze sind Tatsachen zum Vorgang wie
          neue Post — gezahlt/eingegangen → nächster Schritt neu, Warten auf die Zahlung endet. Nach der Belegautomatik,
          damit deren Buchungen schon stehen. */

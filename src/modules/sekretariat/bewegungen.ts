@@ -26,16 +26,27 @@ export const KARTENAUSGLEICH = ['KARTENABRECHNUNG', 'UEBERTRAG'];
 export interface Bewegung {
   id: number; datum: string; betrag: number; konto: string; gegenueber: string; zweck: string; ibanGegen: string; code: string;
 }
-export type Einordnung = 'offen' | 'vorgang' | 'gebucht' | 'miete' | 'markiert' | 'kartenausgleich' | 'eigene-konten';
+export type Einordnung = 'offen' | 'vorgang' | 'gebucht' | 'miete' | 'markiert' | 'kartenausgleich' | 'eigene-konten' | 'wallet-ausgleich';
+/** Bankseitige Abbuchung zugunsten eines angebundenen Wallets (Punkt 3): die Ausgabe steht dort mit Händler. */
+export const WALLETS: { muster: RegExp; konto: string }[] = [
+  { muster: /paypal/i, konto: 'PAYPAL-1' },
+  { muster: /revolut/i, konto: 'REVOLUT-GIRO-1' },
+];
 export interface OhneVorgangMarke { grund: string; von: string; zeit: string }
 
 /** Ordnet eine Bewegung ein (rein, getestet). Reihenfolge: Zuordnung vor Regel vor Markierung. */
-export function einordnen(b: Bewegung, z: { vorgang: Set<number>; gebucht: Set<number>; miete: Set<number>; markiert: Set<number>; eigeneIbans: Set<string> }): Einordnung {
+export function einordnen(b: Bewegung, z: { vorgang: Set<number>; gebucht: Set<number>; miete: Set<number>; markiert: Set<number>; eigeneIbans: Set<string>;
+  /** Wallet-Kennung → abgedeckt bis (letztes Buchungsdatum des Imports). */ walletBis?: Map<string, string>; kontoKennung?: string }): Einordnung {
   if (z.vorgang.has(b.id)) return 'vorgang';
   if (z.gebucht.has(b.id)) return 'gebucht';
   if (z.miete.has(b.id)) return 'miete';
   if (KARTENAUSGLEICH.includes(b.code)) return 'kartenausgleich';
   if (b.ibanGegen && z.eigeneIbans.has(b.ibanGegen)) return 'eigene-konten';
+  /* Nur im abgedeckten Zeitraum: davor fehlt die Wallet-Seite, dann bleibt die Bankzeile die einzige Spur. */
+  for (const w of WALLETS) {
+    const bis = z.walletBis?.get(w.konto);
+    if (bis && z.kontoKennung !== w.konto && w.muster.test(b.gegenueber) && b.datum <= bis) return 'wallet-ausgleich';
+  }
   if (z.markiert.has(b.id)) return 'markiert';
   return 'offen';
 }
@@ -55,7 +66,7 @@ export interface BewegungsListe {
 export async function bewegungenOhneVorgang(zustand: string, jetzt = new Date()): Promise<BewegungsListe> {
   const { rows } = await query<any>(
     `SELECT t.id, t.booking_date, t.amount, a.display_name AS konto, coalesce(t.counterparty_name, '') AS g, coalesce(t.reference, '') AS z,
-            upper(replace(coalesce(t.counterparty_iban, ''), ' ', '')) AS iban, coalesce(t.transaction_code, '') AS code
+            upper(replace(coalesce(t.counterparty_iban, ''), ' ', '')) AS iban, coalesce(t.transaction_code, '') AS code, a.iban AS kennung
        FROM banking_transactions t JOIN banking_accounts a ON a.id = t.account_id
       WHERE t.duplicate_of IS NULL AND abs(t.amount) > $1 AND a.status = 'active' AND coalesce(a.account_type, '') <> 'familie'
         AND t.booking_date >= ($2::date - $3::int) ORDER BY t.booking_date DESC, t.id DESC`,
@@ -67,13 +78,16 @@ export async function bewegungenOhneVorgang(zustand: string, jetzt = new Date())
     miete: await ids(`SELECT transaction_id AS id FROM rent_payment_links`),
     markiert: new Set(Object.keys(leseMarken(zustand)).map(Number)),
     eigeneIbans: new Set((await query<{ iban: string }>(`SELECT upper(replace(iban, ' ', '')) AS iban FROM banking_accounts`)).rows.map((r) => r.iban)),
+    walletBis: new Map((await query<{ iban: string; bis: Date }>(
+      `SELECT a.iban, max(t.booking_date) AS bis FROM banking_accounts a JOIN banking_transactions t ON t.account_id = a.id
+        WHERE a.iban = ANY($1) GROUP BY a.iban`, [WALLETS.map((w) => w.konto)])).rows.map((r) => [r.iban, new Date(r.bis).toISOString().slice(0, 10)])),
   };
-  const zaehler: Record<Einordnung, number> = { offen: 0, vorgang: 0, gebucht: 0, miete: 0, markiert: 0, kartenausgleich: 0, 'eigene-konten': 0 };
+  const zaehler: Record<Einordnung, number> = { offen: 0, vorgang: 0, gebucht: 0, miete: 0, markiert: 0, kartenausgleich: 0, 'eigene-konten': 0, 'wallet-ausgleich': 0 };
   const offen: BewegungsListe['offen'] = [];
   for (const r of rows) {
     const datum = new Date(r.booking_date).toISOString().slice(0, 10);
     const b: Bewegung = { id: Number(r.id), datum, betrag: Number(r.amount), konto: r.konto ?? '', gegenueber: r.g, zweck: String(r.z).slice(0, 140), ibanGegen: r.iban, code: r.code };
-    const e = einordnen(b, z);
+    const e = einordnen(b, { ...z, kontoKennung: r.kennung });
     zaehler[e]++;
     if (e === 'offen') offen.push({ ...b, ibanGegen: b.ibanGegen ? `…${b.ibanGegen.slice(-4)}` : '', tageAlt: Math.round((jetzt.getTime() - new Date(`${datum}T12:00:00Z`).getTime()) / 86400000) });
   }

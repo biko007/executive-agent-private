@@ -181,6 +181,8 @@ export interface MorgenKurzDaten {
   schnee?: string | null;
   /** Zahlungslauf (09.12.2026): montags die Woche, sonst nur bei fälligen Überweisungen; null/fehlt = keine Zeile */
   zahlungen?: string | null;
+  /** Zahlungsquellen (Owner 10.12.2026, Punkt 3c): manuelle Quellen fällig — am Fälligkeitstag, sonst montags. */
+  quellen?: string | null;
 }
 
 export interface AbendKurzDaten {
@@ -381,6 +383,7 @@ export function morgenKurzZeilen(d: MorgenKurzDaten): string[] {
   const sonstiges: string[] = [];
   if (z.zeile) sonstiges.push(z.zeile);
   if (d.zahlungen) sonstiges.push(d.zahlungen);
+  if (d.quellen) sonstiges.push(d.quellen);
   if (d.banking.length) sonstiges.push(...d.banking);
   if (d.gesundheit) sonstiges.push(d.gesundheit);
   if (d.trading) sonstiges.push(d.trading);

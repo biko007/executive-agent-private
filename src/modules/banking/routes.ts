@@ -3,6 +3,7 @@
  * Sprint 7b Etappe c: Follows fleet/routes.ts pattern exactly.
  * Auth: Bearer CORE_SERVICE_TOKEN. Actor from X-Actor header.
  */
+import { quellenStand } from './quellen.js';
 import { unterstuetzteBank, bereinigeKennung } from './banken.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { parseJsonBody } from '../../util/body-parser.js';
@@ -87,6 +88,12 @@ export function registerBankingHttpRoutes(api: any) {
         const rest = pathname.replace(/^\/api\/banking\/?/, '');
         const segments = rest.split('/').filter(Boolean);
         const resource = segments[0] || '';
+
+        // GET /api/banking/quellen — Quellenregister (Owner-Freigabe 10.12.2026, Punkt 3), nur lesend
+        if (resource === 'quellen' && !segments[1] && req.method === 'GET') {
+          try { json(res, 200, await quellenStand()); } catch (e: any) { err(res, 500, e.message); }
+          return true;
+        }
 
         // GET /api/banking/institutions
         if (resource === 'institutions' && req.method === 'GET') {
