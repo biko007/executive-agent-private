@@ -183,6 +183,8 @@ export interface MorgenKurzDaten {
   zahlungen?: string | null;
   /** Zahlungsquellen (Owner 10.12.2026, Punkt 3c): manuelle Quellen fällig — am Fälligkeitstag, sonst montags. */
   quellen?: string | null;
+  /** Wochenkennzahlen Sekretariat (Owner 10.12.2026, Punkt 8): nur montags, sonst null/fehlt. */
+  qualitaet?: string | null;
 }
 
 export interface AbendKurzDaten {
@@ -384,6 +386,7 @@ export function morgenKurzZeilen(d: MorgenKurzDaten): string[] {
   if (z.zeile) sonstiges.push(z.zeile);
   if (d.zahlungen) sonstiges.push(d.zahlungen);
   if (d.quellen) sonstiges.push(d.quellen);
+  if (d.qualitaet) sonstiges.push(d.qualitaet);
   if (d.banking.length) sonstiges.push(...d.banking);
   if (d.gesundheit) sonstiges.push(d.gesundheit);
   if (d.trading) sonstiges.push(d.trading);

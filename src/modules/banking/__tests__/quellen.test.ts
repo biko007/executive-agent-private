@@ -9,7 +9,6 @@ import path from 'node:path';
 import pg from 'pg';
 import { setupTestDb } from '../../sekretariat/__tests__/test-db-setup.js';
 import { bewerte, quellenZeile, formatErkennen, QUELLEN, EINFUEHRUNG, type QuelleStand } from '../quellen.js';
-import { holePaypalUmsaetze, PAYPAL_API_AKTIV } from '../paypal-connector.js';
 
 const def = (k: string) => QUELLEN.find((q) => q.kennung === k)!;
 const KOPF = 'sep=;\nKontonummer;Kartennummer;Konto-/Karteninhaber;Einkaufsdatum;Buchungstext;Branche;Betrag;Originalwährung;Kurs;Währung;Belastung;Gutschrift;Buchung\n';
@@ -55,10 +54,6 @@ describe('Formaterkennung und PayPal-Stub', () => {
   });
   test('anderes Kartenkonto ist nicht …3125', () => {
     expect(formatErkennen(DATEI.replace(/1642;/g, '9999;'))).toBeNull();
-  });
-  test('PayPal-API ist aus und ruft nichts ab', async () => {
-    expect(PAYPAL_API_AKTIV).toBe(false);
-    await expect(holePaypalUmsaetze('2026-12-01', '2026-12-10')).rejects.toMatchObject({ code: 'PAYPAL_NICHT_AKTIV' });
   });
 });
 

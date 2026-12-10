@@ -14,6 +14,9 @@ import { registerFamilieHttpRoutes, ladeFamilienUebersicht, familieMonatszeilen,
 import { registerSekretariatHttpRoutes } from "./src/modules/sekretariat/routes.js";
 import { zahlungsliste, zahlungsZeile, wochentagBerlin } from "./src/modules/sekretariat/zahlungslauf.js";
 import { quellenStand, quellenZeile } from "./src/modules/banking/quellen.js";
+import { qualitaetsKennzahlen, qualitaetZeile } from "./src/modules/sekretariat/qualitaet.js";
+import { bewegungenOhneVorgang } from "./src/modules/sekretariat/bewegungen.js";
+import { standardUmgebung } from "./src/modules/sekretariat/akte.js";
 import { registerSnowHttpRoutes, offeneBriefingZeile as snowBriefingZeile, markiereImMorgenbriefing as snowImMorgenbriefing } from "./src/modules/snow/index.js";
 import { registerReiseteilnehmerHttpRoutes } from "./src/modules/reiseteilnehmer/index.js";
 import { registerPECommands } from "./src/modules/pe/index.js";
@@ -2194,6 +2197,12 @@ export default function (api) {
         const quellenZeileText = await quellenStand(now)
             .then((q) => quellenZeile(q.quellen, heuteBerlin, wochentagBerlin(now), 'https://app.bikobickel.de/dashboard/?tab=sekretariat&ansicht=zahlungen'))
             .catch(() => null);
+        /* Wochenkennzahlen (Owner 10.12.2026, Punkt 8): nur montags; Fehler → ohne Zeile. */
+        const qualitaetText = wochentagBerlin(now) !== 1 ? null : await qualitaetsKennzahlen({
+            zustand: standardUmgebung().zustand, jetzt: now,
+            bewegungen: async () => (await bewegungenOhneVorgang(standardUmgebung().zustand, now)).offen.length,
+            quellen: async () => (await quellenStand(now)).quellen.filter((q) => q.status !== 'ok').length,
+        }).then((q) => qualitaetZeile(q, 1, 'https://app.bikobickel.de/dashboard/?tab=sekretariat')).catch(() => null);
         const kurzZeilen = morgenKurzZeilen({
             datumKurz: datumKurzTag(kurzTag),
             zustellung: eintrag ? zustellText(eintrag) : undefined,
@@ -2230,6 +2239,7 @@ export default function (api) {
             schnee: snow?.zeile ?? null,
             zahlungen: zahlungenZeile,
             quellen: quellenZeileText,
+            qualitaet: qualitaetText,
         });
         api.logger.info(`[briefing] Kurzfassung Morgen: ${zeilenZahl(kurzZeilen)} Zeilen`);
         const diaetNeu = {

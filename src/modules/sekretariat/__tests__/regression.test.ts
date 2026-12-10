@@ -1,0 +1,63 @@
+/** Punkt 7 (Owner 10.12.2026): Owner-Korrekturen werden Regressionsfälle; Gate je KI-Stand. Reine Regeln. */
+import { describe, expect, test } from 'bun:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { ausModelltest, faelleAusKorrekturen, pruefeAntwort, gate, kiStand, type Fall, type Lauf } from '../regression.js';
+
+const s = {
+  vorgaenge: [{ kennung: 'v-1', objekt: 'MG24', elemente: ['m-1', 'm-2', 'm-3'] }, { kennung: 'v-2', objekt: null, elemente: ['m-9'] }],
+  elemente: {
+    'm-1': { kennung: 'm-1', typ: 'mail', titel: 'Maurer Rechnung 26115621', bewertung: {}, datum: '2026-12-01' },
+    'm-2': { kennung: 'm-2', typ: 'dokument', titel: 'x.pdf', bewertung: {}, datum: '2026-12-02' },
+    'm-3': { kennung: 'm-3', typ: 'mail', titel: 'AW: Maurer', bewertung: {}, datum: '2026-12-03' },
+    'm-9': { kennung: 'm-9', typ: 'mail', titel: 'Privat', bewertung: {}, datum: '2026-12-03' },
+  },
+};
+
+test('61-Satz: Soll aus der heutigen Akte, erste Mail erkannt', () => {
+  const f = ausModelltest([{ kennung: 'm-1', titel: 'T', soll: { vorgang: 'v-1', objekt: 'N24' } }], s, 'z');
+  expect(f[0]).toMatchObject({ herkunft: '61-satz', soll: { vorgang: 'v-1', objekt: 'MG24', ersteMail: true } });
+});
+
+test('Korrektur am Vorgang → erste und letzte Mail als Fall, Dokumente nicht, keine Doppel', () => {
+  const korr = [{ vorgang: 'v-1', herkunft: 'dashboard' as const, zeit: 'z', text: 'Objekt MG24 statt N24' }, { vorgang: 'v-1', herkunft: 'chat' as const, zeit: 'z', text: 'x' }];
+  const f = faelleAusKorrekturen(korr, s, new Set());
+  expect(f.map((x) => x.kennung)).toEqual(['m-1', 'm-3']);
+  expect(f[1]).toMatchObject({ herkunft: 'dashboard', soll: { objekt: 'MG24', ersteMail: false }, korrektur: 'Objekt MG24 statt N24' });
+  expect(faelleAusKorrekturen(korr, s, new Set(['m-1', 'm-3']))).toHaveLength(0);
+});
+
+describe('pruefeAntwort', () => {
+  const f: Fall = { kennung: 'm-3', titel: '', herkunft: 'dashboard', zeit: '', soll: { vorgang: 'v-1', objekt: 'MG24', ersteMail: false } };
+  test('Maurer-Fall: N24 statt MG24 ist falsch', () => {
+    expect(pruefeAntwort(f, { objekt: 'N24', bestehend: 'v-1' })).toEqual({ objektOk: false, vorgangOk: true });
+  });
+  test('neuer Vorgang nur richtig, wenn die Mail die erste ihres Vorgangs ist; privat = kein Objekt', () => {
+    expect(pruefeAntwort(f, { objekt: 'MG24', bestehend: null }).vorgangOk).toBe(false);
+    expect(pruefeAntwort({ ...f, soll: { ...f.soll, ersteMail: true, objekt: null } }, { objekt: 'privat', bestehend: null })).toEqual({ objektOk: true, vorgangOk: true });
+  });
+});
+
+describe('gate', () => {
+  const l = (x: Partial<Lauf>): Lauf => ({ zeit: '2026-12-10T22:00:00Z', stand: 'S1', modell: 'm', faelle: 61, bewertet: 60, objektOk: 57, vorgangOk: 46, kostenUsd: 4, fehler: 1, ...x });
+  test('ohne Lauf zum aktuellen Stand: rot mit Anleitung', () => {
+    expect(gate([l({ stand: 'ALT' })], 'S1')).toMatchObject({ ok: false });
+    expect(gate([], 'S1').grund).toContain('sekretariat-regression.ts');
+  });
+  test('Lauf über Schwelle: grün; darunter: rot; maßgeblich ist der letzte Lauf zum Stand', () => {
+    expect(gate([l({})], 'S1').ok).toBe(true);
+    expect(gate([l({}), l({ vorgangOk: 30 })], 'S1').ok).toBe(false);
+    expect(gate([l({ objektOk: 40 })], 'S1').ok).toBe(false);
+  });
+});
+
+test('kiStand ändert sich mit dem Prompt, sonst nicht', () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ki-'));
+  fs.writeFileSync(path.join(d, 'ki.ts'), 'prompt A');
+  const a = kiStand(d);
+  expect(kiStand(d)).toBe(a);
+  fs.writeFileSync(path.join(d, 'ki.ts'), 'prompt B');
+  expect(kiStand(d)).not.toBe(a);
+  fs.rmSync(d, { recursive: true, force: true });
+});

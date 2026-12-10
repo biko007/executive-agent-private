@@ -164,6 +164,10 @@ Gate-Skripten sind REVIEW-pflichtig. Pflicht-Tests dürfen NIEMALS gelöscht ode
 
 ---
 
+**Owner-Korrekturen werden Regressionsfälle (Owner 10.12.2026, Punkt 7):** Wer Prompt, Schema, Kontext, Nummern oder
+Korrekturlogik des Sekretariats ändert, lässt vor dem Deploy `bun run scripts/sekretariat-regression.ts` laufen (ca. 5–8 $,
+Deckel `--max-usd`); sonst ist `regression-gate.test.ts` und damit deploy.sh rot. Schwelle nie senken, um grün zu werden (C8).
+
 **Timer laufen aus dem ausgerollten Stand (Owner 10.12.2026, Punkt 6):** Sieben Timer starten über `scripts/aus-deploy.sh`
 aus LAST_GOOD (eigener Arbeitsbaum `~/.openclaw/deployed/executive-agent`). Änderungen in der Arbeitskopie wirken dort erst nach
 `scripts/deploy.sh` — nie den Arbeitsbaum von Hand ändern (Abbruch, Exit 3). Inbox-Timer (C7) noch aus der Arbeitskopie.
