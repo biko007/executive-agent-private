@@ -20,6 +20,7 @@
  *
  * Keine relevante Neuheit in der Stunde: kein Report, keine Meldung, nur Journal.
  */
+import { ruhendePruefen } from '../src/modules/sekretariat/ruhen.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -811,6 +812,12 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
         const bn = await buchungenNachziehen({ zustand: SEK_ZUSTAND, ki: kiZ, jetzt, log });
         if (bn.nachgezogen) log(`sekretariat-buchungen: ${bn.nachgezogen} Vorgang/Vorgänge nachgezogen, ${bn.erledigt} erledigt ≈ ${bn.kostenUsd} $`);
       } catch (e: any) { warn(`neuheiten: Zahlungsabgleich nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }
+      /* Punkt 1 (Owner 10.12.2026): Ruhende Vorgänge gegen neue Umsätze und neue Post prüfen; Wiedervorlage → offen.
+         Nach Belegautomatik und Zahlungsabgleich, damit deren neue Daten schon stehen. */
+      try {
+        const rp = await ruhendePruefen({ zustand: SEK_ZUSTAND, jetzt, log });
+        if (rp.geweckt.length) log(`sekretariat-ruhend: ${rp.geweckt.length} von ${rp.geprueft} ruhenden Vorgängen wieder offen`);
+      } catch (e: any) { warn(`neuheiten: Prüfung ruhender Vorgänge nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }
       /* Zahlungslauf (Owner 09.12.2026): Zahlungsangabe je Vorgang neu lesen, wenn sich der Schritt geändert hat —
          nach dem Zahlungsabgleich, damit Bezahltes schon heraus ist. Höchstens 30 KI-Aufrufe je Lauf. */
       try {

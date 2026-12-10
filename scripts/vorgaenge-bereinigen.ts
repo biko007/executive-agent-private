@@ -22,6 +22,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { query, closePool } from '../src/shared/db/index.js';
 import { ladeStand, sichereStand, schreibeAbbild } from '../src/modules/sekretariat/speicher.js';
+import { ruhenBedingung, type RuhenBedingung } from '../src/modules/sekretariat/ruhen.js';
 
 const ZUSTAND = path.join(os.homedir(), '.openclaw', 'workspace', 'artifacts', 'personal', 'sekretariat');
 const SPEC = path.join(os.homedir(), 'bikosoc-spec');
@@ -241,8 +242,15 @@ async function anwenden(planDatei: string) {
        und ohne Statuswechsel bleibt der bisherige nächste Schritt stehen. */
     if (!STATUS.has(p.status) || p.status === v.status) continue;
     if (v.status === 'erledigt' || (v.status === 'ruhend' && p.status === 'offen')) { uebersprungen.push(`${v.kurz ?? v.kennung}: ${v.status} → ${p.status}`); continue; }
+    /* Punkt 1 (Owner 10.12.2026): ruhend nur mit Bedingung und Wiedervorlage (ruhen.ts) — sonst kommt er nie zurück. */
+    let ruhen: RuhenBedingung | null = null;
+    if (p.status === 'ruhend') {
+      try { ruhen = ruhenBedingung(p.bedingung, p.wiedervorlage, zeit); }
+      catch { uebersprungen.push(`${v.kurz ?? v.kennung}: ruhend ohne Bedingung/Wiedervorlage`); continue; }
+    }
     const alt = v.status;
     v.status = p.status;
+    if (ruhen) v.ruhen = ruhen; else delete v.ruhen;
     if (p.naechsterSchritt) v.naechsterSchritt = p.naechsterSchritt;
     if (p.status === 'wartet') v.wartetAuf = p.wartetAuf || v.wartetAuf || 'Antwort der Gegenseite';
     v.aktualisiert = zeit;

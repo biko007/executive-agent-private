@@ -83,6 +83,10 @@ export interface Vorgang {
   /** Zuletzt durch neue Post wieder geöffnet (Owner 03.12.2026). */
   wiedereroeffnet?: { zeit: string; element: string; vorherVerweis: string | null };
   wartetAuf?: string;
+  /** Ruhen mit Bedingung und Wiedervorlage (ruhen.ts, Owner 10.12.2026 Punkt 1); fehlt bei altem Bestand. */
+  ruhen?: import('./ruhen.js').RuhenBedingung;
+  /** Zuletzt durch Bedingung oder Wiedervorlage aus „ruhend“ geholt (ruhen.ts). */
+  geweckt?: { zeit: string; grund: string; bedingung: string | null };
   /**
    * Abschlussvermerk (Gedächtnis, Owner 03.12.2026): zwei bis drei Sätze — was war, Ergebnis,
    * Kosten, Folgetermin. Von der KI beim Erledigen erzeugt (`abschluss.ts`), vom Owner änderbar.
@@ -511,8 +515,11 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
     }
     if (!v.elemente.includes(e.kennung)) v.elemente.push(e.kennung);
     v.aktualisiert = zeit;
-    /* Neue Post weckt einen ruhenden Vorgang (Owner-Entscheidung 5, 03.12.2026). */
-    if (v.status === 'ruhend') v.status = 'offen';
+    /* Neue Post weckt einen ruhenden Vorgang (Owner-Entscheidung 5, 03.12.2026); die Bedingung ist damit erledigt (ruhen.ts). */
+    if (v.status === 'ruhend') {
+      v.status = 'offen';
+      if (v.ruhen) { v.geweckt = { zeit, grund: `Neue Post: ${e.titel.slice(0, 100)}`, bedingung: v.ruhen.bedingung }; delete v.ruhen; }
+    }
     /* Neue relevante Post öffnet auch einen erledigten Vorgang wieder (Owner 03.12.2026, z. B.
        Kündigungsbestätigung) — sonst läge sie still im erledigten Vorgang. Kenntnisnahmen landen
        über den Vorschlag f in „Kenntnis“. Der frühere Abschluss bleibt in `wiedereroeffnet` sichtbar. */
@@ -524,6 +531,13 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
        Monatsstapel, das Dokumenten-Register meldete die Datei als neu, der erledigte Vorgang öffnete sich mit
        „Beleg ablegen“ wieder und der Owner bekam dieselbe Freigabe ein zweites Mal. */
     const eigen = eigeneAblage(v, e);
+    /* Punkt 1 (Owner 10.12.2026): Auch „freigegeben“ hat einen Ausgang. Kommt während der cc-Arbeit neue Post
+       zum Vorgang, ist er wieder offen — der laufende Auftrag sperrt eine zweite Freigabe weiter (Schritt
+       „übergeben“, stelleSchritteSicher), seine Rückmeldung kommt trotzdem an (rueckmeldung.ts). */
+    if (v.status === 'freigegeben' && b.relevant && !eigen) {
+      v.status = 'offen';
+      v.geweckt = { zeit, grund: `Neue Post während der Freigabe: ${e.titel.slice(0, 100)}`, bedingung: null };
+    }
     if (v.status === 'erledigt' && b.relevant && !eigen) {
       v.wiedereroeffnet = { zeit, element: e.kennung, vorherVerweis: v.verweis ?? null };
       v.status = 'offen';

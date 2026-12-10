@@ -16,6 +16,7 @@
  * Die gleichen Funktionen soll später das Sprachgespräch nutzen (Kanal
  * „gespraech“); deshalb liegt die Logik hier und nicht in routes.ts.
  */
+import { ruhenBedingung, RuhenFehler, type RuhenBedingung } from './ruhen.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -284,6 +285,12 @@ export async function ereignis(schluessel: string, e: EreignisEingabe, akteur: s
   const text = String(e.text ?? '').trim().slice(0, 4000);
   if ((e.art === 'kommentar' || e.art === 'anweisung') && !text) throw new AkteFehler(400, 'TEXT_FEHLT', 'Text fehlt');
   if (e.art === 'wiedervorlage' && !/^\d{4}-\d{2}-\d{2}$/.test(String(e.datum ?? ''))) throw new AkteFehler(400, 'DATUM_FEHLT', 'Datum JJJJ-MM-TT fehlt');
+  /* Punkt 1 (Owner 10.12.2026): Ruhen nur mit Bedingung (Text) und Wiedervorlagedatum — sonst kommt der Vorgang nie zurück. */
+  let ruhen: RuhenBedingung | null = null;
+  if (e.art === 'ruhend') {
+    try { ruhen = ruhenBedingung(text, e.datum, (u.jetzt ?? new Date()).toISOString()); }
+    catch (err) { if (err instanceof RuhenFehler) throw new AkteFehler(400, err.code, err.message); throw err; }
+  }
   const f = await findeVorgang(schluessel);
   if (!f) throw new AkteFehler(404, 'VORGANG_UNBEKANNT', 'Vorgang unbekannt');
   const v0 = f.v;
@@ -305,8 +312,9 @@ export async function ereignis(schluessel: string, e: EreignisEingabe, akteur: s
       v.frist = [v.frist, e.datum!].filter((x): x is string => !!x && x >= zeit.slice(0, 10)).sort()[0] ?? v.frist;
     }
     if (e.art === 'erledigt') { dbArt = 'abschluss'; neuerStatus = 'erledigt'; v.verweis = `Dashboard ${zeit.slice(0, 10)}${text ? `: ${text}` : ''}`; }
-    if (e.art === 'ruhend') { dbArt = 'statuswechsel'; neuerStatus = 'ruhend'; }
+    if (e.art === 'ruhend') { dbArt = 'statuswechsel'; neuerStatus = 'ruhend'; v.ruhen = ruhen!; }
     if (e.art === 'aufwecken') { dbArt = 'statuswechsel'; neuerStatus = 'offen'; }
+    if (neuerStatus && neuerStatus !== 'ruhend') delete v.ruhen;
     const vorher = v.status;
     if (neuerStatus) v.status = neuerStatus;
     if (e.art !== 'kommentar') v.aktualisiert = zeit;

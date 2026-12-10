@@ -1,0 +1,155 @@
+/**
+ * sekretariat/ruhen — Jeder Zustand hat einen Ausgang (Owner-Freigabe 10.12.2026, Punkt 1).
+ *
+ * Befund: SWISS YV6ZJL ruhte „bis die Kartenabrechnung da ist“ — als die Karte importiert war, merkte das
+ * niemand, weil „ruhend“ nur durch neue Post zum selben Vorgang endete. Darum:
+ *
+ *   - „Ruhen lassen“ nur mit Bedingung (Freitext, z. B. „Kartenumsatz SWISS ~7.561 € in Import“) und
+ *     Wiedervorlagedatum. Aus dem Freitext werden Betrag und Stichworte fest gelesen (keine KI).
+ *   - Jeder Stundenlauf prüft ruhende Vorgänge gegen neue Daten seit Beginn des Ruhens:
+ *     Bankumsätze (alle Konten inkl. Karte) und neue Post. Erfüllt → wieder offen mit Hinweis.
+ *   - Spätestens am Wiedervorlagedatum wieder offen.
+ *   - Ruhende Vorgänge ohne Bedingung (Altbestand) bleiben unverändert; sie stehen im Report und in den
+ *     Qualitätskennzahlen (Punkt 8), damit der Owner ihnen eine Bedingung gibt.
+ *
+ * Zuordnung nur eindeutig: Mit Betrag zählt ein Umsatz nur bei höchstens 2 % Abweichung („~“) UND, wenn
+ * Stichworte da sind, einem Stichwort im Namen/Verwendungszweck. Ohne Betrag braucht es ein Stichwort mit
+ * mindestens 5 Zeichen. Im Zweifel geschieht nichts — die Wiedervorlage fängt es auf.
+ */
+import { query } from '../../shared/db/index.js';
+import { log as auditLog } from '../../shared/audit/index.js';
+import { aendereVorgang, schreibeAbbild } from './speicher.js';
+import { kurzfassungKuerzen } from './schema.js';
+import type { Vorgang } from './lauf.js';
+
+export interface RuhenBedingung {
+  /** Owner-Text: worauf gewartet wird */
+  bedingung: string;
+  /** JJJJ-MM-TT, spätestens dann wieder offen */
+  wiedervorlage: string;
+  /** Beginn des Ruhens (ISO); nur Daten danach zählen */
+  seit: string;
+  /** aus dem Text gelesen: Betrag in Euro, falls genannt */
+  betrag: number | null;
+  /** aus dem Text gelesen: unterscheidende Stichworte, klein geschrieben */
+  worte: string[];
+}
+
+export class RuhenFehler extends Error {
+  constructor(public code: 'BEDINGUNG_FEHLT' | 'DATUM_FEHLT' | 'DATUM_VERGANGEN', msg: string) { super(msg); }
+}
+
+/* Wörter, die in fast jeder Bedingung stehen und nichts unterscheiden. */
+const FUELLWORTE = new Set(['bis', 'wenn', 'sobald', 'auf', 'der', 'die', 'das', 'den', 'dem', 'des', 'ein', 'eine', 'einer', 'und', 'oder',
+  'mit', 'von', 'vom', 'für', 'fuer', 'in', 'im', 'ist', 'sind', 'da', 'neue', 'neuer', 'neues', 'import', 'importiert', 'eingang', 'eingeht',
+  'eingegangen', 'kommt', 'liegt', 'vor', 'nach', 'warten', 'wartet', 'zahlung', 'umsatz', 'kartenumsatz', 'bankumsatz', 'beleg', 'rechnung',
+  'betrag', 'euro', 'eur', 'abrechnung', 'kartenabrechnung', 'konto', 'karte', 'antwort', 'post', 'mail', 'noch', 'nicht', 'erst', 'dann']);
+
+/** Betrag aus dem Freitext: „~7.561 €“, „7561,44 EUR“, „€ 1.200“. Nur der erste; ohne Währung kein Betrag. */
+export function betragAus(text: string): number | null {
+  const m = text.match(/(?:~\s*)?(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,2}))?\s*(?:€|eur\b)/i)
+    ?? text.match(/(?:€|eur)\s*(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,2}))?/i);
+  if (!m) return null;
+  const n = Number(`${m[1].replace(/\./g, '')}.${m[2] ?? '0'}`);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+export function worteAus(text: string): string[] {
+  const roh = text.toLowerCase().replace(/[^a-z0-9äöüß\- ]+/g, ' ').split(/[\s-]+/);
+  return [...new Set(roh.filter((w) => w.length >= 4 && !/^\d+$/.test(w) && !FUELLWORTE.has(w)))].slice(0, 8);
+}
+
+/** Prüft die Eingabe und baut die Bedingung. Wirft RuhenFehler mit Code für die Schnittstelle. */
+export function ruhenBedingung(text: string | undefined, datum: string | undefined, zeit: string): RuhenBedingung {
+  const bedingung = String(text ?? '').trim();
+  if (bedingung.length < 5) throw new RuhenFehler('BEDINGUNG_FEHLT', 'Ruhen lassen braucht eine Bedingung: worauf wird gewartet?');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(datum ?? ''))) throw new RuhenFehler('DATUM_FEHLT', 'Ruhen lassen braucht ein Wiedervorlagedatum (JJJJ-MM-TT)');
+  if (datum! <= zeit.slice(0, 10)) throw new RuhenFehler('DATUM_VERGANGEN', 'Das Wiedervorlagedatum muss nach heute liegen');
+  return { bedingung: bedingung.slice(0, 500), wiedervorlage: datum!, seit: zeit, betrag: betragAus(bedingung), worte: worteAus(bedingung) };
+}
+
+export interface NeuerUmsatz { id: number; betrag: number; text: string; datum: string; konto: string }
+export interface NeuePost { kennung: string; titel: string; von: string; betraege: number[] }
+
+const passtBetrag = (soll: number, ist: number) => Math.abs(Math.abs(ist) - soll) <= soll * 0.02;
+const hatWort = (worte: string[], text: string, minLaenge = 4) => worte.some((w) => w.length >= minLaenge && text.toLowerCase().includes(w));
+
+/** Ist die Bedingung durch einen neuen Umsatz oder neue Post erfüllt? Liefert den Anlass oder null. */
+export function bedingungErfuellt(r: RuhenBedingung, umsaetze: NeuerUmsatz[], post: NeuePost[]): string | null {
+  for (const u of umsaetze) {
+    if (r.betrag != null) {
+      if (passtBetrag(r.betrag, u.betrag) && (r.worte.length === 0 || hatWort(r.worte, u.text))) {
+        return `Umsatz ${u.datum} ${u.betrag.toFixed(2).replace('.', ',')} € (${u.konto}): ${u.text.slice(0, 80)}`;
+      }
+    } else if (hatWort(r.worte, u.text, 5)) {
+      return `Umsatz ${u.datum} ${u.betrag.toFixed(2).replace('.', ',')} € (${u.konto}): ${u.text.slice(0, 80)}`;
+    }
+  }
+  for (const p of post) {
+    const text = `${p.titel} ${p.von}`;
+    const wort = r.worte.length ? hatWort(r.worte, text, 5) : false;
+    if (!wort) continue;
+    if (r.betrag == null || p.betraege.some((b) => passtBetrag(r.betrag!, b))) return `Neue Post: ${p.titel.slice(0, 100)}`;
+  }
+  return null;
+}
+
+/** Wieder offen mit Hinweis — gemeinsam für Bedingung und Wiedervorlage. */
+async function wecken(zustand: string, v: Vorgang, grund: string, zeit: string) {
+  await aendereVorgang(zustand, v.kennung, (x) => {
+    if (x.status !== 'ruhend') return false;
+    x.status = 'offen';
+    x.geweckt = { zeit, grund, bedingung: x.ruhen?.bedingung ?? null };
+    delete x.ruhen;
+    x.kurzfassung = kurzfassungKuerzen(`Wieder offen – ${grund}. ${x.kurzfassung ?? ''}`);
+    x.aktualisiert = zeit;
+  }, { abbild: false });
+  await query(`INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ($1,'statuswechsel','system','zustandsregel',$2,$3::jsonb,$4)`,
+    [v.kennung, `Ruhen beendet: ${grund}`, JSON.stringify({ von: 'ruhend', nach: 'offen', bedingung: v.ruhen?.bedingung ?? null }), zeit]);
+  await auditLog({ actor: 'system', module: 'sekretariat', action: 'vorgang.geweckt', entityType: 'vorgang', entityId: v.kennung,
+    before: { status: 'ruhend' }, after: { status: 'offen', grund }, source: 'zustandsregel' });
+}
+
+/** Stundenlauf: ruhende Vorgänge mit Bedingung prüfen. Ohne Bedingung: nur zählen. */
+export async function ruhendePruefen(o: { zustand: string; jetzt?: Date; log?: (s: string) => void }):
+  Promise<{ geprueft: number; geweckt: { kennung: string; kurz: string | null; grund: string }[]; ohneBedingung: number }> {
+  const log = o.log ?? (() => {});
+  const jetzt = o.jetzt ?? new Date();
+  const zeit = jetzt.toISOString();
+  const heute = zeit.slice(0, 10);
+  const { rows } = await query<{ daten: Vorgang }>(`SELECT daten FROM sek_vorgaenge WHERE status = 'ruhend'`);
+  const mit = rows.map((r) => r.daten).filter((v) => v.ruhen?.seit);
+  const geweckt: { kennung: string; kurz: string | null; grund: string }[] = [];
+  if (mit.length) {
+    const aeltester = mit.map((v) => v.ruhen!.seit).sort()[0];
+    const { rows: u } = await query<{ id: string; amount: string; counterparty_name: string | null; reference: string | null; booking_date: Date; konto: string | null; imported_at: Date }>(
+      `SELECT t.id, t.amount, t.counterparty_name, t.reference, t.booking_date, a.display_name AS konto, t.imported_at
+         FROM banking_transactions t LEFT JOIN banking_accounts a ON a.id = t.account_id
+        WHERE t.duplicate_of IS NULL AND t.imported_at >= $1`, [aeltester]);
+    const { rows: e } = await query<{ kennung: string; titel: string | null; von: string | null; betraege: any; erfasst: string | null }>(
+      `SELECT id AS kennung, daten->>'titel' AS titel, daten->>'von' AS von, daten->'bewertung'->'fakten'->'betraege' AS betraege,
+              daten->>'datum' AS erfasst
+         FROM sek_elemente WHERE updated_at >= $1 AND daten->>'datum' >= $2`, [aeltester, aeltester.slice(0, 10)]);
+    for (const v of mit) {
+      const r = v.ruhen!;
+      let grund: string | null = null;
+      if (r.wiedervorlage <= heute) grund = `Wiedervorlage ${r.wiedervorlage} erreicht (Bedingung: ${r.bedingung})`;
+      else {
+        const neuU: NeuerUmsatz[] = u.filter((x) => new Date(x.imported_at).toISOString() >= r.seit).map((x) => ({
+          id: Number(x.id), betrag: Number(x.amount), text: `${x.counterparty_name ?? ''} ${x.reference ?? ''}`.trim(),
+          datum: new Date(x.booking_date).toISOString().slice(0, 10), konto: x.konto ?? 'Konto' }));
+        const neuP: NeuePost[] = e.filter((x) => (x.erfasst ?? '') >= r.seit).map((x) => ({
+          kennung: x.kennung, titel: x.titel ?? '', von: x.von ?? '',
+          betraege: (Array.isArray(x.betraege) ? x.betraege : []).map((b: any) => Number(b?.betrag)).filter((n: number) => Number.isFinite(n)) }));
+        const anlass = bedingungErfuellt(r, neuU, neuP);
+        if (anlass) grund = `Bedingung erfüllt (${r.bedingung}): ${anlass}`;
+      }
+      if (!grund) continue;
+      await wecken(o.zustand, v, grund, zeit);
+      geweckt.push({ kennung: v.kennung, kurz: v.kurz ?? null, grund });
+      log(`[sekretariat] ${v.kurz ?? v.kennung} wieder offen: ${grund}`);
+    }
+    if (geweckt.length) await schreibeAbbild(o.zustand);
+  }
+  return { geprueft: mit.length, geweckt, ohneBedingung: rows.length - mit.length };
+}
