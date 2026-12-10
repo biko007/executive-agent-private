@@ -14,6 +14,7 @@ import {
   type Bereitschaft, type Annahme,
 } from './bereitschaft.js';
 import { pruefeArmBedarf } from '../arm-status/index.js';
+import { herkunftAus, mitQuelle, quellenText } from './herkunft.js';
 import { query as dbAbfrageStandard } from '../../shared/db/index.js';
 
 export interface PromptInboxResult {
@@ -613,7 +614,11 @@ function kanalZustellen(
   // Genau eine Datei zustellen.
   const [erste, ...rest] = kandidaten;
   const text = fs.readFileSync(erste.p, 'utf-8');
-  sendPromptToBikosocTmux(text, { runner: k.runner, target: k.target });
+  /* Herkunft (Owner 10.12.2026): Kopfzeile „QUELLE: …" vor dem eingetippten
+     Text. Die Datei selbst bleibt unverändert (done/ = Original). */
+  const herkunft = herkunftAus(erste.name, text);
+  const quelle = quellenText(herkunft);
+  sendPromptToBikosocTmux(mitQuelle(text, herkunft), { runner: k.runner, target: k.target });
 
   if (k.nachpruefung) {
     warteSync(k.nachpruefung.warteMs);
@@ -682,6 +687,7 @@ function kanalZustellen(
     `titel: ${titel}`,
     'status: ok',
     `datei: ${erste.name}`,
+    ...(quelle ? [`quelle: ${quelle}`] : []),
     `ziel: ${zielSitzung}${k.neuGestartet ? ' (neu gestartet)' : ''}`,
     `zeit: "${uhrzeit}"`,
     `warteschlange: ${rest.length > 0 ? `${rest.length} wartend` : 'leer'}`,
@@ -694,6 +700,7 @@ function kanalZustellen(
     `- Datei: ${erste.name}`,
     `- Verschoben nach: ${donePath}`,
     `- Ziel: ${uebergabeText}`,
+    `- Quelle: ${quelle ?? 'ohne Kennzeichnung (Owner-Mail oder lokale Datei)'}`,
     '- Status: Prompt uebergeben (Claude Code war aufnahmebereit).',
     rest.length > 0
       ? `- Noch in der Warteschlange: ${rest.length} (${rest.map(r => r.name).join(', ')})`
