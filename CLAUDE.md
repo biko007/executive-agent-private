@@ -418,6 +418,8 @@ Owner-Befunde gefunden (Mailkonten 08.12., Zahlungen und Buchungen 09.12.); das 
 `bun run scripts/eigene-ablage.ts --datei <lokal> --ziel "<SharePoint-Pfad>|dropbox:/<Pfad>" --vorgang v-… --anlass <report>`
 ab (überschreibt nie, vermerkt ID + Hash). Lag die Datei schon anders ab: `--vermerken`. Ohne Vermerk liest der
 Stundenlauf die eigene Ablage als neue Post (Befund 09.12.2026: 9 doppelte Vorgänge).
+Zweite Linie (Punkt 5, 10.12.2026): Schreibt cc an diesem Skript vorbei nach Dropbox `/Austausch/`, muss der Report
+jeden Dateinamen nennen — der Stundenlauf erkennt ihn dann als eigenes Artefakt (`sekretariat/eigene-artefakte.ts`).
 
 Schutz: Ohne Zahlungs-Tatsache bleibt eine verlangte Zahlung stehen (`zahlungBleibtOffen`). Zuordnung nur
 eindeutig; sonst geschieht nichts.

@@ -57,6 +57,7 @@ import { fristAbgleich, type GesendeteMail } from '../src/modules/sekretariat/fr
 import { eigeneAntworten } from '../src/modules/sekretariat/gesendet.js';
 import { zahlungsabgleich, buchungenNachziehen } from '../src/modules/sekretariat/zahlungsabgleich.js';
 import { bankOrdnerLauf } from '../src/modules/banking/quellen.js';
+import { berichtsDateien } from '../src/modules/sekretariat/eigene-artefakte.js';
 import { aktenpruefung, pruefReport } from '../src/modules/sekretariat/aktenpruefung.js';
 import { fremdbuchungenAbgleichen, termineAbgleichen } from '../src/modules/sekretariat/rueckkanaele.js';
 import { graphKalenderApi, graphZugangAusEnv } from '../src/modules/reise-import/kalender-graph.js';
@@ -727,6 +728,8 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
       anhangLesen: (e) => pdfAnhaengeText(e as any),
       /* Eigene Ablagen (Owner 10.12.2026) sind keine neue Post. */
       eigeneAblagen: ladeEigeneAblagen(DOK_ZUSTAND),
+      /* Punkt 5 (Owner 10.12.2026): Dateinamen aus cc-Reports = eigene Artefakte. */
+      berichtsDateien: berichtsDateien(SPEC, jetzt),
       ...(vb ? { kostenDeckelUsd: VORBRIEFING_DECKEL_USD } : {}),
       bankVersicherer: /@([a-z0-9.-]*\.)?(ksk-tut\.de|vbsdn\.de|volksbank[a-z-]*\.de|vr-?bank[a-z-]*\.de|dzprivatbank\.com|comdirect\.de|revolut\.com|ubs\.com|gothaer\.(de|info)|allianz\.de|alte-leipziger\.de|standardlife\.de|ruv\.de|helvetia\.(de|ch)|pantaenius\.(de|com)|vohrer\.de|swisslife\.de|nuernberger\.de|debeka\.de|ergo\.de|axa\.de|hdi\.de)$/i,
     });

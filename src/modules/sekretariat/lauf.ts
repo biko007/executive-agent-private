@@ -29,6 +29,7 @@ import { bestimmeAbsender, persoenlicheNamen, type Absender } from '../absender/
 import type { Regelwerk } from '../mail-register/relevanz.js';
 import type { DokRegeln } from '../doc-register/relevanz.js';
 import { findeEigeneAblage, type EigeneAblage } from '../doc-register/eigene-ablage.js';
+import { eigenesArtefakt } from './eigene-artefakte.js';
 
 export type Status = 'erfasst' | 'abgelegt' | 'wartet' | 'fehler' | 'vorschlag' | 'netz';
 
@@ -170,6 +171,8 @@ export interface SekretariatDeps {
    * Vorgang, kein Wiederöffnen — nur Zuordnung zum vermerkten Vorgang.
    */
   eigeneAblagen?: EigeneAblage[];
+  /** Punkt 5 (Owner 10.12.2026): Dateinamen aus cc-Reports der letzten 14 Tage (eigene-artefakte.ts). */
+  berichtsDateien?: Map<string, string>;
 }
 
 export interface Zaehler {
@@ -361,6 +364,19 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
       z.vorgefiltert++;
       haenge(d, 'nichtRelevant', { zeit, kennung: e.kennung, titel: e.titel, von: e.von, grund: 'eigene Ablage', beleg: st.beleg });
       log(`[sekretariat] ${e.kennung} eigene Ablage${v ? ` → ${v.kennung}` : ''} (${eigenVermerk.durch})`);
+      await sichere(d, s);
+      continue;
+    }
+
+    /* Punkt 5 (Owner 10.12.2026): selbst erzeugte Artefakte ohne Vermerk (in cc-Report genannt, Auftrag mit QUELLE-Kopf)
+       sind keine neue Post — kein neuer Vorgang, keine KI. */
+    const artefakt = eigenesArtefakt(e, d.berichtsDateien ?? new Map());
+    if (artefakt) {
+      Object.assign(st, { status: 'abgelegt', vorfilter: 'eigenes Artefakt', begruendung: `Eigenes Artefakt: ${artefakt} — keine neue Post`, wartend: undefined });
+      st.kette.abgelegt = zeit;
+      z.vorgefiltert++;
+      haenge(d, 'nichtRelevant', { zeit, kennung: e.kennung, titel: e.titel, von: e.von, grund: `eigenes Artefakt: ${artefakt}`, beleg: st.beleg });
+      log(`[sekretariat] ${e.kennung} eigenes Artefakt (${artefakt.slice(0, 80)})`);
       await sichere(d, s);
       continue;
     }
