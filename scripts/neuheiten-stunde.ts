@@ -57,6 +57,7 @@ import { fristAbgleich, type GesendeteMail } from '../src/modules/sekretariat/fr
 import { eigeneAntworten } from '../src/modules/sekretariat/gesendet.js';
 import { zahlungsabgleich, buchungenNachziehen } from '../src/modules/sekretariat/zahlungsabgleich.js';
 import { bankOrdnerLauf } from '../src/modules/banking/quellen.js';
+import { paypalAbgleich } from '../src/modules/banking/paypal-abgleich.js';
 import { berichtsDateien } from '../src/modules/sekretariat/eigene-artefakte.js';
 import { aktenpruefung, pruefReport } from '../src/modules/sekretariat/aktenpruefung.js';
 import { fremdbuchungenAbgleichen, termineAbgleichen } from '../src/modules/sekretariat/rueckkanaele.js';
@@ -811,6 +812,11 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
           if (bo.neu.length) log(`bankordner: ${bo.neu.length} neue Datei(en): ${bo.neu.map((x) => `${path.basename(x.datei)} ${x.status}`).join(', ')}`);
         }
       } catch (e: any) { warn(`neuheiten: Bankordner nicht prüfbar: ${String(e?.message ?? e).slice(0, 200)}`); }
+      /* PayPal-Kernregel (Owner 10.12.2026): PayPal-Ausgleich ↔ Bank-/Kartenlastschrift verknüpfen; gezählt wird die Bankzeile. */
+      try {
+        const pa = await paypalAbgleich({ actor: 'neuheiten-stunde' });
+        if (pa.neu) log(`paypal-abgleich: ${pa.neu} PayPal-Zeile(n) mit Bankzeile verknüpft, ${pa.ohne} noch ohne`);
+      } catch (e: any) { warn(`neuheiten: PayPal-Abgleich nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }
       /* Zahlungsabgleich (Owner 09.12.2026, Befund Heizöl Sambale): Bankumsätze sind Tatsachen zum Vorgang wie
          neue Post — gezahlt/eingegangen → nächster Schritt neu, Warten auf die Zahlung endet. Nach der Belegautomatik,
          damit deren Buchungen schon stehen. */

@@ -27,11 +27,17 @@ export interface Bewegung {
   id: number; datum: string; betrag: number; konto: string; gegenueber: string; zweck: string; ibanGegen: string; code: string;
 }
 export type Einordnung = 'offen' | 'vorgang' | 'gebucht' | 'miete' | 'markiert' | 'kartenausgleich' | 'eigene-konten' | 'wallet-ausgleich';
-/** Bankseitige Abbuchung zugunsten eines angebundenen Wallets (Punkt 3): die Ausgabe steht dort mit Händler. */
+/** Bankseitige Aufladung eines Wallets mit eigenem Guthaben (Punkt 3): Eigenübertrag, die Ausgabe steht dort mit Händler. */
 export const WALLETS: { muster: RegExp; konto: string }[] = [
-  { muster: /paypal/i, konto: 'PAYPAL-1' },
   { muster: /revolut/i, konto: 'REVOLUT-GIRO-1' },
 ];
+/**
+ * Spiegelkonten (Owner-Kernregel 10.12.2026, PayPal-Auftrag): PayPal hat kein Guthaben, jede Zahlung wird sofort per
+ * Lastschrift vom Bankkonto eingezogen. Gezählt wird die Bank-/Kartenzeile („PayPal Europe …“), angereichert mit Händler,
+ * Rechnungsnummer und PayPal-Code; die PayPal-Zeilen selbst zählen nie als Ausgabe oder Einnahme.
+ * (Bis 10.12.2026 22:00 umgekehrt – eigener Fehler aus Punkt 3.)
+ */
+export const SPIEGEL_KONTEN = ['PAYPAL-1'];
 export interface OhneVorgangMarke { grund: string; von: string; zeit: string }
 
 /** Ordnet eine Bewegung ein (rein, getestet). Reihenfolge: Zuordnung vor Regel vor Markierung. */
@@ -40,6 +46,7 @@ export function einordnen(b: Bewegung, z: { vorgang: Set<number>; gebucht: Set<n
   if (z.vorgang.has(b.id)) return 'vorgang';
   if (z.gebucht.has(b.id)) return 'gebucht';
   if (z.miete.has(b.id)) return 'miete';
+  if (z.kontoKennung && SPIEGEL_KONTEN.includes(z.kontoKennung)) return 'wallet-ausgleich';
   if (KARTENAUSGLEICH.includes(b.code)) return 'kartenausgleich';
   if (b.ibanGegen && z.eigeneIbans.has(b.ibanGegen)) return 'eigene-konten';
   /* Nur im abgedeckten Zeitraum: davor fehlt die Wallet-Seite, dann bleibt die Bankzeile die einzige Spur. */
@@ -66,8 +73,20 @@ export interface BewegungsListe {
 export async function bewegungenOhneVorgang(zustand: string, jetzt = new Date()): Promise<BewegungsListe> {
   const { rows } = await query<any>(
     `SELECT t.id, t.booking_date, t.amount, a.display_name AS konto, coalesce(t.counterparty_name, '') AS g, coalesce(t.reference, '') AS z,
-            upper(replace(coalesce(t.counterparty_iban, ''), ' ', '')) AS iban, coalesce(t.transaction_code, '') AS code, a.iban AS kennung
+            upper(replace(coalesce(t.counterparty_iban, ''), ' ', '')) AS iban, coalesce(t.transaction_code, '') AS code, a.iban AS kennung,
+            pp.name AS pp_name, pp.zweck AS pp_zweck, pp.code AS pp_code
        FROM banking_transactions t JOIN banking_accounts a ON a.id = t.account_id
+       /* PayPal-Anreicherung (Kernregel 10.12.2026): Händler, Rechnung und Code aus der verknüpften PayPal-Zeile (banking/paypal-abgleich.ts). */
+       LEFT JOIN LATERAL (
+         /* Zahlung zur Gutschrift: direkt über „Zugehöriger Transaktionscode“; bei Fremdwährung zeigen beide auf die (nicht
+            importierte) CHF/USD-Zahlung, dann die EUR-Umrechnungszeile mit gleichem Bezug; ohne Bezug die Gutschrift selbst. */
+         SELECT coalesce(z.counterparty_name, f.counterparty_name) AS name, coalesce(z.reference, f.reference) AS zweck,
+                coalesce(z.raw_payload->>'transaktion', f.raw_payload->>'transaktion') AS code
+           FROM banking_transactions f
+           LEFT JOIN banking_transactions z ON z.account_id = f.account_id AND z.id <> f.id AND coalesce(z.transaction_code, '') <> 'UEBERTRAG'
+                AND (z.raw_payload->>'transaktion' = f.raw_payload->>'bezug' OR z.raw_payload->>'bezug' = f.raw_payload->>'bezug')
+          WHERE f.raw_payload->>'bank_umsatz' = t.id::text
+          ORDER BY (z.raw_payload->>'transaktion' = f.raw_payload->>'bezug') DESC NULLS LAST LIMIT 1) pp ON true
       WHERE t.duplicate_of IS NULL AND abs(t.amount) > $1 AND a.status = 'active' AND coalesce(a.account_type, '') <> 'familie'
         AND t.booking_date >= ($2::date - $3::int) ORDER BY t.booking_date DESC, t.id DESC`,
     [SCHWELLE_EUR, jetzt.toISOString().slice(0, 10), FENSTER_TAGE]);
@@ -87,6 +106,10 @@ export async function bewegungenOhneVorgang(zustand: string, jetzt = new Date())
   for (const r of rows) {
     const datum = new Date(r.booking_date).toISOString().slice(0, 10);
     const b: Bewegung = { id: Number(r.id), datum, betrag: Number(r.amount), konto: r.konto ?? '', gegenueber: r.g, zweck: String(r.z).slice(0, 140), ibanGegen: r.iban, code: r.code };
+    if (r.pp_name || r.pp_code) {
+      b.gegenueber = `PayPal: ${r.pp_name || 'unbekannt'}`;
+      b.zweck = `${String(r.pp_zweck ?? '').replace(/ \| Ausgleich – keine Ausgabe$/, '')} | PayPal ${r.pp_code ?? ''}`.slice(0, 140);
+    }
     const e = einordnen(b, { ...z, kontoKennung: r.kennung });
     zaehler[e]++;
     if (e === 'offen') offen.push({ ...b, ibanGegen: b.ibanGegen ? `…${b.ibanGegen.slice(-4)}` : '', tageAlt: Math.round((jetzt.getTime() - new Date(`${datum}T12:00:00Z`).getTime()) / 86400000) });

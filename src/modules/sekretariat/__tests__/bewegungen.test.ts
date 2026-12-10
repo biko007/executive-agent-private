@@ -33,12 +33,16 @@ describe('einordnen', () => {
     expect(einordnen(b({ ibanGegen: 'DE11111111111111111111' }), { ...leer(), eigeneIbans: new Set(['DE66643901300034840028']) })).toBe('offen');
     expect(einordnen(b({}), { ...leer(), markiert: new Set([1]) })).toBe('markiert');
   });
-  test('PayPal-Abbuchung auf der Bank: im abgedeckten Zeitraum Ausgleich, davor offen, auf dem PayPal-Konto selbst nie', () => {
-    const w = { ...leer(), walletBis: new Map([['PAYPAL-1', '2026-12-10']]) };
-    expect(einordnen(b({ gegenueber: 'PayPal Europe S.a.r.l. et Ci', datum: '2026-12-09' }), w)).toBe('wallet-ausgleich');
-    expect(einordnen(b({ gegenueber: 'PayPal Europe S.a.r.l. et Ci', datum: '2026-12-11' }), w)).toBe('offen');
+  test('PayPal-Kernregel (Owner 10.12.2026): Bankzeile zählt, PayPal-Zeile nie', () => {
     expect(einordnen(b({ gegenueber: 'PayPal Europe S.a.r.l. et Ci', datum: '2026-12-09' }), leer())).toBe('offen');
-    expect(einordnen(b({ gegenueber: 'Händler via PayPal', datum: '2026-12-09' }), { ...w, kontoKennung: 'PAYPAL-1' })).toBe('offen');
+    expect(einordnen(b({ gegenueber: 'Händler via PayPal' }), { ...leer(), kontoKennung: 'PAYPAL-1' })).toBe('wallet-ausgleich');
+    expect(einordnen(b({ gegenueber: 'HUGO BOSS', betrag: 409.85 }), { ...leer(), kontoKennung: 'PAYPAL-1' })).toBe('wallet-ausgleich');
+  });
+  test('Revolut-Aufladung auf der Bank: im abgedeckten Zeitraum Ausgleich, davor offen, auf Revolut selbst nie', () => {
+    const w = { ...leer(), walletBis: new Map([['REVOLUT-GIRO-1', '2026-12-10']]) };
+    expect(einordnen(b({ gegenueber: 'Revolut Bank UAB', datum: '2026-12-09' }), w)).toBe('wallet-ausgleich');
+    expect(einordnen(b({ gegenueber: 'Revolut Bank UAB', datum: '2026-12-11' }), w)).toBe('offen');
+    expect(einordnen(b({ gegenueber: 'Kartenzahlung Revolut', datum: '2026-12-09' }), { ...w, kontoKennung: 'REVOLUT-GIRO-1' })).toBe('offen');
   });
   test('Händlertext mit „LSV“ ohne Code bleibt offen', () => {
     expect(einordnen(b({ gegenueber: 'LSV GmbH', code: '' }), leer())).toBe('offen');
