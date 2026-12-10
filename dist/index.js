@@ -12,6 +12,7 @@ import { registerWikiHttpRoutes, registerWikiTools } from "./src/modules/wiki/in
 import { registerFamilieHttpRoutes, ladeFamilienUebersicht, familieMonatszeilen, vormonat } from "./src/modules/familie/index.js";
 /* Global Snow Monitor (Owner-Auftrag 30.11.2026): Routen, Boot-Migration, Einschub im Morgenbriefing. */
 import { registerSekretariatHttpRoutes } from "./src/modules/sekretariat/routes.js";
+import { zahlungsliste, zahlungsZeile, wochentagBerlin } from "./src/modules/sekretariat/zahlungslauf.js";
 import { registerSnowHttpRoutes, offeneBriefingZeile as snowBriefingZeile, markiereImMorgenbriefing as snowImMorgenbriefing } from "./src/modules/snow/index.js";
 import { registerReiseteilnehmerHttpRoutes } from "./src/modules/reiseteilnehmer/index.js";
 import { registerPECommands } from "./src/modules/pe/index.js";
@@ -2184,6 +2185,10 @@ export default function (api) {
         /* Snow Monitor (30.11.2026): an Berichtstagen eine Zeile, wenn das Snow Briefing
            der letzten 24 h noch in keinem Morgenbriefing stand. Fehler → ohne Zeile. */
         const snow = await snowBriefingZeile().catch(() => null);
+        /* Zahlungslauf (Owner 09.12.2026): montags die Woche, sonst nur bei fälligen Überweisungen. Fehler → ohne Zeile. */
+        const zahlungenZeile = await zahlungsliste(now)
+            .then((l) => zahlungsZeile(l, wochentagBerlin(now), 'https://app.bikobickel.de/dashboard/?tab=sekretariat&ansicht=zahlungen'))
+            .catch(() => null);
         const kurzZeilen = morgenKurzZeilen({
             datumKurz: datumKurzTag(kurzTag),
             zustellung: eintrag ? zustellText(eintrag) : undefined,
@@ -2218,6 +2223,7 @@ export default function (api) {
             trading: tradingPausiert() ? null : !tradingStatus ? ausfallZeile('Trading-Agent') : tradingStatus.connected ? null : '📈 Trading (Paper): NICHT verbunden ⚠️',
             ccLogin: kurzCcLogin(heuteBerlin),
             schnee: snow?.zeile ?? null,
+            zahlungen: zahlungenZeile,
         });
         api.logger.info(`[briefing] Kurzfassung Morgen: ${zeilenZahl(kurzZeilen)} Zeilen`);
         const diaetNeu = {
