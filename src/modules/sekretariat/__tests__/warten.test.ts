@@ -76,3 +76,12 @@ describe('Richtung', () => {
     expect(richtungAus('Antwort Vermieter zur Kaution')).toBeNull();
   });
 });
+
+describe('Stichworte ohne Allerweltswörter (Probe am Bestand 11.12.2026)', () => {
+  test('GmbH, Rückerstattung, Bestätigung zählen nicht; Namen bleiben', () => {
+    const z = '2026-12-11T10:00:00Z';
+    expect(wartenBedingung('Zahlung 531,63 € an H. Maurer GmbH (RE 26115980)', '2026-12-16', z, 'cc').worte).toEqual(['maurer']);
+    expect(wartenBedingung('Zahlungseingang Tesla Rückerstattung Anzahlung Cybertruck', '2026-12-22', z, 'cc').worte).toEqual(['tesla', 'cybertruck']);
+    expect(wartenBedingung('SIPD Stony Mountain: Bestätigung der Abstände', '2026-12-31', z, 'cc').worte).not.toContain('bestätigung');
+  });
+});

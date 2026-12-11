@@ -43,12 +43,21 @@ export class WartenFehler extends Error {
   constructor(public code: 'WORAUF_FEHLT' | 'TERMIN_FEHLT' | 'TERMIN_VERGANGEN', msg: string) { super(msg); }
 }
 
+/**
+ * Wörter, die beim Warten in vielen fremden Umsätzen und Betreffzeilen stehen und darum nichts unterscheiden
+ * (Probe am Bestand 11.12.2026: „GmbH“ + Betrag ±2 % traf die Stadtwerke statt Maurer, „Rückerstattung“ einen fremden
+ * Revolut-Umsatz, der Absender „tobagrown“ jede TobaGrown-Mail). Ergänzt die Füllwörter aus ruhen.ts.
+ */
+const WARTEN_FUELL = new Set(['gmbh', 'mbh', 'gbr', 'ohg', 'zahlungseingang', 'erstattung', 'rückerstattung', 'rueckerstattung',
+  'gutschrift', 'rückzahlung', 'rueckzahlung', 'rückgabe', 'lastschrift', 'abbuchung', 'überweisung', 'anzahlung', 'zahlungslauf',
+  'bestätigung', 'bestaetigung', 'lieferung', 'versand', 'termin', 'frist', 'kunde', 'kundennummer']);
+
 export function wartenBedingung(text: string | undefined, termin: string | undefined, zeit: string, quelle: WartenBedingung['quelle']): WartenBedingung {
   const worauf = String(text ?? '').trim();
   if (worauf.length < 5) throw new WartenFehler('WORAUF_FEHLT', 'Wartet braucht einen Text: worauf wird gewartet?');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(termin ?? ''))) throw new WartenFehler('TERMIN_FEHLT', 'Wartet braucht einen Termin (JJJJ-MM-TT)');
   if (termin! <= zeit.slice(0, 10)) throw new WartenFehler('TERMIN_VERGANGEN', 'Der Termin muss nach heute liegen');
-  return { worauf: worauf.slice(0, 500), termin: termin!, seit: zeit, betrag: betragAus(worauf), worte: worteAus(worauf), quelle };
+  return { worauf: worauf.slice(0, 500), termin: termin!, seit: zeit, betrag: betragAus(worauf), worte: worteAus(worauf).filter((w) => !WARTEN_FUELL.has(w)), quelle };
 }
 
 /** Status setzen (im Vorgangsobjekt, ohne Speichern): gemeinsam für Dashboard, Rückmeldung und Bestand. */
