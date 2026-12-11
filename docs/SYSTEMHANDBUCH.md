@@ -225,7 +225,7 @@ Postfächer (M365 juergen.bickel@, data@, hans.dampf@, **rechnung@** seit 29.11.
   - **Von cc:** Eine Rückmeldung mit `owner_aufgabe: nein` und `wartet_auf: "…"` (optional `termin: JJJJ-MM-TT`, sonst die Frist des Vorgangs) setzt „wartet“ statt „Ergebnis prüfen“ (`rueckmeldung.ts`). Ohne gültigen Termin nach heute bleibt es bei „Ergebnis prüfen“, mit Vermerk. Ein Report mit `status: ok` und Warten schließt nicht ab. Den Auftragstext dazu erzeugt `auftrag.ts` `wartenZeilen`.
   - **Wecken (Stundenlauf `wartendePruefen`, nach `ruhendePruefen`):** Der Vorgang wird wieder offen und steht mit Hinweis unter „Für Sie“ (Ergebnis prüfen), sobald eines davon eintrifft:
     - ein passender Umsatz (Betrag ±2 % und Stichwort, alle Konten; manuelle Quellen wie Karte …3125 erst nach dem CSV-Import);
-    - neue Post mit Stichwort;
+    - neue Post mit Stichwort im Betreff (der Absender zählt nicht; Allerweltswörter wie „GmbH“, „Rückerstattung“ oder „Bestätigung“ zählen nicht; wer auf eine Erstattung oder einen Eingang wartet, dem zählen nur Gutschriften);
     - Post, die dem Vorgang zugeordnet wird (`lauf.ts`);
     - eine Zahlung oder Buchung aus dem Zahlungsabgleich.
   - **Am Termin ohne Eingang** wird der Vorgang wieder offen, mit dem Text „Überfällig: … ist nicht eingetroffen“ und einer Frist am Termintag → „⚡ Jetzt handeln“.

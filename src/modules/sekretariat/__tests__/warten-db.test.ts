@@ -144,6 +144,9 @@ describe('Stundenlauf: wartendePruefen', () => {
     /* Abbuchung desselben Gegenübers (Supercharger) weckt eine Erstattung nicht. */
     await db.query(`INSERT INTO banking_transactions (account_id, bank_transaction_id, booking_date, amount, currency, counterparty_name, raw_payload, imported_at)
                     VALUES (1, 'w0', '2026-12-12', -250.00, 'EUR', 'TESLA SUPERCHARGER', '{}', '2026-12-12T09:00:00Z')`);
+    /* Mail von Tesla ohne Stichwort im Betreff (Servicetermin) weckt nicht — Absender zählt beim Warten nicht. */
+    await db.query(`INSERT INTO sek_elemente (id, vorgang, status, datum, daten) VALUES ('m-tesla-1', NULL, 'netz', '2026-12-12T08:00:00Z', $1::jsonb)`,
+      [JSON.stringify({ kennung: 'm-tesla-1', titel: 'Bestätigung des Mobilservicetermins', von: 'service@tesla.com', datum: '2026-12-12T08:00:00Z' })]);
     let r = await warten.wartendePruefen({ zustand: u.zustand, jetzt: new Date('2026-12-12T10:00:00Z') });
     expect(r.geweckt).toEqual([]);
     await db.query(`INSERT INTO banking_transactions (account_id, bank_transaction_id, booking_date, amount, currency, counterparty_name, raw_payload, imported_at)

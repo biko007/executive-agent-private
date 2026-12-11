@@ -112,7 +112,11 @@ export async function wartendePruefen(o: { zustand: string; jetzt?: Date; log?: 
   for (const v of liste) {
     const w = v.warten!;
     const richtung = richtungAus(w.worauf);
-    const anlass = anlassSeit(w, richtung ? { ...daten, u: daten.u.filter((x) => (Number(x.amount) > 0) === (richtung === 'ein')) } : daten);
+    /* Post: nur der Betreff zählt, nicht der Absender — sonst weckt jede Tesla-Mail die Cybertruck-Erstattung
+       (Probe 11.12.2026). Post, die dem Vorgang zugeordnet wird, weckt ohnehin (lauf.ts). */
+    const post = daten.e.map((x) => ({ ...x, von: '' }));
+    const umsaetze = richtung ? daten.u.filter((x) => (Number(x.amount) > 0) === (richtung === 'ein')) : daten.u;
+    const anlass = anlassSeit(w, { u: umsaetze, e: post });
     let grund: string | null = null;
     let ueberfaellig = false;
     if (anlass) grund = `${anlass} (erwartet: ${w.worauf})`;
