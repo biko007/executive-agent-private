@@ -110,6 +110,34 @@ async function wecken(zustand: string, v: Vorgang, grund: string, zeit: string) 
     before: { status: 'ruhend' }, after: { status: 'offen', grund }, source: 'zustandsregel' });
 }
 
+/** Neue Umsätze und neue Post seit `aeltester` — einmal laden, dann je Vorgang ab seinem `seit` filtern (auch warten.ts). */
+export interface NeueDaten {
+  u: Array<{ id: string; amount: string; counterparty_name: string | null; reference: string | null; booking_date: Date; konto: string | null; imported_at: Date }>;
+  e: Array<{ kennung: string; titel: string | null; von: string | null; betraege: any; erfasst: string | null }>;
+}
+export async function ladeNeueDaten(aeltester: string): Promise<NeueDaten> {
+  const { rows: u } = await query<NeueDaten['u'][number]>(
+    `SELECT t.id, t.amount, t.counterparty_name, t.reference, t.booking_date, a.display_name AS konto, t.imported_at
+       FROM banking_transactions t LEFT JOIN banking_accounts a ON a.id = t.account_id
+      WHERE t.duplicate_of IS NULL AND t.imported_at >= $1`, [aeltester]);
+  const { rows: e } = await query<NeueDaten['e'][number]>(
+    `SELECT id AS kennung, daten->>'titel' AS titel, daten->>'von' AS von, daten->'bewertung'->'fakten'->'betraege' AS betraege,
+            daten->>'datum' AS erfasst
+       FROM sek_elemente WHERE updated_at >= $1 AND daten->>'datum' >= $2`, [aeltester, aeltester.slice(0, 10)]);
+  return { u, e };
+}
+
+/** Anlass aus den Daten seit `r.seit` oder null (gleiche Regel für Ruhen und Warten). */
+export function anlassSeit(r: Pick<RuhenBedingung, 'seit' | 'betrag' | 'worte'>, d: NeueDaten): string | null {
+  const neuU: NeuerUmsatz[] = d.u.filter((x) => new Date(x.imported_at).toISOString() >= r.seit).map((x) => ({
+    id: Number(x.id), betrag: Number(x.amount), text: `${x.counterparty_name ?? ''} ${x.reference ?? ''}`.trim(),
+    datum: new Date(x.booking_date).toISOString().slice(0, 10), konto: x.konto ?? 'Konto' }));
+  const neuP: NeuePost[] = d.e.filter((x) => (x.erfasst ?? '') >= r.seit).map((x) => ({
+    kennung: x.kennung, titel: x.titel ?? '', von: x.von ?? '',
+    betraege: (Array.isArray(x.betraege) ? x.betraege : []).map((b: any) => Number(b?.betrag)).filter((n: number) => Number.isFinite(n)) }));
+  return bedingungErfuellt(r as RuhenBedingung, neuU, neuP);
+}
+
 /** Stundenlauf: ruhende Vorgänge mit Bedingung prüfen. Ohne Bedingung: nur zählen. */
 export async function ruhendePruefen(o: { zustand: string; jetzt?: Date; log?: (s: string) => void }):
   Promise<{ geprueft: number; geweckt: { kennung: string; kurz: string | null; grund: string }[]; ohneBedingung: number }> {
@@ -121,27 +149,13 @@ export async function ruhendePruefen(o: { zustand: string; jetzt?: Date; log?: (
   const mit = rows.map((r) => r.daten).filter((v) => v.ruhen?.seit);
   const geweckt: { kennung: string; kurz: string | null; grund: string }[] = [];
   if (mit.length) {
-    const aeltester = mit.map((v) => v.ruhen!.seit).sort()[0];
-    const { rows: u } = await query<{ id: string; amount: string; counterparty_name: string | null; reference: string | null; booking_date: Date; konto: string | null; imported_at: Date }>(
-      `SELECT t.id, t.amount, t.counterparty_name, t.reference, t.booking_date, a.display_name AS konto, t.imported_at
-         FROM banking_transactions t LEFT JOIN banking_accounts a ON a.id = t.account_id
-        WHERE t.duplicate_of IS NULL AND t.imported_at >= $1`, [aeltester]);
-    const { rows: e } = await query<{ kennung: string; titel: string | null; von: string | null; betraege: any; erfasst: string | null }>(
-      `SELECT id AS kennung, daten->>'titel' AS titel, daten->>'von' AS von, daten->'bewertung'->'fakten'->'betraege' AS betraege,
-              daten->>'datum' AS erfasst
-         FROM sek_elemente WHERE updated_at >= $1 AND daten->>'datum' >= $2`, [aeltester, aeltester.slice(0, 10)]);
+    const daten = await ladeNeueDaten(mit.map((v) => v.ruhen!.seit).sort()[0]);
     for (const v of mit) {
       const r = v.ruhen!;
       let grund: string | null = null;
       if (r.wiedervorlage <= heute) grund = `Wiedervorlage ${r.wiedervorlage} erreicht (Bedingung: ${r.bedingung})`;
       else {
-        const neuU: NeuerUmsatz[] = u.filter((x) => new Date(x.imported_at).toISOString() >= r.seit).map((x) => ({
-          id: Number(x.id), betrag: Number(x.amount), text: `${x.counterparty_name ?? ''} ${x.reference ?? ''}`.trim(),
-          datum: new Date(x.booking_date).toISOString().slice(0, 10), konto: x.konto ?? 'Konto' }));
-        const neuP: NeuePost[] = e.filter((x) => (x.erfasst ?? '') >= r.seit).map((x) => ({
-          kennung: x.kennung, titel: x.titel ?? '', von: x.von ?? '',
-          betraege: (Array.isArray(x.betraege) ? x.betraege : []).map((b: any) => Number(b?.betrag)).filter((n: number) => Number.isFinite(n)) }));
-        const anlass = bedingungErfuellt(r, neuU, neuP);
+        const anlass = anlassSeit(r, daten);
         if (anlass) grund = `Bedingung erfüllt (${r.bedingung}): ${anlass}`;
       }
       if (!grund) continue;

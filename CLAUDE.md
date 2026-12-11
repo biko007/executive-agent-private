@@ -436,6 +436,8 @@ eindeutig; sonst geschieht nichts.
 
 **Fristen und Kalender (Owner 11.12.2026 10:42):** Kalendereinträge nur mit dem Owner-Häkchen „auch im M365-Kalender“. Bei Art d steht es im Auftrag: entweder die Zeile `scripts/sek-kalender.ts --vorgang … --datum …` oder ausdrücklich „Kein Kalendereintrag“. Ohne diese Zeile legt cc **keinen** Termin an. Fristen über `sekretariat-korrektur.ts` anlegen (setzt `angelegt`). Für Fristen, die bei Anlage mehr als 30 Tage entfernt sind, kommt 14 Tage vorher einmal eine Vorwarnung im Morgenbriefing (`sekretariat/fristinfo.ts`; SYSTEMHANDBUCH 4.2a).
 
+**Wartet mit Termin (Owner 11.12.2026 10:49):** Hat der Owner nach einem Sekretariat-Auftrag nichts zu tun und wird nur auf Dritte gewartet (Zahlung, Antwort, Lieferung), schreibt cc in den Reportkopf `owner_aufgabe: nein`, `wartet_auf: "<worauf, mit Betrag/Gegenüber>"` und `termin: JJJJ-MM-TT` (fehlt er, gilt die Frist). Der Vorgang geht dann auf „wartet“ statt „Ergebnis prüfen“ und kommt zurück, sobald das Erwartete eintrifft oder der Termin erreicht ist (`sekretariat/warten.ts`, SYSTEMHANDBUCH 4.2a). Hat der Owner etwas zu entscheiden: `owner_aufgabe: ja` oder die Zeile weglassen.
+
 **Zahlungslauf (Owner 09.12.2026):** `sekretariat/zahlungslauf.ts` liest stündlich je Vorgang die offene Zahlung aus dem nächsten
 Schritt (KI nur bei geändertem Schritt, Betrag nur wörtlich belegt, Gesundheit nie ans Modell); Dashboard Sekretariat → „Zahlungen“,
 Morgenbriefing montags eine Zeile, sonst nur bei Fälligkeit. Nur Anzeige — Überweisungen anlegen braucht eine Änderung von C3.

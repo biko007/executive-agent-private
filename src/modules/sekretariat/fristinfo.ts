@@ -38,6 +38,7 @@ export interface VorgangFuerFrist {
   kennung: string; kurz?: string | null; titel: string; status: string; vorschlag?: string; erstellt: string;
   frist?: string | null; fristen?: FristEintrag[];
   ruhen?: { bedingung: string; wiedervorlage: string } | null;
+  warten?: { worauf: string; termin: string; kalender?: unknown } | null;
 }
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
@@ -123,6 +124,8 @@ export interface VorgangFristInfo {
   /** Frist laut Akte (KI), die noch nicht angelegt ist — z. B. vor der Freigabe „Frist anlegen“. */
   akte: { datum: string; hinweis: string; beiFreigabe: FristInfo } | null;
   ruhen: string | null;
+  /** „wartet“ mit Termin (warten.ts): worauf, wann es zurückkommt, was dann passiert. */
+  warten: string | null;
 }
 
 /** Alles für die Anzeige am Vorgang und im Freigabefenster (rein, getestet). */
@@ -143,14 +146,19 @@ export function vorgangFristInfo(v: VorgangFuerFrist, heute: string): VorgangFri
   const ruhen = v.status === 'ruhend' && v.ruhen
     ? `Ruht. Wieder offen spätestens am ${dm(v.ruhen.wiedervorlage)} (Stundenlauf) oder früher, sobald die Bedingung erfüllt ist („${v.ruhen.bedingung}“) – dann steht der Vorgang wieder unter „Für Sie“. Fristen des Vorgangs erinnern auch während des Ruhens.`
     : null;
-  return { fristen, akte, ruhen };
+  const warten = v.status === 'wartet' && v.warten
+    ? `Wartet auf „${v.warten.worauf}“ – Termin ${dm(v.warten.termin)}${v.warten.kalender ? ' (auch im M365-Kalender)' : ''}. `
+      + 'Trifft es ein (passender Umsatz ±2 % mit Stichwort oder Post zum Vorgang, Stundenlauf), steht der Vorgang mit Hinweis wieder unter „Für Sie“ (Ergebnis prüfen). '
+      + `Sonst am ${dm(v.warten.termin)} wieder offen als „Überfällig: … ist nicht eingetroffen“ unter „⚡ Jetzt handeln“. Fristen des Vorgangs erinnern weiter.`
+    : null;
+  return { fristen, akte, ruhen, warten };
 }
 
 // ── Gedächtnis der Vorwarnungen (nur nach Zustellung geschrieben, wie die Telegram-Diät) ──
 
 const PERSONAL = path.join(os.homedir(), '.openclaw', 'workspace', 'artifacts', 'personal');
 export const VORWARNUNG_DATEI = path.join(PERSONAL, 'briefing', 'vorwarnung-gemeldet.json');
-const ABBILD = path.join(PERSONAL, 'sekretariat', 'vorgaenge.json');
+export const ABBILD = path.join(PERSONAL, 'sekretariat', 'vorgaenge.json');
 
 export function leseGemeldet(datei = VORWARNUNG_DATEI): Set<string> {
   try { const d = JSON.parse(fs.readFileSync(datei, 'utf-8')); return new Set(Array.isArray(d?.gemeldet) ? d.gemeldet.map((x: any) => String(x.schluessel ?? x)) : []); }

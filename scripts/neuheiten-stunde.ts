@@ -21,6 +21,7 @@
  * Keine relevante Neuheit in der Stunde: kein Report, keine Meldung, nur Journal.
  */
 import { ruhendePruefen } from '../src/modules/sekretariat/ruhen.js';
+import { wartendePruefen } from '../src/modules/sekretariat/warten.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -837,6 +838,11 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
         const rp = await ruhendePruefen({ zustand: SEK_ZUSTAND, jetzt, log });
         if (rp.geweckt.length) log(`sekretariat-ruhend: ${rp.geweckt.length} von ${rp.geprueft} ruhenden Vorgängen wieder offen`);
       } catch (e: any) { warn(`neuheiten: Prüfung ruhender Vorgänge nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }
+      /* „wartet“ mit Termin (Owner 11.12.2026): eingetroffen → Ergebnis prüfen; Termin erreicht → überfällig, Jetzt handeln. */
+      try {
+        const wp = await wartendePruefen({ zustand: SEK_ZUSTAND, jetzt, log });
+        if (wp.geweckt.length) log(`sekretariat-wartet: ${wp.geweckt.length} von ${wp.geprueft} wartenden Vorgängen wieder offen`);
+      } catch (e: any) { warn(`neuheiten: Prüfung wartender Vorgänge nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }
       /* Zahlungslauf (Owner 09.12.2026): Zahlungsangabe je Vorgang neu lesen, wenn sich der Schritt geändert hat —
          nach dem Zahlungsabgleich, damit Bezahltes schon heraus ist. Höchstens 30 KI-Aufrufe je Lauf. */
       try {

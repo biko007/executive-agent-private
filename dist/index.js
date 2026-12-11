@@ -16,7 +16,8 @@ import { zahlungsliste, zahlungsZeile, wochentagBerlin } from "./src/modules/sek
 import { quellenStand, quellenZeile } from "./src/modules/banking/quellen.js";
 import { qualitaetsKennzahlen, qualitaetZeile } from "./src/modules/sekretariat/qualitaet.js";
 import { privatausgaben, privatZeile } from "./src/modules/sekretariat/privatausgaben.js";
-import { vorwarnungenHeute, vorwarnungZeilen, vermerkeGemeldet } from "./src/modules/sekretariat/fristinfo.js";
+import { vorwarnungenHeute, vorwarnungZeilen, vermerkeGemeldet, ABBILD as SEK_ABBILD } from "./src/modules/sekretariat/fristinfo.js";
+import { wartetZeile } from "./src/modules/sekretariat/warten.js";
 import { bewegungenOhneVorgang } from "./src/modules/sekretariat/bewegungen.js";
 import { standardUmgebung } from "./src/modules/sekretariat/akte.js";
 import { registerSnowHttpRoutes, offeneBriefingZeile as snowBriefingZeile, markiereImMorgenbriefing as snowImMorgenbriefing } from "./src/modules/snow/index.js";
@@ -2215,8 +2216,17 @@ export default function (api) {
         catch {
             return [];
         } })();
+        /* „wartet“ mit Termin (Owner 11.12.2026): montags eine Zeile; Termin erreicht → Stundenlauf öffnet mit Frist → „Jetzt handeln“. */
+        const wartetText = wochentagBerlin(now) !== 1 ? null : (() => {
+            try {
+                return wartetZeile(JSON.parse(fs.readFileSync(SEK_ABBILD, 'utf-8')).vorgaenge ?? [], kurzTag);
+            }
+            catch {
+                return null;
+            }
+        })();
         const kurzZeilen = morgenKurzZeilen({
-            vorwarnung: vorwarnungZeilen(vorwarnungListe, 'https://app.bikobickel.de/dashboard/?tab=sekretariat&ansicht=fuer-sie'),
+            vorwarnung: [...(wartetText ? [wartetText] : []), ...vorwarnungZeilen(vorwarnungListe, 'https://app.bikobickel.de/dashboard/?tab=sekretariat&ansicht=fuer-sie')],
             datumKurz: datumKurzTag(kurzTag),
             zustellung: eintrag ? zustellText(eintrag) : undefined,
             // Zone wie im Kopf (Reiseplan), nicht die GPS-Zone — sonst wechselt „MEZ −8/−9" (Nachtrag 3)

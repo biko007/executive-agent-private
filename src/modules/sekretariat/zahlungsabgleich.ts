@@ -20,6 +20,7 @@
  * neu (KI, sonst feste Regel), ein Warten auf diese Zahlung endet, und ein offener Freigabeschritt
  * erlischt — er bezog sich auf den alten Schritt; stelleSchritteSicher legt einen neuen an.
  */
+import { beendeWarten } from './warten.js';
 import { query } from '../../shared/db/index.js';
 import { log as auditLog } from '../../shared/audit/index.js';
 import { aendereVorgang, schreibeAbbild } from './speicher.js';
@@ -241,7 +242,8 @@ export async function anwenden(zustand: string, v: Vorgang, neu: { naechsterSchr
     x.naechsterSchritt = neu.naechsterSchritt;
     x.kurzfassung = neu.kurzfassung;
     /* Warten auf diese Zahlung ist vorbei. Ruhende Vorgänge bleiben ruhend (Owner-Entscheidung). */
-    if (x.status === 'wartet' && (!x.wartetAuf || ZAHLUNG_WORT.test(x.wartetAuf))) { x.status = 'offen'; delete x.wartetAuf; }
+    if (x.status === 'wartet' && x.warten) beendeWarten(x, vermerk, zeit, false);   // „wartet“ mit Termin (warten.ts): eingetroffen
+    else if (x.status === 'wartet' && (!x.wartetAuf || ZAHLUNG_WORT.test(x.wartetAuf))) { x.status = 'offen'; delete x.wartetAuf; }
     if (erledigt && x.status !== 'ruhend') { x.status = 'erledigt'; x.verweis = vermerk; }
     /* Punkt 1 (Owner 10.12.2026): neue Zahlung oder Buchung zu einem freigegebenen Vorgang → wieder offen. */
     else if (x.status === 'freigegeben') { x.status = 'offen'; x.geweckt = { zeit, grund: vermerk, bedingung: null }; }

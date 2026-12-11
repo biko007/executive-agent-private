@@ -18,6 +18,7 @@
  */
 import { pruefePflichtdaten, bestaetigungPasst, type Pflichtfeld, type PflichtElement } from './pflichtdaten.js';
 import { ruhenBedingung, RuhenFehler, type RuhenBedingung } from './ruhen.js';
+import { wartenBedingung, WartenFehler, setzeWarten, type WartenBedingung } from './warten.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -38,7 +39,7 @@ import { graphSekKalender, kalenderEintragen, KalenderFehler, type SekKalenderAp
 import type { ElementStand, Vorgang } from './lauf.js';
 
 export const ENDPOINT_FREIGABE = 'sekretariat.freigabe';
-export const ANSICHTEN = ['fuer-sie', 'in-arbeit', 'weitere', 'kenntnis', 'ruhend', 'erledigt', 'alle'] as const;
+export const ANSICHTEN = ['fuer-sie', 'in-arbeit', 'wartet', 'weitere', 'kenntnis', 'ruhend', 'erledigt', 'alle'] as const;
 export type Ansicht = typeof ANSICHTEN[number];
 export const KANAELE = ['dashboard', 'telegram', 'gespraech', 'chat', 'agent', 'system'] as const;
 export type Kanal = typeof KANAELE[number];
@@ -98,6 +99,7 @@ export async function stelleSchritteSicher(): Promise<number> {
       WHERE v.status IN ('offen','wartet') AND v.vorschlag = ANY($1::text[])
         AND (v.status = 'offen' OR v.vorschlag IN ('c','e'))   -- a/b/d: „wartet“ (z. B. auf Lastschrift) ist nichts freizugeben
         AND NOT (v.status = 'wartet' AND v.daten ? 'eigeneAntwort')   -- Owner hat selbst geantwortet (gesendet.ts)
+        AND NOT (v.status = 'wartet' AND v.daten ? 'warten')          -- wartet mit Termin (warten.ts): nichts freizugeben
         AND NOT EXISTS (SELECT 1 FROM sek_schritte s WHERE s.vorgang = v.id AND s.art = 'freigabe'
                           AND (s.status IN ('offen','uebergeben')
                                OR (s.status = 'abgelehnt' AND s.updated_at >= v.updated_at)))
@@ -139,12 +141,18 @@ export interface ListenZeile {
   delegiert: Pick<Delegation, 'an' | 'name' | 'seit' | 'benachrichtigt'> | null;
   /** Festgelegte Bezüge für die Übersicht (Owner 08.12.2026): Thema, Einheit, Fahrzeug, Vertrag — höchstens 3. */
   bezuege: Array<{ art: string; titel: string }>;
+  /** „wartet“ mit Termin: worauf und bis wann (Liste „Wartet“, nach Termin sortiert). */
+  warten: { worauf: string; termin: string } | null;
 }
 
 /** In welche Ansicht gehört ein Vorgang? (Eine Zuordnung, damit Zähler und Listen übereinstimmen.) */
-export function ansichtVon(status: string, vorschlag: string, schrittStatus: string | null): Exclude<Ansicht, 'alle'> {
+export function ansichtVon(status: string, vorschlag: string, schrittStatus: string | null, mitTermin = false): Exclude<Ansicht, 'alle'> {
   if (status === 'erledigt' || status === 'abgelegt') return 'erledigt';
   if (status === 'ruhend') return 'ruhend';
+  /* „wartet“ mit Termin (Owner 11.12.2026): eigene Liste, nicht „Für Sie“ — auch ein noch offenes „Ergebnis prüfen“
+     zeigt sich erst wieder, wenn das Erwartete eintrifft oder der Termin erreicht ist. Alter Bestand „wartet“ ohne
+     Termin (wartet auf Owner) bleibt wie bisher. */
+  if (status === 'wartet' && mitTermin) return 'wartet';
   if (schrittStatus === 'pruefen') return 'fuer-sie';               // Ergebnis prüfen ist Owner-Sache
   if (status === 'freigegeben' || schrittStatus === 'uebergeben') return 'in-arbeit';
   if (vorschlag === 'f') return 'kenntnis';
@@ -191,12 +199,13 @@ export async function liste(f: ListenFilter = {}, jetzt = new Date()) {
     naechsterSchritt: v.naechsterSchritt, kurzfassung: v.kurzfassung ?? null, frist: v.frist ?? null, fristAbgelaufen: v.fristAbgelaufen ?? null,
     wartetage: Math.max(0, Math.floor((heute - Date.parse(v.aktualisiert)) / 86_400_000)),
     betrag: betragVon.get(v.kennung) ?? null, absender: v.absender ?? null, schritt: schritt ?? null,
-    ansicht: ansichtVon(v.status, v.vorschlag, schritt?.status ?? null),
+    ansicht: ansichtVon(v.status, v.vorschlag, schritt?.status ?? null, !!v.warten),
+    warten: v.status === 'wartet' && v.warten ? { worauf: v.warten.worauf, termin: v.warten.termin } : null,
     erstellt: v.erstellt,
     delegiert: (v as any).delegiert ? (({ an, name, seit, benachrichtigt }: Delegation) => ({ an, name, seit, benachrichtigt }))((v as any).delegiert) : null,
     bezuege: bezuegeVon.get(v.kennung) ?? [],
   }));
-  const zaehler: Record<string, number> = { 'fuer-sie': 0, 'in-arbeit': 0, weitere: 0, kenntnis: 0, ruhend: 0, erledigt: 0, alle: alle.length };
+  const zaehler: Record<string, number> = { 'fuer-sie': 0, 'in-arbeit': 0, wartet: 0, weitere: 0, kenntnis: 0, ruhend: 0, erledigt: 0, alle: alle.length };
   for (const z of alle) zaehler[z.ansicht]++;
 
   const ansicht = f.ansicht ?? 'fuer-sie';
@@ -214,7 +223,10 @@ export async function liste(f: ListenFilter = {}, jetzt = new Date()) {
   const zeitlich = (a: ListenZeile, b: ListenZeile) => (f.sortierung === 'neu' ? -1 : 1) * a.erstellt.localeCompare(b.erstellt);
   gefiltert.sort((a, b) => (f.delegiert && f.delegiert !== 'keine' && a.delegiert?.name !== b.delegiert?.name
     ? String(a.delegiert?.name ?? '').localeCompare(String(b.delegiert?.name ?? ''))
-    : f.sortierung ? (zeitlich(a, b) || dringlichkeit(a, b)) : dringlichkeit(a, b)));
+    : f.sortierung ? (zeitlich(a, b) || dringlichkeit(a, b))
+    /* Liste „Wartet“ nach Termin (Owner 11.12.2026). */
+    : ansicht === 'wartet' ? (String(a.warten?.termin ?? '9').localeCompare(String(b.warten?.termin ?? '9')) || dringlichkeit(a, b))
+    : dringlichkeit(a, b)));
   return {
     ansicht, zaehler, vorgaenge: gefiltert,
     filterwerte: {
@@ -281,7 +293,7 @@ export async function detail(schluessel: string) {
 
 // ── Ereignisse (Kommentar, Anweisung, Wiedervorlage, Statuswechsel) ────
 
-export const EREIGNIS_ARTEN = ['kommentar', 'anweisung', 'wiedervorlage', 'erledigt', 'ruhend', 'aufwecken'] as const;
+export const EREIGNIS_ARTEN = ['kommentar', 'anweisung', 'wiedervorlage', 'erledigt', 'ruhend', 'wartet', 'aufwecken'] as const;
 export type EreignisArt = typeof EREIGNIS_ARTEN[number];
 
 export interface EreignisEingabe {
@@ -291,7 +303,7 @@ export interface EreignisEingabe {
 }
 
 /** Arten, bei denen das Kalender-Häkchen gilt. Bei Art d (Frist/Termin anlegen) sitzt es im Freigabefenster. */
-export const KALENDER_ARTEN: ReadonlySet<string> = new Set(['wiedervorlage', 'ruhend']);
+export const KALENDER_ARTEN: ReadonlySet<string> = new Set(['wiedervorlage', 'ruhend', 'wartet']);
 
 export async function ereignis(schluessel: string, e: EreignisEingabe, akteur: string, u: Umgebung) {
   if (!EREIGNIS_ARTEN.includes(e.art)) throw new AkteFehler(400, 'ART_UNBEKANNT', `Art unbekannt: ${e.art}`);
@@ -304,6 +316,12 @@ export async function ereignis(schluessel: string, e: EreignisEingabe, akteur: s
   if (e.art === 'ruhend') {
     try { ruhen = ruhenBedingung(text, e.datum, (u.jetzt ?? new Date()).toISOString()); }
     catch (err) { if (err instanceof RuhenFehler) throw new AkteFehler(400, err.code, err.message); throw err; }
+  }
+  /* „wartet“ mit Termin (Owner 11.12.2026): worauf + Termin Pflicht, wie beim Ruhen. */
+  let warten: WartenBedingung | null = null;
+  if (e.art === 'wartet') {
+    try { warten = wartenBedingung(text, e.datum, (u.jetzt ?? new Date()).toISOString(), akteur === 'owner' || kanal === 'dashboard' ? 'owner' : 'cc'); }
+    catch (err) { if (err instanceof WartenFehler) throw new AkteFehler(400, err.code, err.message); throw err; }
   }
   const f = await findeVorgang(schluessel);
   if (!f) throw new AkteFehler(404, 'VORGANG_UNBEKANNT', 'Vorgang unbekannt');
@@ -328,8 +346,10 @@ export async function ereignis(schluessel: string, e: EreignisEingabe, akteur: s
     if (e.art === 'erledigt') { dbArt = 'abschluss'; neuerStatus = 'erledigt'; v.verweis = `Dashboard ${zeit.slice(0, 10)}${text ? `: ${text}` : ''}`; }
     if (e.art === 'ruhend') { dbArt = 'statuswechsel'; neuerStatus = 'ruhend'; v.ruhen = ruhen!; }
     if (e.art === 'aufwecken') { dbArt = 'statuswechsel'; neuerStatus = 'offen'; }
-    if (neuerStatus && neuerStatus !== 'ruhend') delete v.ruhen;
     const vorher = v.status;
+    if (e.art === 'wartet') { dbArt = 'statuswechsel'; neuerStatus = 'wartet'; setzeWarten(v, warten!); }
+    if (neuerStatus && neuerStatus !== 'ruhend') delete v.ruhen;
+    if (neuerStatus && neuerStatus !== 'wartet') { delete v.warten; if (vorher === 'wartet') delete v.wartetAuf; }
     if (neuerStatus) v.status = neuerStatus;
     if (e.art !== 'kommentar') v.aktualisiert = zeit;
     await c.query(
@@ -339,8 +359,9 @@ export async function ereignis(schluessel: string, e: EreignisEingabe, akteur: s
       `INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7)`,
       [v.kennung, dbArt, kanal, akteur, text || null,
         JSON.stringify({ eingabe: e.art, ...(e.datum ? { datum: e.datum } : {}), ...(neuerStatus ? { von: vorher, nach: neuerStatus } : {}) }), zeit]);
-    /* Erledigt/ruhend: offene Schritte erlöschen — es gibt nichts mehr freizugeben. */
-    if (neuerStatus === 'erledigt' || neuerStatus === 'ruhend') {
+    /* Erledigt/ruhend/wartet: offene Freigaben erlöschen — es gibt nichts mehr freizugeben. Ein „Ergebnis prüfen“
+       bleibt stehen und zeigt sich wieder, wenn das Warten endet. */
+    if (neuerStatus === 'erledigt' || neuerStatus === 'ruhend' || neuerStatus === 'wartet') {
       await c.query(`UPDATE sek_schritte SET status = 'erloschen', updated_at = now() WHERE vorgang = $1 AND status = 'offen'`, [v.kennung]);
     }
     /* Anweisung: neuer Freigabeschritt, falls keiner offen oder bei cc ist — die Anweisung geht in den Auftrag.
@@ -366,7 +387,7 @@ export async function ereignis(schluessel: string, e: EreignisEingabe, akteur: s
     before: { status: v0.status }, after: { status: nachher.status, kanal }, source: kanal });
   /* Kalender nur mit Häkchen und erst nach dem Festschreiben: Scheitert Graph, bleibt die Wiedervorlage gültig. */
   const kalender = e.kalender === true && KALENDER_ARTEN.has(e.art)
-    ? await kalenderNachtragen(nachher, { datum: e.datum!, text: e.art === 'ruhend' ? `ruht – ${text}` : (text || 'Wiedervorlage'), art: 'Wiedervorlage' }, akteur, u)
+    ? await kalenderNachtragen(nachher, { datum: e.datum!, text: e.art === 'ruhend' ? `ruht – ${text}` : e.art === 'wartet' ? `wartet auf: ${text}` : (text || 'Wiedervorlage'), art: 'Wiedervorlage' }, akteur, u)
     : null;
   if (e.art !== 'kommentar') await schreibeAbbild(u.zustand);
   return { ok: true, status: nachher.status, ...(kalender ? { kalender } : {}) };
@@ -391,6 +412,7 @@ export async function kalenderNachtragen(
       const f = [...(x.fristen ?? [])].reverse().find(passt);
       if (f) (f as any).kalender = { id: r.id, angelegt: zeit };
       if ((x as any).ruhen?.wiedervorlage === datum) (x as any).ruhen.kalender = { id: r.id, angelegt: zeit };
+      if (x.warten?.termin === datum) x.warten.kalender = { id: r.id, angelegt: zeit };
     }, { abbild: false });
     ergebnis = { ok: true, neu: r.neu };
   } catch (err: any) {

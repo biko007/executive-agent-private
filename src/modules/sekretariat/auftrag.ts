@@ -131,5 +131,22 @@ export function auftragText(a: AuftragEingabe): string {
     ] : [
       'Mit `status: ok` schließt das Sekretariat den Vorgang ab; bei hinweis/aktion/fehler bleibt er zur Prüfung beim Owner.',
     ]),
+    ...wartenZeilen(),
   ].join('\n') + '\n';
+}
+
+/**
+ * „wartet“ mit Termin (Owner 11.12.2026 10:49): Hat der Owner nichts zu tun und wird nur auf Dritte gewartet
+ * (Zahlung, Antwort, Lieferung), meldet cc das im Kopf — der Vorgang geht dann auf „wartet“ statt „Ergebnis prüfen“
+ * (rueckmeldung.ts). Ohne diese Zeilen bleibt alles wie bisher.
+ */
+export function wartenZeilen(): string[] {
+  return [
+    'Bleibt für den Owner nichts zu tun und wird nur noch auf Dritte gewartet (Zahlung, Antwort, Lieferung), zusätzlich:',
+    '  owner_aufgabe: nein',
+    '  wartet_auf: "<worauf, mit Betrag und Gegenüber, z. B. Zahlungseingang Tesla Rückerstattung 2.500 €>"',
+    '  termin: <JJJJ-MM-TT, bis wann spätestens nachgesehen wird; sonst gilt die Frist des Vorgangs>',
+    'Dann steht der Vorgang auf „wartet“ und kommt zurück, sobald das Erwartete eintrifft oder der Termin erreicht ist.',
+    'Hat der Owner etwas zu entscheiden oder zu tun: `owner_aufgabe: ja` (oder weglassen).',
+  ];
 }

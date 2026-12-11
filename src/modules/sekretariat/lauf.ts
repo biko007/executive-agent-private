@@ -15,6 +15,7 @@
  *   laeufe.jsonl         Zähler je Stufe und Lauf (Statuskette)
  */
 
+import { beendeWarten } from './warten.js';
 import { kandidatenNachNummer, vorgangPerNummer } from './nummern.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -109,6 +110,8 @@ export interface Vorgang {
     quelle?: 'bikosoc' };
   /** Owner hat selbst geantwortet (gesendet.ts); Vorgang wartet auf die Gegenseite. */
   eigeneAntwort?: { zeit: string; element: string; postfach: string; vorherSchritt: string };
+  /** „wartet“ mit Termin (warten.ts, Owner 11.12.2026): worauf, bis wann; fehlt beim alten Bestand „wartet“. */
+  warten?: import('./warten.js').WartenBedingung;
   verweis?: string;
   erstellt: string;
   aktualisiert: string;
@@ -550,6 +553,8 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
     /* Punkt 1 (Owner 10.12.2026): Auch „freigegeben“ hat einen Ausgang. Kommt während der cc-Arbeit neue Post
        zum Vorgang, ist er wieder offen — der laufende Auftrag sperrt eine zweite Freigabe weiter (Schritt
        „übergeben“, stelleSchritteSicher), seine Rückmeldung kommt trotzdem an (rueckmeldung.ts). */
+    /* „wartet“ mit Termin (Owner 11.12.2026): Post zum Vorgang ist das erwartete Ereignis oder ändert die Lage → Ergebnis prüfen. */
+    if (v.status === 'wartet' && v.warten && b.relevant && !eigen) beendeWarten(v, `Neue Post: ${e.titel.slice(0, 100)}`, zeit, false);
     if (v.status === 'freigegeben' && b.relevant && !eigen) {
       v.status = 'offen';
       v.geweckt = { zeit, grund: `Neue Post während der Freigabe: ${e.titel.slice(0, 100)}`, bedingung: null };

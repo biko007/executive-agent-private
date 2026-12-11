@@ -1,0 +1,78 @@
+/** „wartet“ mit Termin (Owner 11.12.2026): reine Regeln ohne Datenbank. */
+import { describe, expect, test } from 'bun:test';
+import { wartenBedingung, wartenTermin, wartetZeile, beendeWarten, setzeWarten } from '../warten.js';
+import { leseReportKopf, wartenAusKopf } from '../rueckmeldung.js';
+import { wartenZeilen } from '../auftrag.js';
+import { vorgangFristInfo } from '../fristinfo.js';
+
+describe('Bedingung und Termin', () => {
+  test('Betrag und Stichworte fest gelesen; Pflichtfelder', () => {
+    const w = wartenBedingung('Zahlungseingang Tesla Rückerstattung Anzahlung Cybertruck 2.500 €', '2026-12-22', '2026-12-11T10:00:00Z', 'cc');
+    expect(w.betrag).toBe(2500);
+    expect(w.worte).toContain('tesla');
+    expect(() => wartenBedingung('x', '2026-12-22', '2026-12-11T10:00:00Z', 'cc')).toThrow();
+    expect(() => wartenBedingung('Antwort Bank', '2026-12-11', '2026-12-11T10:00:00Z', 'cc')).toThrow();
+  });
+  test('Termin: Kopf vor Frist, nur nach heute', () => {
+    expect(wartenTermin('2027-01-05', '2026-12-22', '2026-12-11')).toBe('2027-01-05');
+    expect(wartenTermin(undefined, '2026-12-22', '2026-12-11')).toBe('2026-12-22');
+    expect(wartenTermin('2026-12-01', '2026-12-08', '2026-12-11')).toBeNull();
+    expect(wartenTermin('morgen', null, '2026-12-11')).toBeNull();
+  });
+});
+
+describe('Report-Kopf', () => {
+  test('owner_aufgabe/wartet_auf/termin gelesen; nur „nein“ + Text löst Warten aus', () => {
+    const k = leseReportKopf('r.md', '---\ntitel: x\nowner_aufgabe: nein\nwartet_auf: "Zahlung Tesla 2.500 €"\ntermin: 2026-12-22\n---\n')!;
+    expect(k).toMatchObject({ owner_aufgabe: 'nein', wartet_auf: 'Zahlung Tesla 2.500 €', termin: '2026-12-22' });
+    expect(wartenAusKopf(k)).toBe('Zahlung Tesla 2.500 €');
+    expect(wartenAusKopf({ wartet_auf: 'Zahlung Tesla' })).toBeNull();               // ohne Feld: wie bisher
+    expect(wartenAusKopf({ owner_aufgabe: 'ja', wartet_auf: 'Zahlung Tesla' })).toBeNull();
+    expect(wartenAusKopf({ owner_aufgabe: 'Nein', wartet_auf: '' })).toBeNull();
+  });
+  test('Auftrag erklärt die Felder', () => {
+    const z = wartenZeilen().join('\n');
+    expect(z).toContain('owner_aufgabe: nein');
+    expect(z).toContain('wartet_auf:');
+    expect(z).toContain('termin:');
+  });
+});
+
+describe('Ende des Wartens und Anzeige', () => {
+  const basis = (): any => ({ kennung: 'v-1', titel: 'T', status: 'offen', erstellt: '2026-11-30T00:00:00Z', frist: '2026-12-22', fristen: [] });
+  test('überfällig: Frist am Termintag (einmal), Status offen, Warten weg', () => {
+    const v = basis();
+    setzeWarten(v, wartenBedingung('Lastschrift EnBW 100,98 €', '2026-12-15', '2026-12-11T10:00:00Z', 'cc'));
+    expect(v.status).toBe('wartet');
+    expect(vorgangFristInfo(v, '2026-12-11').warten).toMatch(/Termin 15\.12\.2026/);
+    beendeWarten(v, 'Termin erreicht', '2026-12-15T06:00:00Z', true);
+    expect(v.status).toBe('offen');
+    expect(v.warten).toBeUndefined();
+    expect(v.fristen.filter((f: any) => f.termin === '2026-12-15')).toHaveLength(1);
+    expect(v.frist).toBe('2026-12-15');
+  });
+  test('eingetroffen: keine Frist dazu', () => {
+    const v = basis();
+    setzeWarten(v, wartenBedingung('Lastschrift EnBW 100,98 €', '2026-12-15', '2026-12-11T10:00:00Z', 'cc'));
+    beendeWarten(v, 'Umsatz …', '2026-12-13T06:00:00Z', false);
+    expect(v.fristen).toHaveLength(0);
+    expect(v.geweckt.bedingung).toBe('Lastschrift EnBW 100,98 €');
+  });
+  test('Montagszeile: Anzahl und Termine diese Woche; ohne Wartende keine Zeile', () => {
+    const l: any[] = [
+      { status: 'wartet', warten: { termin: '2026-12-15' } }, { status: 'wartet', warten: { termin: '2026-12-22' } },
+      { status: 'wartet' }, { status: 'offen', warten: { termin: '2026-12-15' } }];
+    expect(wartetZeile(l, '2026-12-14')).toMatch(/^⏳ wartet: 2 \(davon 1 Termin diese Woche\) → /);
+    expect(wartetZeile([{ status: 'offen' } as any], '2026-12-14')).toBeNull();
+  });
+});
+
+describe('Richtung', () => {
+  test('Erstattung/Eingang nur Gutschriften, Lastschrift/Zahlung an nur Abbuchungen, sonst beides', async () => {
+    const { richtungAus } = await import('../warten.js');
+    expect(richtungAus('Zahlungseingang Tesla Rückerstattung Anzahlung Cybertruck')).toBe('ein');
+    expect(richtungAus('Lastschrift EnBW 100,98 €')).toBe('aus');
+    expect(richtungAus('Zahlung 531,63 € an H. Maurer')).toBe('aus');
+    expect(richtungAus('Antwort Vermieter zur Kaution')).toBeNull();
+  });
+});

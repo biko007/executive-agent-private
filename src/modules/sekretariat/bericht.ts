@@ -56,7 +56,7 @@ export function vorgangsTabelle(z: Array<{ v: Vorgang; el: ElementStand[] }>): s
   const t = ['| Vorgang | Objekt | Elemente | Begründung | Nächster Schritt | Frist |', '|---|---|---|---|---|---|'];
   for (const { v, el } of z) {
     t.push(`| ${vorgangZelle(v)} | ${v.objekt ?? (v.mandant ? `– (${v.mandant})` : "–")} | ${el.map(elementKurz).join('<br>')} | ${zelle(v.begruendung)} `
-      + `| ${v.status === 'wartet' ? `⏸ wartet auf Owner${v.wartetAuf ? ` (${zelle(v.wartetAuf)})` : ''} — ` : ''}**${v.vorschlag})** ${absenderVermerk(v) ? `**${absenderVermerk(v)}** · ` : ''}${zelle(v.naechsterSchritt).slice(0, 400)} `
+      + `| ${v.status === 'wartet' ? (v.warten ? `⏳ wartet auf ${zelle(v.warten.worauf)} bis ${tag(v.warten.termin)} — ` : `⏸ wartet auf Owner${v.wartetAuf ? ` (${zelle(v.wartetAuf)})` : ''} — `) : ''}**${v.vorschlag})** ${absenderVermerk(v) ? `**${absenderVermerk(v)}** · ` : ''}${zelle(v.naechsterSchritt).slice(0, 400)} `
       + `| ${v.frist ? tag(v.frist) : v.fristAbgelaufen ? `abgelaufen ${tag(v.fristAbgelaufen)} – prüfen` : '–'} |`);
   }
   return t;

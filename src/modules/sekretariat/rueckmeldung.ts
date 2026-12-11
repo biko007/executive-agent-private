@@ -22,6 +22,14 @@ import { entwurfZiel, hansDampfPostfach } from '../absender/index.js';
 import { schreibeAbbild } from './speicher.js';
 import { ENTWURF_ARTEN } from './auftrag.js';
 import type { Vorgang } from './lauf.js';
+import { setzeWarten, wartenBedingung, wartenTermin, type WartenBedingung } from './warten.js';
+
+/** `owner_aufgabe: nein` + `wartet_auf:` → Text, sonst null. Fehlt `owner_aufgabe`, gilt „ja“ (bisheriges Verhalten). */
+export function wartenAusKopf(k: Pick<ReportKopf, 'owner_aufgabe' | 'wartet_auf'>): string | null {
+  if (String(k.owner_aufgabe ?? '').trim().toLowerCase() !== 'nein') return null;
+  const w = String(k.wartet_auf ?? '').trim();
+  return w.length >= 5 ? w : null;
+}
 
 export interface ReportKopf {
   datei: string;
@@ -34,6 +42,10 @@ export interface ReportKopf {
   postfach?: string;
   status?: string;
   titel?: string;
+  /** „wartet“ mit Termin (Owner 11.12.2026): `nein` + `wartet_auf` → Vorgang „wartet“ statt „Ergebnis prüfen“. */
+  owner_aufgabe?: string;
+  wartet_auf?: string;
+  termin?: string;
 }
 
 /** Nur die Zeilen, die das Sekretariat braucht — aus dem Kopfblock zwischen den ersten beiden `---`. */
@@ -44,7 +56,7 @@ export function leseReportKopf(datei: string, text: string): ReportKopf | null {
   if (ende < 1) return null;
   const k: ReportKopf = { datei };
   for (const z of zeilen.slice(1, ende)) {
-    const m = z.match(/^\s*(vorgang|auftrag|betreff|absender|postfach|status|titel)\s*:\s*(.*)$/);
+    const m = z.match(/^\s*(vorgang|auftrag|betreff|absender|postfach|status|titel|owner_aufgabe|wartet_auf|termin)\s*:\s*(.*)$/);
     if (!m) continue;
     let w = m[2].trim();
     if ((w.startsWith('"') && w.endsWith('"')) || (w.startsWith("'") && w.endsWith("'"))) w = w.slice(1, -1);
@@ -121,6 +133,30 @@ export async function rueckmeldungen(o: RueckmeldungOptionen): Promise<{ ergebni
              Freigabe (stelleSchritteSicher nimmt nur offene) — Owner 09.12.2026: „nur Ruhen lassen und Erledigt“. */
           await c.query(`UPDATE sek_vorgaenge SET status = 'offen', daten = jsonb_set(daten, '{status}', '"offen"'), updated_at = now()
                           WHERE id = $1 AND status = 'freigegeben'`, [a.vorgang]);
+          /* „wartet“ mit Termin (Owner 11.12.2026): keine Owner-Aufgabe, nur Warten auf Dritte → „wartet“ statt „Ergebnis prüfen“.
+             Der Schritt bleibt „pruefen“ und zeigt sich wieder, wenn das Warten endet (warten.ts). */
+          const w = wartenAusKopf(kopf);
+          if (w) {
+            const { rows } = await c.query('SELECT daten FROM sek_vorgaenge WHERE id = $1 FOR UPDATE', [a.vorgang]);
+            const v: Vorgang = rows[0].daten;
+            const termin = wartenTermin(kopf.termin, v.frist, zeit.slice(0, 10));
+            let bedingung: WartenBedingung | null = null;
+            try { bedingung = termin ? wartenBedingung(w, termin, zeit, 'cc') : null; } catch { bedingung = null; }
+            if (bedingung && ['offen', 'wartet'].includes(v.status)) {
+              setzeWarten(v, bedingung);
+              v.aktualisiert = zeit;
+              await c.query(`UPDATE sek_vorgaenge SET status = 'wartet', daten = $2::jsonb, updated_at = now() WHERE id = $1`, [a.vorgang, JSON.stringify(v)]);
+              await c.query(`UPDATE sek_schritte SET status = 'erloschen', updated_at = now() WHERE vorgang = $1 AND status = 'offen'`, [a.vorgang]);
+              await c.query(
+                `INSERT INTO sek_ereignisse (vorgang, schritt, art, kanal, akteur, text, daten, zeit) VALUES ($1,$2,'statuswechsel','agent','cc',$3,$4::jsonb,$5)`,
+                [a.vorgang, a.schritt, `Wartet auf ${bedingung.worauf} – Termin ${bedingung.termin} (cc-Rückmeldung ohne Owner-Aufgabe)`,
+                  JSON.stringify({ nach: 'wartet', worauf: bedingung.worauf, termin: bedingung.termin, report: name }), zeit]);
+            } else {
+              await c.query(
+                `INSERT INTO sek_ereignisse (vorgang, schritt, art, kanal, akteur, text, daten, zeit) VALUES ($1,$2,'vermerk','system','sekretariat',$3,'{}'::jsonb,$4)`,
+                [a.vorgang, a.schritt, `Report meldet „wartet auf ${w.slice(0, 120)}“, aber ohne gültigen Termin nach heute – bleibt „Ergebnis prüfen“`, zeit]);
+            }
+          }
           ergebnisse++;
         }
         await c.query('COMMIT');
@@ -175,6 +211,8 @@ export async function rueckmeldungen(o: RueckmeldungOptionen): Promise<{ ergebni
     for (const p of fertig) {
       const k = p.daten ?? {} as ReportKopf;
       if (ENTWURF_ARTEN.has(p.art) || k.betreff || k.status !== 'ok') continue;
+      /* Gemeldetes Warten schließt nicht ab — auch nicht, nachdem es geendet hat (dann ist zu prüfen, was eingetroffen ist). */
+      if (wartenAusKopf(k)) continue;
       const verweis = `cc-Report ${k.datei ?? ''}`.trim();
       const c = await getClient();
       try {
