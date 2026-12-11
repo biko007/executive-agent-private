@@ -185,6 +185,8 @@ export interface MorgenKurzDaten {
   quellen?: string | null;
   /** Wochenkennzahlen Sekretariat (Owner 10.12.2026, Punkt 8): nur montags, sonst null/fehlt. */
   qualitaet?: string | null;
+  /** Privatausgaben (Owner 10./11.12.2026): nur montags eine Zeile, keine eigene Meldung. */
+  privat?: string | null;
 }
 
 export interface AbendKurzDaten {
@@ -387,6 +389,7 @@ export function morgenKurzZeilen(d: MorgenKurzDaten): string[] {
   if (d.zahlungen) sonstiges.push(d.zahlungen);
   if (d.quellen) sonstiges.push(d.quellen);
   if (d.qualitaet) sonstiges.push(d.qualitaet);
+  if (d.privat) sonstiges.push(d.privat);
   if (d.banking.length) sonstiges.push(...d.banking);
   if (d.gesundheit) sonstiges.push(d.gesundheit);
   if (d.trading) sonstiges.push(d.trading);

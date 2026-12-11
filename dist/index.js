@@ -15,6 +15,7 @@ import { registerSekretariatHttpRoutes } from "./src/modules/sekretariat/routes.
 import { zahlungsliste, zahlungsZeile, wochentagBerlin } from "./src/modules/sekretariat/zahlungslauf.js";
 import { quellenStand, quellenZeile } from "./src/modules/banking/quellen.js";
 import { qualitaetsKennzahlen, qualitaetZeile } from "./src/modules/sekretariat/qualitaet.js";
+import { privatausgaben, privatZeile } from "./src/modules/sekretariat/privatausgaben.js";
 import { bewegungenOhneVorgang } from "./src/modules/sekretariat/bewegungen.js";
 import { standardUmgebung } from "./src/modules/sekretariat/akte.js";
 import { registerSnowHttpRoutes, offeneBriefingZeile as snowBriefingZeile, markiereImMorgenbriefing as snowImMorgenbriefing } from "./src/modules/snow/index.js";
@@ -2203,6 +2204,9 @@ export default function (api) {
             bewegungen: async () => (await bewegungenOhneVorgang(standardUmgebung().zustand, now)).offen.length,
             quellen: async () => (await quellenStand(now)).quellen.filter((q) => q.status !== 'ok').length,
         }).then((q) => qualitaetZeile(q, 1, 'https://app.bikobickel.de/dashboard/?tab=sekretariat')).catch(() => null);
+        /* Privatausgaben (Owner 10./11.12.2026): Montag eine Kurzzeile (Burn Rate Vormonat/Monat/Jahr); Fehler → ohne Zeile. */
+        const privatText = wochentagBerlin(now) !== 1 ? null : await privatausgaben(standardUmgebung().zustand, Number(heuteBerlin.slice(0, 4)), now)
+            .then((u) => privatZeile(u, 1, heuteBerlin, 'https://app.bikobickel.de/dashboard/?tab=sekretariat&ansicht=privat')).catch(() => null);
         const kurzZeilen = morgenKurzZeilen({
             datumKurz: datumKurzTag(kurzTag),
             zustellung: eintrag ? zustellText(eintrag) : undefined,
@@ -2240,6 +2244,7 @@ export default function (api) {
             zahlungen: zahlungenZeile,
             quellen: quellenZeileText,
             qualitaet: qualitaetText,
+            privat: privatText,
         });
         api.logger.info(`[briefing] Kurzfassung Morgen: ${zeilenZahl(kurzZeilen)} Zeilen`);
         const diaetNeu = {

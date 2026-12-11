@@ -16,6 +16,8 @@
  *   GET  /api/sekretariat/zahlungen                             Zahlungslauf: überweisen, abgebucht, Eingang, unklar, Konten
  *   GET  /api/sekretariat/bewegungen                            Bewegungen > 100 € ohne Vorgang (Punkt 2, 10.12.2026)
  *   POST /api/sekretariat/bewegungen/:id/zuordnen               { vorgang } oder { grund } = ohne Vorgang
+ *   GET  /api/sekretariat/privatausgaben[?jahr=JJJJ]             Privatausgaben je Kategorie/Monat, Burn Rate (11.12.2026)
+ *   POST /api/sekretariat/privatausgaben/regel                   { haendler, kategorie } Owner-Korrektur der Händlerregel
  *   GET  /api/sekretariat/elemente/<id>/original                 Mailtext + Anhänge bzw. Dateiangabe (nur lesend)
  *   GET  /api/sekretariat/elemente/<id>/datei[?anhang=n]          Datei bzw. Anhang n als Bytes
  *
@@ -31,6 +33,7 @@ import { abschlussSetzen } from './abschluss.js';
 import { autoBuchungen, rueckgaengig } from './belegautomatik.js';
 import { zahlungsliste } from './zahlungslauf.js';
 import { bewegungenOhneVorgang, bewegungZuordnen } from './bewegungen.js';
+import { privatausgaben, regelSetzen } from './privatausgaben.js';
 import { originalAnsicht, originalDatei } from './original.js';
 import { delegieren, DELEGATION_SCHLUESSEL } from './delegation.js';
 import { log as auditLog } from '../../shared/audit/index.js';
@@ -143,6 +146,12 @@ export function registerSekretariatHttpRoutes(api: any) {
         if (methode === 'GET' && pfad === '/api/sekretariat/zahlungen') { json(res, 200, await zahlungsliste()); return true; }
         /* Punkt 2 (Owner 10.12.2026): Bewegungen > 100 € der letzten 30 Tage ohne Vorgang. */
         if (methode === 'GET' && pfad === '/api/sekretariat/bewegungen') { json(res, 200, await bewegungenOhneVorgang(u.zustand)); return true; }
+        /* Privatausgaben (Owner 10./11.12.2026): Regelwerk Runde 3, Monatssummen je Kategorie, Burn Rate. Gesundheit nur als Summe. */
+        if (methode === 'GET' && pfad === '/api/sekretariat/privatausgaben') {
+          const jahr = Number(url.searchParams.get('jahr')) || new Date().getUTCFullYear();
+          if (jahr < 2020 || jahr > 2100) { json(res, 400, { error: 'Jahr ungültig' }); return true; }
+          json(res, 200, await privatausgaben(u.zustand, jahr)); return true;
+        }
         const dm = pfad.match(new RegExp(`^/api/sekretariat/vorgaenge/${SCHLUESSEL}$`));
         if (methode === 'GET' && dm) {
           const d = await detail(dm[1]);
@@ -198,6 +207,11 @@ export function registerSekretariatHttpRoutes(api: any) {
         if (bwm) {
           const body = await leseKoerper(req);
           json(res, 200, await bewegungZuordnen(u.zustand, Number(bwm[1]), { vorgang: body?.vorgang ? String(body.vorgang) : undefined, grund: body?.grund ? String(body.grund) : undefined }, actor));
+          return true;
+        }
+        if (pfad === '/api/sekretariat/privatausgaben/regel') {
+          const body = await leseKoerper(req);
+          json(res, 200, await regelSetzen(u.zustand, { haendler: body?.haendler, kategorie: body?.kategorie }, actor));
           return true;
         }
         const em = pfad.match(new RegExp(`^/api/sekretariat/vorgaenge/${SCHLUESSEL}/ereignis$`));
