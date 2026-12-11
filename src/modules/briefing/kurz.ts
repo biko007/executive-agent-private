@@ -187,6 +187,8 @@ export interface MorgenKurzDaten {
   qualitaet?: string | null;
   /** Privatausgaben (Owner 10./11.12.2026): nur montags eine Zeile, keine eigene Meldung. */
   privat?: string | null;
+  /** Vorwarnung 14 Tage vor Fristen, die bei Anlage > 30 Tage entfernt waren (Owner 11.12.2026; sekretariat/fristinfo.ts) */
+  vorwarnung?: string[] | null;
 }
 
 export interface AbendKurzDaten {
@@ -385,6 +387,7 @@ export function morgenKurzZeilen(d: MorgenKurzDaten): string[] {
   const z = zuordnungKurz(d.zuordnung);
 
   const sonstiges: string[] = [];
+  if (d.vorwarnung?.length) sonstiges.push(...d.vorwarnung);
   if (z.zeile) sonstiges.push(z.zeile);
   if (d.zahlungen) sonstiges.push(d.zahlungen);
   if (d.quellen) sonstiges.push(d.quellen);

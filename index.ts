@@ -40,6 +40,7 @@ import { zahlungsliste, zahlungsZeile, wochentagBerlin } from "./src/modules/sek
 import { quellenStand, quellenZeile } from "./src/modules/banking/quellen.js";
 import { qualitaetsKennzahlen, qualitaetZeile } from "./src/modules/sekretariat/qualitaet.js";
 import { privatausgaben, privatZeile } from "./src/modules/sekretariat/privatausgaben.js";
+import { vorwarnungenHeute, vorwarnungZeilen, vermerkeGemeldet } from "./src/modules/sekretariat/fristinfo.js";
 import { bewegungenOhneVorgang } from "./src/modules/sekretariat/bewegungen.js";
 import { standardUmgebung } from "./src/modules/sekretariat/akte.js";
 import { registerSnowHttpRoutes, offeneBriefingZeile as snowBriefingZeile, markiereImMorgenbriefing as snowImMorgenbriefing } from "./src/modules/snow/index.js";
@@ -1993,6 +1994,8 @@ export default function (api: any) {
     diaet?: DiaetStand;
     /** Snow Briefing, das im Morgenbriefing stand — Vermerk erst nach Zustellung (Snow Monitor 30.11.2026) */
     snowBriefingId?: number;
+    /** Gezeigte Vorwarnungen (Owner 11.12.2026) — gemerkt erst nach Zustellung, damit jede genau einmal kommt */
+    vorwarnung?: string[];
   }
 
   /** Voll: Ablage + Dashboard (unverändert). Kurz: nur für Telegram (Auftrag 15.11.2026). */
@@ -2412,7 +2415,10 @@ export default function (api: any) {
     /* Privatausgaben (Owner 10./11.12.2026): Montag eine Kurzzeile (Burn Rate Vormonat/Monat/Jahr); Fehler → ohne Zeile. */
     const privatText = wochentagBerlin(now) !== 1 ? null : await privatausgaben(standardUmgebung().zustand, Number(heuteBerlin.slice(0, 4)), now)
       .then((u) => privatZeile(u, 1, heuteBerlin, 'https://app.bikobickel.de/dashboard/?tab=sekretariat&ansicht=privat')).catch(() => null);
+    /* Vorwarnung (Owner 11.12.2026): Fristen > 30 Tage bei Anlage, 14 Tage vorher einmal; gemerkt erst nach Zustellung. Fehler → ohne Zeile. */
+    const vorwarnungListe = (() => { try { return vorwarnungenHeute(kurzTag); } catch { return []; } })();
     const kurzZeilen = morgenKurzZeilen({
+      vorwarnung: vorwarnungZeilen(vorwarnungListe, 'https://app.bikobickel.de/dashboard/?tab=sekretariat&ansicht=fuer-sie'),
       datumKurz: datumKurzTag(kurzTag),
       zustellung: eintrag ? zustellText(eintrag) : undefined,
       // Zone wie im Kopf (Reiseplan), nicht die GPS-Zone — sonst wechselt „MEZ −8/−9" (Nachtrag 3)
@@ -2456,7 +2462,7 @@ export default function (api: any) {
          (mit Zone hängte die Karte „Berlin" an die Zustellzeit). */
       jetztMin: minutenVonUhrzeit(zustellZeit), zone: null,
     };
-    return { voll, kurz: alsTelegramHtml(kurzZeilen), bild, diaet: diaetNeu, snowBriefingId: snow?.id };
+    return { voll, kurz: alsTelegramHtml(kurzZeilen), bild, diaet: diaetNeu, snowBriefingId: snow?.id, vorwarnung: vorwarnungListe.map((w) => w.schluessel) };
   }
 
   api.registerCommand({
@@ -3974,7 +3980,7 @@ export default function (api: any) {
           letzteBriefingZone = null;
           const morgen = await mitZeitlimit(morgenErzeugen(eintrag));
           ({ voll, kurz: text } = morgen);
-          versand = { bild: morgen.bild, diaet: morgen.diaet, snowBriefingId: morgen.snowBriefingId };
+          versand = { bild: morgen.bild, diaet: morgen.diaet, snowBriefingId: morgen.snowBriefingId, vorwarnung: morgen.vorwarnung };
           const zone = letzteBriefingZone as OrtsZeitzone | null;
           if (zone) {
             try { speichereZeitzone(art, datum, zone); }
@@ -4001,6 +4007,10 @@ export default function (api: any) {
       if (telegramOk && versand.diaet) {
         try { schreibeDiaet(versand.diaet); }
         catch (e: any) { api.logger.warn(`[briefing] Diät-Stand nicht gespeichert: ${e.message}`); }
+      }
+      if (telegramOk && versand.vorwarnung?.length) {
+        try { vermerkeGemeldet(versand.vorwarnung, new Date()); }
+        catch (e: any) { api.logger.warn(`[briefing] Vorwarnungen nicht vermerkt: ${e.message}`); }
       }
       if (telegramOk && versand.snowBriefingId) {
         await snowImMorgenbriefing(versand.snowBriefingId)

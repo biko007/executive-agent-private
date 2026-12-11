@@ -220,7 +220,7 @@ export function registerSekretariatHttpRoutes(api: any) {
         if (sm) {
           const [, k, id, aktion] = sm;
           const s = { sessionId, actor };
-          if (aktion === 'vorschau') { json(res, 200, await vorschau(k, Number(id), s)); return true; }
+          if (aktion === 'vorschau') { const vb = await leseKoerper(req); json(res, 200, await vorschau(k, Number(id), s, { kalender: vb?.kalender === true })); return true; }
           const body = await leseKoerper(req);
           if (aktion === 'freigeben') {
             json(res, 200, await freigeben(k, Number(id), String(req.headers['x-approval-token'] || ''), body, s, u));

@@ -27,12 +27,14 @@ import { getLinksForEntity } from '../../shared/links/index.js';
 import { canonicalHash } from '../../util/canonical.js';
 import { createApprovalPreview, validateApprovalToken } from '../../middleware/approval.js';
 import { VORSCHLAG_TEXT } from './schema.js';
-import { schreibeAbbild } from './speicher.js';
+import { aendereVorgang, schreibeAbbild } from './speicher.js';
 import { auftragAbsender, auftragDateiname, auftragText, ENTWURF_ARTEN, FREIGABE_ARTEN } from './auftrag.js';
 import { bezuegeVon } from './bezug.js';
 import { vorgeschichte } from './chronik.js';
 import { bezugsschreiben } from './original.js';
 import { DELEGATION_PERSONEN, type Delegation } from './delegation.js';
+import { vorgangFristInfo } from './fristinfo.js';
+import { graphSekKalender, kalenderEintragen, KalenderFehler, type SekKalenderApi } from './kalender.js';
 import type { ElementStand, Vorgang } from './lauf.js';
 
 export const ENDPOINT_FREIGABE = 'sekretariat.freigabe';
@@ -47,6 +49,8 @@ export interface Umgebung {
   zustand: string;
   inboxDir: string;
   jetzt?: Date;
+  /** Kalender juergen.bickel@ für das Häkchen „auch im M365-Kalender“ (Owner 11.12.2026); Tests geben einen Ersatz. */
+  kalender?: SekKalenderApi | null;
 }
 
 export function standardUmgebung(): Umgebung {
@@ -266,6 +270,8 @@ export async function detail(schluessel: string) {
   const schreiben = bezugsschreiben(el.rows.map((r) => r.daten));
   return {
     vorgang: { ...v, vorschlagText: VORSCHLAG_TEXT[v.vorschlag] ?? v.vorschlag, stand: f.updatedAt },
+    /* Owner 11.12.2026: wo steht die Frist, wann wird erinnert, was passiert danach (fristinfo.ts). */
+    fristInfo: vorgangFristInfo(v as any, new Date().toISOString().slice(0, 10)),
     schreiben: schreiben ? { kennung: schreiben.kennung, typ: schreiben.typ, quelle: schreiben.quelle, titel: schreiben.titel, von: schreiben.von, datum: schreiben.datum } : null,
     personen: Object.entries(DELEGATION_PERSONEN).map(([k, p]) => ({ wert: k, text: p.name })),
     schritte: sch.rows.map((s: any) => ({ ...s, erstellt_at: new Date(s.erstellt_at).toISOString(), updated_at: new Date(s.updated_at).toISOString() })),
@@ -278,7 +284,14 @@ export async function detail(schluessel: string) {
 export const EREIGNIS_ARTEN = ['kommentar', 'anweisung', 'wiedervorlage', 'erledigt', 'ruhend', 'aufwecken'] as const;
 export type EreignisArt = typeof EREIGNIS_ARTEN[number];
 
-export interface EreignisEingabe { art: EreignisArt; text?: string; datum?: string; kanal?: Kanal }
+export interface EreignisEingabe {
+  art: EreignisArt; text?: string; datum?: string; kanal?: Kanal;
+  /** Häkchen „auch im M365-Kalender“ — nur bei Wiedervorlage und Ruhen lassen (Owner 11.12.2026). */
+  kalender?: boolean;
+}
+
+/** Arten, bei denen das Kalender-Häkchen gilt. Bei Art d (Frist/Termin anlegen) sitzt es im Freigabefenster. */
+export const KALENDER_ARTEN: ReadonlySet<string> = new Set(['wiedervorlage', 'ruhend']);
 
 export async function ereignis(schluessel: string, e: EreignisEingabe, akteur: string, u: Umgebung) {
   if (!EREIGNIS_ARTEN.includes(e.art)) throw new AkteFehler(400, 'ART_UNBEKANNT', `Art unbekannt: ${e.art}`);
@@ -351,8 +364,44 @@ export async function ereignis(schluessel: string, e: EreignisEingabe, akteur: s
 
   await auditLog({ actor: akteur, module: 'sekretariat', action: `vorgang.${e.art}`, entityType: 'vorgang', entityId: v0.kennung,
     before: { status: v0.status }, after: { status: nachher.status, kanal }, source: kanal });
+  /* Kalender nur mit Häkchen und erst nach dem Festschreiben: Scheitert Graph, bleibt die Wiedervorlage gültig. */
+  const kalender = e.kalender === true && KALENDER_ARTEN.has(e.art)
+    ? await kalenderNachtragen(nachher, { datum: e.datum!, text: e.art === 'ruhend' ? `ruht – ${text}` : (text || 'Wiedervorlage'), art: 'Wiedervorlage' }, akteur, u)
+    : null;
   if (e.art !== 'kommentar') await schreibeAbbild(u.zustand);
-  return { ok: true, status: nachher.status };
+  return { ok: true, status: nachher.status, ...(kalender ? { kalender } : {}) };
+}
+
+/**
+ * Eintrag im M365-Kalender zu einer Wiedervorlage (Häkchen). Vermerk im Verlauf und an der Frist bzw. am Ruhen.
+ * Liefert ok/fehler; wirft nicht — der Owner sieht das Ergebnis in der Meldung.
+ */
+export async function kalenderNachtragen(
+  v: Vorgang, k: { datum: string; text: string; art: 'Wiedervorlage' | 'Frist' | 'Termin'; uhrzeit?: string | null }, akteur: string, u: Umgebung,
+): Promise<{ ok: boolean; neu?: boolean; fehler?: string }> {
+  const { datum, text } = k;
+  const api = u.kalender === undefined ? graphSekKalender() : u.kalender;
+  const zeit = (u.jetzt ?? new Date()).toISOString();
+  let ergebnis: { ok: boolean; neu?: boolean; fehler?: string };
+  try {
+    if (!api) throw new KalenderFehler('ZUGANG', 'Kalenderzugang (M365) fehlt');
+    const r = await kalenderEintragen({ kennung: v.kennung, kurz: v.kurz ?? null, titel: v.titel, text, datum, art: k.art, uhrzeit: k.uhrzeit ?? null }, api);
+    await aendereVorgang(u.zustand, v.kennung, (x) => {
+      const passt = (y: any) => y.termin === datum && !y.erledigt && (k.art !== 'Wiedervorlage' || /^wiedervorlage/i.test(String(y.was ?? '')));
+      const f = [...(x.fristen ?? [])].reverse().find(passt);
+      if (f) (f as any).kalender = { id: r.id, angelegt: zeit };
+      if ((x as any).ruhen?.wiedervorlage === datum) (x as any).ruhen.kalender = { id: r.id, angelegt: zeit };
+    }, { abbild: false });
+    ergebnis = { ok: true, neu: r.neu };
+  } catch (err: any) {
+    ergebnis = { ok: false, fehler: String(err?.message ?? err).slice(0, 200) };
+  }
+  await query(`INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ($1,'vermerk','system',$2,$3,$4::jsonb,$5)`,
+    [v.kennung, akteur, ergebnis.ok ? `${k.art} ${datum}: Kalendereintrag im M365-Kalender ${ergebnis.neu ? 'angelegt' : 'war schon da'} (Häkchen)` : `Kalendereintrag ${datum} fehlgeschlagen: ${ergebnis.fehler}`,
+      JSON.stringify({ kalender: ergebnis, datum }), zeit]);
+  await auditLog({ actor: akteur, module: 'sekretariat', action: 'vorgang.kalender', entityType: 'vorgang', entityId: v.kennung,
+    after: { datum, ...ergebnis }, source: 'dashboard' });
+  return ergebnis;
 }
 
 // ── Freigabe: Vorschau → Freigeben, Ablehnen ───────────────────────────
@@ -371,7 +420,7 @@ export interface Sitzung { sessionId: string; actor: string }
  * eine Freigabe-Kennung an Inhalt und Stand und zeigt genau das, was
  * freigegeben wird.
  */
-export async function vorschau(schluessel: string, schrittId: number, s: Sitzung) {
+export async function vorschau(schluessel: string, schrittId: number, s: Sitzung, opt: { kalender?: boolean } = {}) {
   const f = await findeVorgang(schluessel);
   if (!f) throw new AkteFehler(404, 'VORGANG_UNBEKANNT', 'Vorgang unbekannt');
   const kennung = f.v.kennung;
@@ -405,8 +454,11 @@ export async function vorschau(schluessel: string, schrittId: number, s: Sitzung
   /* Punkt 4 (Owner 10.12.2026): Pflichtdaten. Fehlen welche, gehören sie in den freigegebenen Inhalt (Token bindet den Body);
      das Dashboard verlangt dafür eine ausdrückliche Bestätigung. */
   const pflicht = pruefePflichtdaten(v, await elementeZumVorgang(kennung));
-  const body: { schritt: number; inhalt_hash: string; pflicht_fehlt?: Pflichtfeld[] } = { schritt: schrittId, inhalt_hash: schritt.inhalt_hash as string };
+  const body: { schritt: number; inhalt_hash: string; pflicht_fehlt?: Pflichtfeld[]; kalender?: true } = { schritt: schrittId, inhalt_hash: schritt.inhalt_hash as string };
   if (pflicht.fehlt.length) body.pflicht_fehlt = pflicht.fehlt;
+  /* Owner 11.12.2026: Kalender nur per Häkchen, nur bei „Frist/Termin anlegen“ (d). Im Body → an die Freigabe-Kennung gebunden. */
+  const kalenderMoeglich = v.vorschlag === 'd';
+  if (kalenderMoeglich && opt.kalender === true) body.kalender = true;
   const p = await createApprovalPreview({
     sessionId: s.sessionId, actor: s.actor, method: 'POST', endpointKey: ENDPOINT_FREIGABE, body,
     entityVersions: {
@@ -418,11 +470,12 @@ export async function vorschau(schluessel: string, schrittId: number, s: Sitzung
   const hinweise = await ownerHinweise(kennung);
   const auftragVorschau = auftragText({
     auftragNr: '(wird bei Freigabe vergeben)', vorgang: v, freigegebenVon: s.actor, zeit: '(Zeitpunkt der Freigabe)',
-    ownerHinweise: hinweise, vorgeschichte: await vorgeschichte(kennung),
+    ownerHinweise: hinweise, vorgeschichte: await vorgeschichte(kennung), kalender: body.kalender === true,
   });
   return { token: p.token, expires_at: p.expires_at, body, inhalt: schritt.inhalt, auftrag: auftragVorschau,
     kurzfassung: v.kurzfassung ?? null, entwurf: /NUR Entwurf/.test(auftragVorschau),
-    hinweise, absender: auftragAbsender(v.absender as 'A' | 'B' | undefined, hinweise), pflicht };
+    hinweise, absender: auftragAbsender(v.absender as 'A' | 'B' | undefined, hinweise), pflicht,
+    kalenderMoeglich, kalender: body.kalender === true, fristInfo: vorgangFristInfo(v as any, new Date().toISOString().slice(0, 10)) };
 }
 
 async function elementeZumVorgang(kennung: string, c: { query: (s: string, p?: unknown[]) => Promise<{ rows: any[] }> } = { query }): Promise<PflichtElement[]> {
@@ -444,7 +497,7 @@ async function ownerHinweise(kennung: string, c: { query: (s: string, p?: unknow
  */
 export async function freigeben(schluessel: string, schrittId: number, token: string, body: unknown, s: Sitzung, u: Umgebung) {
   if (!token) throw new AkteFehler(403, 'APPROVAL_REQUIRED', 'Freigabe-Kennung fehlt — erst Vorschau');
-  const b = body as { schritt?: unknown; inhalt_hash?: unknown; pflicht_fehlt?: unknown };
+  const b = body as { schritt?: unknown; inhalt_hash?: unknown; pflicht_fehlt?: unknown; kalender?: unknown };
   if (Number(b?.schritt) !== schrittId || typeof b?.inhalt_hash !== 'string') throw new AkteFehler(400, 'BODY_UNGUELTIG', 'schritt/inhalt_hash fehlen');
   const f = await findeVorgang(schluessel);
   if (!f) throw new AkteFehler(404, 'VORGANG_UNBEKANNT', 'Vorgang unbekannt');
@@ -458,6 +511,7 @@ export async function freigeben(schluessel: string, schrittId: number, token: st
   let auftragNr = '';
   let v: Vorgang;
   let pflichtFehlt: Pflichtfeld[] = [];
+  let kalender = false;
   try {
     await c.query('BEGIN');
     const pruefung = await validateApprovalToken(token, s.sessionId, s.actor, 'POST', ENDPOINT_FREIGABE, body, c);
@@ -473,13 +527,15 @@ export async function freigeben(schluessel: string, schrittId: number, token: st
       throw new AkteFehler(409, 'PFLICHTDATEN_FEHLEN', `Freigabe gesperrt: ${pflicht.gruende.join('; ')}. Bitte Vorschau neu öffnen und ausdrücklich bestätigen.`);
     }
     pflichtFehlt = pflicht.fehlt;
+    /* Häkchen gilt nur bei Art d; der Body ist durch die Freigabe-Kennung gebunden (validateApprovalToken). */
+    kalender = b.kalender === true && v.vorschlag === 'd';
 
     auftragNr = `${v.kurz || v.kennung}-s${schrittId}-${token.slice(0, 8)}`;
     const hinweise = await ownerHinweise(kennung, c);
     await c.query(
       `INSERT INTO sek_ereignisse (vorgang, schritt, art, kanal, akteur, text, daten, zeit) VALUES ($1,$2,'freigabe','dashboard',$3,$4,$5::jsonb,$6)`,
-      [kennung, schrittId, s.actor, `${ENTWURF_ARTEN.has(v.vorschlag) ? 'Antwortentwurf freigegeben' : 'Vorgeschlagenen Schritt freigegeben'}${pflichtFehlt.length ? ` – trotz fehlender Pflichtdaten (${pflichtFehlt.join(', ')}), ausdrücklich bestätigt` : ''}`,
-        JSON.stringify({ inhalt: schritt.inhalt, inhalt_hash: schritt.inhalt_hash, pflichtFehlt }), zeit]);
+      [kennung, schrittId, s.actor, `${ENTWURF_ARTEN.has(v.vorschlag) ? 'Antwortentwurf freigegeben' : 'Vorgeschlagenen Schritt freigegeben'}${kalender ? ' – mit Kalendereintrag (Häkchen)' : ''}${pflichtFehlt.length ? ` – trotz fehlender Pflichtdaten (${pflichtFehlt.join(', ')}), ausdrücklich bestätigt` : ''}`,
+        JSON.stringify({ inhalt: schritt.inhalt, inhalt_hash: schritt.inhalt_hash, pflichtFehlt, kalender }), zeit]);
     const name = auftragDateiname(jetzt, v.kurz || v.kennung);
     await c.query(
       `INSERT INTO sek_ereignisse (vorgang, schritt, art, kanal, akteur, text, daten, auftrag_nr, zeit) VALUES ($1,$2,'uebergabe','system','sekretariat',$3,$4::jsonb,$5,$6)`,
@@ -500,7 +556,7 @@ export async function freigeben(schluessel: string, schrittId: number, token: st
     datei = path.join(u.inboxDir, name);
     if (fs.existsSync(datei)) throw new AkteFehler(409, 'AUFTRAG_EXISTIERT', 'Auftragsdatei existiert schon');
     const tmp = `${datei}.tmp`;
-    fs.writeFileSync(tmp, auftragText({ auftragNr, vorgang: v, freigegebenVon: s.actor, zeit, ownerHinweise: hinweise, vorgeschichte: frueher }), { flag: 'wx' });
+    fs.writeFileSync(tmp, auftragText({ auftragNr, vorgang: v, freigegebenVon: s.actor, zeit, ownerHinweise: hinweise, vorgeschichte: frueher, kalender }), { flag: 'wx' });
     fs.renameSync(tmp, datei);
     await c.query('COMMIT');
   } catch (err) {
@@ -510,7 +566,7 @@ export async function freigeben(schluessel: string, schrittId: number, token: st
   } finally { c.release(); }
 
   await auditLog({ actor: s.actor, module: 'sekretariat', action: 'vorgang.freigabe', entityType: 'vorgang', entityId: kennung,
-    after: { schritt: schrittId, auftrag: auftragNr, datei: path.basename(datei!), pflichtFehlt }, source: 'dashboard' });
+    after: { schritt: schrittId, auftrag: auftragNr, datei: path.basename(datei!), pflichtFehlt, kalender }, source: 'dashboard' });
   await schreibeAbbild(u.zustand);
   return { ok: true, auftrag: auftragNr, datei: path.basename(datei!) };
 }

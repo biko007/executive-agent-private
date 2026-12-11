@@ -18,6 +18,8 @@ export interface AuftragEingabe {
   ownerHinweise: string[];
   /** Vorgeschichte über die Bezüge (chronik.ts) — Akteninhalt, also Zitat, keine Anweisung. */
   vorgeschichte?: string[];
+  /** Häkchen „auch im M365-Kalender“ (nur Art d, Owner 11.12.2026). Ohne Häkchen kein Kalendereintrag. */
+  kalender?: boolean;
 }
 
 /** Fremdtext entschärfen: keine Zitatgrenzen, keine Kopfblock-Trenner, begrenzte Länge. */
@@ -68,9 +70,18 @@ const AUSFUEHRUNG: Record<string, string[]> = {
   ],
   d: [
     'Freigegeben ist genau ein Schritt: die Frist bzw. den Termin wie im „Nächsten Schritt laut Akte“ anlegen.',
+    'Angelegt wird im Vorgang (`fristen`, über scripts/sekretariat-korrektur.ts; `angelegt` setzt das Skript).',
     'Keine Mail, keine Zusage an Dritte.',
   ],
 };
+
+/** Kalenderzeile für Art d (Owner 11.12.2026): mit Häkchen genau ein Eintrag, ohne Häkchen ausdrücklich keiner. */
+export function kalenderZeilen(kennung: string, kalender: boolean): string[] {
+  return kalender
+    ? ['Owner-Häkchen „auch im M365-Kalender“ gesetzt: nach dem Anlegen zusätzlich',
+      `\`bun run scripts/sek-kalender.ts --vorgang ${kennung} --datum <JJJJ-MM-TT> [--uhrzeit HH:MM]\` (genau ein Eintrag im Kalender juergen.bickel@, vermerkt an der Frist).`]
+    : ['Kein Kalendereintrag: Das Häkchen „auch im M365-Kalender“ ist nicht gesetzt.'];
+}
 
 export function auftragText(a: AuftragEingabe): string {
   const v = a.vorgang;
@@ -95,6 +106,7 @@ export function auftragText(a: AuftragEingabe): string {
       'Fakten, Empfänger und Bezug aus der Vorgangsakte und den Belegen holen; fehlt etwas Wesentliches,',
     ] : [
       ...AUSFUEHRUNG[art],
+      ...(art === 'd' ? kalenderZeilen(v.kennung, a.kalender === true) : []),
       'Fakten aus der Vorgangsakte und den Belegen holen; passt etwas nicht oder fehlt etwas Wesentliches,',
     ]),
     'nicht raten, sondern im Report als offenen Punkt nennen.',
