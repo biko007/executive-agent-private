@@ -252,6 +252,22 @@ export function dringlichkeit(a: ListenZeile, b: ListenZeile): number {
 
 // ── Detail ──────────────────────────────────────────────────────────────
 
+/**
+ * Verlauf für die Anzeige (Owner 13.12.2026: „KEIN EINTRAG!“). sek_ereignisse ist nur anhängbar (Trigger) und bleibt
+ * vollständig; ausgeblendet werden nur (a) Statuswechsel ohne Änderung (von = nach) und (b) Einträge, die ein späterer
+ * Vermerk mit `daten.widerruft: [id, …]` zurücknimmt, samt diesem Widerrufsvermerk selbst.
+ */
+export function sichtbareEreignisse<T extends { id: unknown; art: string; daten: any }>(rows: T[]): T[] {
+  const widerrufen = new Set<number>();
+  for (const r of rows) for (const id of (Array.isArray(r.daten?.widerruft) ? r.daten.widerruft : [])) widerrufen.add(Number(id));
+  return rows.filter((r) => {
+    if (Array.isArray(r.daten?.widerruft)) return false;
+    if (widerrufen.has(Number(r.id))) return false;
+    if (r.art === 'statuswechsel' && r.daten?.von && r.daten.von === r.daten.nach) return false;
+    return true;
+  });
+}
+
 export async function detail(schluessel: string) {
   await stelleSchritteSicher();
   const f = await findeVorgang(schluessel);
@@ -273,7 +289,7 @@ export async function detail(schluessel: string) {
       art: e.bewertung?.art ?? null, vorschlag: e.bewertung?.vorschlag ?? null,
       naechsterSchritt: e.bewertung?.naechsterSchritt ?? null, erwartet: e.bewertung?.erwartet ?? null, bis: e.bewertung?.bis ?? null,
     })),
-    ...er.rows.map((x: any) => ({
+    ...sichtbareEreignisse(er.rows).map((x: any) => ({
       zeit: new Date(x.zeit).toISOString(), typ: 'ereignis' as const, id: Number(x.id), schritt: x.schritt, art: x.art,
       kanal: x.kanal, akteur: x.akteur, text: x.text, auftragNr: x.auftrag_nr,
     })),

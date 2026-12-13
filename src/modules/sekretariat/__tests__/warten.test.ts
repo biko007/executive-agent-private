@@ -98,3 +98,16 @@ describe('Eigene Zahlung ist kein Warten (Owner 13.12.2026)', () => {
     expect(() => wartenBedingung('Zahlung 531,63 € an H. Maurer GmbH', '2027-01-10', '2026-12-13T10:00:00Z', 'cc')).toThrow();
   });
 });
+
+describe('Verlauf-Anzeige (Owner 13.12.2026)', () => {
+  test('Widerrufene Einträge, der Widerrufsvermerk und Statuswechsel ohne Änderung sind ausgeblendet', async () => {
+    const { sichtbareEreignisse } = await import('../akte.js');
+    const rows = [
+      { id: '1', art: 'statuswechsel', daten: { von: 'offen', nach: 'wartet' } },
+      { id: '2', art: 'statuswechsel', daten: { von: 'wartet', nach: 'wartet' } },
+      { id: '3', art: 'kommentar', daten: {} },
+      { id: '4', art: 'vermerk', daten: { widerruft: ['1'] } },
+    ];
+    expect(sichtbareEreignisse(rows).map((r) => r.id)).toEqual(['3']);
+  });
+});
