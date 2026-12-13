@@ -77,3 +77,22 @@ test('Stundenlauf: eigenes Artefakt ohne KI und ohne Vorgang; fremde Datei wird 
   expect(aufrufe).toBe(1);
   fs.rmSync(z, { recursive: true, force: true });
 });
+
+describe('Laufzeit (Owner-Befund 13.12.2026: Stundenlauf 8 min, 379 s in diesem Muster)', () => {
+  test('lange Zeilen ohne Endung und Tabellenzeilen: linear, unter 200 ms', () => {
+    const { dateinamenIn } = require('../eigene-artefakte.js');
+    const zeile = 'Wort mit Leerzeichen, Komma. und Punkt '.repeat(2000);
+    const tabelle = Array.from({ length: 500 }, (_, i) => `| 2026-12-${String(i % 28 + 1).padStart(2, '0')} | Rechnung ${i} Stadtwerke Tuttlingen 0001-ARV-2026-${i}.pdf | ${i},00 € |`).join('\n');
+    const t0 = performance.now();
+    expect(dateinamenIn(zeile)).toEqual([]);
+    const namen = dateinamenIn(tabelle);
+    expect(performance.now() - t0).toBeLessThan(200);
+    expect(namen).toContain('rechnung 7 stadtwerke tuttlingen 0001-arv-2026-7.pdf');
+  });
+  test('zwei Namen in einer Zeile: beide gefunden', () => {
+    const { dateinamenIn } = require('../eigene-artefakte.js');
+    const n = dateinamenIn('abgelegt: 2026-12-13_S28 Rechnung 27911.pdf und 2026-12-13_L19 Rechnung 40158.pdf');
+    expect(n).toContain('2026-12-13_s28 rechnung 27911.pdf');
+    expect(n.some((x: string) => x.endsWith('2026-12-13_l19 rechnung 40158.pdf'))).toBe(true);
+  });
+});

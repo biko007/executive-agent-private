@@ -20,7 +20,24 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export const REPORT_TAGE = 14;
-const DATEI = /[\p{L}\p{N}_()&+.,' -]{8,}\.(pdf|docx?|xlsx?|odt|ods|png|jpe?g|heic|tiff?)/giu;
+/* Owner-Befund 13.12.2026 (Stundenlauf 8 min): Das frühere Muster `[…]{8,}\.(pdf|…)` sprang bei langen Zeilen
+   quadratisch zurück — 379 von 469 s Rechenzeit je Lauf. Jetzt linear: erst die Endung suchen, dann rückwärts die
+   erlaubten Zeichen einsammeln (höchstens NAME_MAX). Gleiche Treffer wie zuvor für jeden Namen vor einer Endung. */
+const ENDUNG = /\.(pdf|docx?|xlsx?|odt|ods|png|jpe?g|heic|tiff?)/giu;
+const NAMENSZEICHEN = /[\p{L}\p{N}_()&+.,' -]/u;
+const NAME_MAX = 300;
+
+/** Dateinamen mit Endung in einem Textstück: je Endung der längste Lauf erlaubter Zeichen davor (mind. 8). */
+function namenMitEndung(teil: string): string[] {
+  const aus: string[] = [];
+  for (const m of teil.matchAll(ENDUNG)) {
+    const ende = m.index!;
+    let start = ende;
+    while (start > 0 && ende - start < NAME_MAX && NAMENSZEICHEN.test(teil[start - 1])) start--;
+    if (ende - start >= 8) aus.push(teil.slice(start, ende + m[0].length));
+  }
+  return aus;
+}
 
 /** Dateinamen, die cc in Reports der letzten 14 Tage nennt → Name (klein) → Report. */
 export function berichtsDateien(specDir: string, jetzt = new Date()): Map<string, string> {
@@ -46,8 +63,8 @@ export function dateinamenIn(text: string): string[] {
   const aus = new Set<string>();
   for (const zeile of text.split('\n')) {
     for (const teil of zeile.split(/[`|/\\"*„“»«\[\]]/)) {
-      for (const m of teil.matchAll(DATEI)) {
-        const name = m[0].trim().replace(/^[-–:.,\s]+/, '').toLowerCase();
+      for (const treffer of namenMitEndung(teil)) {
+        const name = treffer.trim().replace(/^[-–:.,\s]+/, '').toLowerCase();
         if (eindeutig(name)) aus.add(name);
         /* Fließtext vor dem Namen („… nach N24 NK 2025 W1 Versand.pdf“): auch die Endstücke ab jedem Leerzeichen. */
         for (let i = name.indexOf(' '); i >= 0; i = name.indexOf(' ', i + 1)) {
