@@ -1,6 +1,6 @@
 /** „wartet“ mit Termin (Owner 11.12.2026): reine Regeln ohne Datenbank. */
 import { describe, expect, test } from 'bun:test';
-import { wartenBedingung, wartenTermin, wartetZeile, beendeWarten, setzeWarten } from '../warten.js';
+import { eigeneZahlung, wartenBedingung, wartenTermin, wartetZeile, beendeWarten, setzeWarten } from '../warten.js';
 import { leseReportKopf, wartenAusKopf } from '../rueckmeldung.js';
 import { wartenZeilen } from '../auftrag.js';
 import { vorgangFristInfo } from '../fristinfo.js';
@@ -80,8 +80,21 @@ describe('Richtung', () => {
 describe('Stichworte ohne Allerweltswörter (Probe am Bestand 11.12.2026)', () => {
   test('GmbH, Rückerstattung, Bestätigung zählen nicht; Namen bleiben', () => {
     const z = '2026-12-11T10:00:00Z';
-    expect(wartenBedingung('Zahlung 531,63 € an H. Maurer GmbH (RE 26115980)', '2026-12-16', z, 'cc').worte).toEqual(['maurer']);
+    /* Beispiel seit 13.12.2026 eine Gutschrift von Dritten: eine eigene Zahlung an Maurer ist kein Warten mehr (Owner). */
+    expect(wartenBedingung('Gutschrift 531,63 € von H. Maurer GmbH (RE 26115980)', '2026-12-16', z, 'cc').worte).toEqual(['maurer']);
     expect(wartenBedingung('Zahlungseingang Tesla Rückerstattung Anzahlung Cybertruck', '2026-12-22', z, 'cc').worte).toEqual(['tesla', 'cybertruck']);
     expect(wartenBedingung('SIPD Stony Mountain: Bestätigung der Abstände', '2026-12-31', z, 'cc').worte).not.toContain('bestätigung');
+  });
+});
+
+describe('Eigene Zahlung ist kein Warten (Owner 13.12.2026)', () => {
+  test('Überweisung an Dritte: abgewiesen; Erstattung, Eingang, Lastschrift: erlaubt', () => {
+    expect(eigeneZahlung('Zahlung 531,63 € an H. Maurer GmbH (RE 26115980, Zahlungslauf)')).toBe(true);
+    expect(eigeneZahlung('Überweisung an ista SE 256,53 €')).toBe(true);
+    expect(eigeneZahlung('Zahlungseingang Tesla Rückerstattung Anzahlung Cybertruck')).toBe(false);
+    expect(eigeneZahlung('Erstattung mytheresa Rückgabe 2.490,00 €')).toBe(false);
+    expect(eigeneZahlung('Lastschrift SWT 18,75 € am 31.12.')).toBe(false);
+    expect(eigeneZahlung('Antwort Hausverwaltung Kleiner zur Kaution')).toBe(false);
+    expect(() => wartenBedingung('Zahlung 531,63 € an H. Maurer GmbH', '2027-01-10', '2026-12-13T10:00:00Z', 'cc')).toThrow();
   });
 });

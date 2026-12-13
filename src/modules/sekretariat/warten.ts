@@ -40,7 +40,7 @@ export interface WartenBedingung {
 }
 
 export class WartenFehler extends Error {
-  constructor(public code: 'WORAUF_FEHLT' | 'TERMIN_FEHLT' | 'TERMIN_VERGANGEN', msg: string) { super(msg); }
+  constructor(public code: 'WORAUF_FEHLT' | 'TERMIN_FEHLT' | 'TERMIN_VERGANGEN' | 'EIGENE_ZAHLUNG', msg: string) { super(msg); }
 }
 
 /**
@@ -57,6 +57,9 @@ export function wartenBedingung(text: string | undefined, termin: string | undef
   if (worauf.length < 5) throw new WartenFehler('WORAUF_FEHLT', 'Wartet braucht einen Text: worauf wird gewartet?');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(termin ?? ''))) throw new WartenFehler('TERMIN_FEHLT', 'Wartet braucht einen Termin (JJJJ-MM-TT)');
   if (termin! <= zeit.slice(0, 10)) throw new WartenFehler('TERMIN_VERGANGEN', 'Der Termin muss nach heute liegen');
+  /* Owner 13.12.2026: Eine Zahlung, die der Owner selbst leisten muss, ist seine Aufgabe, kein Warten auf Dritte
+     (Befund: Maurer 531,63 € stand „wartet auf Zahlung … (Zahlungslauf)“, obwohl nichts überwiesen war). */
+  if (eigeneZahlung(worauf)) throw new WartenFehler('EIGENE_ZAHLUNG', 'Eine eigene Zahlung ist eine Aufgabe für Sie, kein Warten – sie steht unter „Zahlungen“');
   return { worauf: worauf.slice(0, 500), termin: termin!, seit: zeit, betrag: betragAus(worauf), worte: worteAus(worauf).filter((w) => !WARTEN_FUELL.has(w)), quelle };
 }
 
@@ -91,6 +94,13 @@ export function beendeWarten(v: Vorgang, grund: string, zeit: string, ueberfaell
  * nicht (Befund Bestand 11.12.2026: Tesla-Rückerstattung ohne bekannten Betrag — jede Supercharger-Abbuchung hätte
  * geweckt). Nur eindeutige Wörter; sonst zählen beide Richtungen wie beim Ruhen.
  */
+/** Eigene, noch zu leistende Zahlung (Überweisung an …): nie „wartet“. Lastschrift/Abbuchung durch Dritte bleibt erlaubt. */
+export function eigeneZahlung(text: string): boolean {
+  const t = text.toLowerCase();
+  if (/(lastschrift|abbuchung|eingang|erstattung|gutschrift|rückzahlung|rueckzahlung)/.test(t)) return false;
+  return /(überweisung an|ueberweisung an|zahlung an |zahlung von [\d.,]+ ?(€|eur) an |[\d.,]+ ?(€|eur) an |zahlungslauf)/.test(t);
+}
+
 export function richtungAus(text: string): 'ein' | 'aus' | null {
   const t = text.toLowerCase();
   const ein = /(eingang|erstattung|gutschrift|rückzahlung|rueckzahlung)/.test(t);

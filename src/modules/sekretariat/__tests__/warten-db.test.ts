@@ -95,6 +95,16 @@ describe('Wartet… im Vorgang (Owner)', () => {
     expect(d.fristInfo.warten).toMatch(/Wartet auf „Antwort Hausverwaltung Kleiner zur Kaution“ – Termin 10\.01\.2027/);
   });
 
+  test('Owner 13.12.2026: eigene Zahlung nie „wartet“; Wiederholung ohne Änderung schreibt keinen Eintrag', async () => {
+    expect(await fehlerCode(akte.ereignis('Privat-Status-Ok', { art: 'wartet', text: 'Zahlung 531,63 € an H. Maurer GmbH (RE 26115980, Zahlungslauf)', datum: '2027-01-10' }, 'cc', u))).toBe('EIGENE_ZAHLUNG');
+    expect((await zeile('Privat-Status-Ok')).status).toBe('offen');
+    const zaehle = async () => Number((await db.query(`SELECT count(*) n FROM sek_ereignisse WHERE vorgang = 'v-0000000d'`)).rows[0].n);
+    const vorher = await zaehle();
+    const r: any = await akte.ereignis('Privat-Wartet-Dashboard', { art: 'wartet', text: 'Antwort Hausverwaltung Kleiner zur Kaution', datum: '2027-01-10' }, 'owner', u);
+    expect(r.unveraendert).toBe(true);
+    expect(await zaehle()).toBe(vorher);
+  });
+
   test('Wieder öffnen beendet das Warten', async () => {
     await akte.ereignis('Privat-Wartet-Dashboard', { art: 'aufwecken' }, 'owner', u);
     const d: any = await akte.detail('Privat-Wartet-Dashboard');

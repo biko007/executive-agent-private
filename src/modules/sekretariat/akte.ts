@@ -347,6 +347,11 @@ export async function ereignis(schluessel: string, e: EreignisEingabe, akteur: s
     if (e.art === 'ruhend') { dbArt = 'statuswechsel'; neuerStatus = 'ruhend'; v.ruhen = ruhen!; }
     if (e.art === 'aufwecken') { dbArt = 'statuswechsel'; neuerStatus = 'offen'; }
     const vorher = v.status;
+    /* Wiederholung ohne Änderung schreibt keinen Eintrag (Owner 13.12.2026: dreimal „wartet → wartet“ am 11.12.). */
+    if (e.art === 'wartet' && v.status === 'wartet' && v.warten?.worauf === warten!.worauf && v.warten?.termin === warten!.termin) {
+      await c.query('ROLLBACK');
+      return { ok: true, status: v.status, unveraendert: true };
+    }
     if (e.art === 'wartet') { dbArt = 'statuswechsel'; neuerStatus = 'wartet'; setzeWarten(v, warten!); }
     if (neuerStatus && neuerStatus !== 'ruhend') delete v.ruhen;
     if (neuerStatus && neuerStatus !== 'wartet') { delete v.warten; if (vorher === 'wartet') delete v.wartetAuf; }
