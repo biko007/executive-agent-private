@@ -27,6 +27,7 @@
  * Audit-Protokoll und lässt sich zurücknehmen (`rueckgaengig`: archiviert, löscht nicht).
  * Den Abschluss der NK-Abrechnung macht weiterhin der Owner.
  */
+import fs from 'node:fs';
 import path from 'node:path';
 import { query, getClient } from '../../shared/db/index.js';
 import * as audit from '../../shared/audit/index.js';
@@ -333,7 +334,26 @@ export const belegText: TextLesen = async (e) => {
  * Erstes Lesen eines Belegs mit Herkunft (Owner 13.12.2026, `belegdaten.ts`): PDF → ZUGFeRD, Text, sonst Bildabschrift;
  * Mail → Mailtext plus PDF-Anhänge. Was hier nicht gelesen wird, kann die Rechenprüfung nicht bestehen.
  */
-export async function belegLesen(e: ElementStand, bildLeser?: BildLeser): Promise<Belegdaten> {
+export async function belegLesen(e: ElementStand, bildLeser?: BildLeser, ablage?: string): Promise<Belegdaten> {
+  /* Belegdatensatz (Owner 13.12.2026: „beim ersten Lesen eine Art Metadatei“): Ein PDF wird einmal gelesen —
+     offene Belege prüft der Stundenlauf jede Stunde erneut, die Bildabschrift kostete dann jedes Mal. */
+  const datei = ablage && e.typ !== 'mail' ? path.join(ablage, `${e.kennung.replace(/[^a-z0-9-]/gi, '')}.json`) : null;
+  if (datei) {
+    try {
+      const alt = JSON.parse(fs.readFileSync(datei, 'utf-8')) as Belegdaten & { zeit?: string };
+      return { lesart: alt.lesart, text: alt.text, eingebettet: alt.eingebettet ?? null, kostenUsd: 0 };
+    } catch { /* noch nicht gelesen */ }
+  }
+  const d0 = await belegLesenFrisch(e, bildLeser);
+  /* „leer“ nur festhalten, wenn die Bildabschrift schon versucht wurde — sonst später mit Bildleser erneut. */
+  if (datei && (d0.lesart !== 'leer' || bildLeser)) {
+    fs.mkdirSync(path.dirname(datei), { recursive: true });
+    fs.writeFileSync(datei, JSON.stringify({ ...d0, zeit: new Date().toISOString() }));
+  }
+  return d0;
+}
+
+async function belegLesenFrisch(e: ElementStand, bildLeser?: BildLeser): Promise<Belegdaten> {
   if (e.typ === 'mail') {
     const text = await belegText(e);
     return { lesart: text.replace(/\s+/g, ' ').trim().length >= TEXT_MIN ? 'text' : 'leer', text, eingebettet: null, kostenUsd: 0 };
@@ -372,7 +392,7 @@ const HARTER_AUSSCHLUSS = /Gutschrift|Nebenkostenabrechnung an Mieter|Ausgangsre
 
 export interface KiZugang { ki: KiClient; textLesen?: TextLesen; /** Abschrift gescannter PDFs (Owner 13.12.2026). */ bildLeser?: BildLeser }
 
-export async function pruefeBeleg(e: ElementStand, regeln: AusgabenRegel[], kiZugang?: KiZugang, o: { adresseSuchen?: boolean } = {}): Promise<Pruefung> {
+export async function pruefeBeleg(e: ElementStand, regeln: AusgabenRegel[], kiZugang?: KiZugang, o: { adresseSuchen?: boolean; /** Ordner der Belegdatensätze */ belegdaten?: string } = {}): Promise<Pruefung> {
   /* GMX Eltern (Owner 08.12.2026): Familienpost geht nie in die Buchhaltung der Gesellschaften —
      auch nicht, wenn die KI ein Objekt nennt oder eine Adresse passt. */
   if (e.quelle === 'gmx') {
@@ -388,7 +408,7 @@ export async function pruefeBeleg(e: ElementStand, regeln: AusgabenRegel[], kiZu
     if (kiZugang?.textLesen) {
       const text = await kiZugang.textLesen(e);
       gelesen = { lesart: text.replace(/\s+/g, ' ').trim().length >= TEXT_MIN ? 'text' : 'leer', text, eingebettet: null, kostenUsd: 0 };
-    } else gelesen = await belegLesen(e, kiZugang?.bildLeser);
+    } else gelesen = await belegLesen(e, kiZugang?.bildLeser, o.belegdaten);
     return gelesen;
   };
   if (b?.art === 'rechnung' && !objekt) {
@@ -849,7 +869,7 @@ export async function belegautomatik(o: {
     /* Adresse lesen kostet einen Abruf aus der Quelle: im Stundenlauf nur für Belege der letzten 3 Tage,
        im Nachlauf (ohne `seit`) immer. Private Rechnungen ohne Objekt bleiben so nicht ewig im Lauf. */
     const adresseSuchen = !o.seit || Date.parse(e.datum) > Date.now() - 3 * 86_400_000;
-    try { p = await pruefeBeleg(e, regeln, kiErlaubt ? o.ki : undefined, { adresseSuchen }); } catch (err: any) {
+    try { p = await pruefeBeleg(e, regeln, kiErlaubt ? o.ki : undefined, { adresseSuchen, belegdaten: path.join(o.zustand, 'belegdaten') }); } catch (err: any) {
       erg.fehler++; o.log?.(`[belegautomatik] ${e.kennung}: ${String(err?.message ?? err).slice(0, 160)}`); continue;
     }
     if (p.ergebnis === 'buchen' && o.trocken) {

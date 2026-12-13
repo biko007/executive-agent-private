@@ -469,4 +469,17 @@ describe('KI-Kostenart (Owner 07.12.2026)', () => {
     r = await ba.belegautomatik({ zustand, trocken: true, ki: mitText(ok, richtig), nurElemente: ['m-b00000c0'] });
     expect(r.zeilen[0].ergebnis).toBe('buchen');
   });
+
+  test('Belegdatensatz: ein PDF wird einmal gelesen, danach aus dem Datensatz (keine zweite Bildabschrift)', async () => {
+    const ordner = require('node:path').join(zustand, 'belegdaten-test');
+    require('node:fs').mkdirSync(ordner, { recursive: true });
+    require('node:fs').writeFileSync(require('node:path').join(ordner, 'd-b00000d0.json'),
+      JSON.stringify({ lesart: 'bild', text: 'RECHNUNG R26.0234 Gesamtsumme 1.875,98', eingebettet: null, kostenUsd: 0.04, zeit: 'x' }));
+    let bild = 0;
+    const d = await ba.belegLesen({ kennung: 'd-b00000d0', typ: 'datei' } as any, async () => { bild++; return { text: '', kostenUsd: 0.04 }; }, ordner);
+    expect(d).toMatchObject({ lesart: 'bild', kostenUsd: 0 });
+    expect(d.text).toMatch(/1\.875,98/);
+    expect(bild).toBe(0);
+  });
 });
+
