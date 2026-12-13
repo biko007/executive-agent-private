@@ -10,6 +10,11 @@
  *   QUELLE: Dashboard-Freigabe     Sekretariat-Auftrag aus dem Reiter
  *                                  Sekretariat (`JJJJMMTT-HHMM-sekretariat-…`,
  *                                  erste Zeile „Sekretariat-Auftrag <Kennung>")
+ *   QUELLE: Dashboard-Owner        allgemeines Eingabefeld „Hans Dampf“ oben im
+ *                                  Reiter Sekretariat (Owner 13.12.2026;
+ *                                  `JJJJMMTT-HHMM-hansdampf-<nr>.txt`, erste
+ *                                  Zeile „Hans-Dampf-Auftrag <nr>“). Gilt wie
+ *                                  das Terminal, aber ohne Code/Commit/Deploy.
  *
  * Ohne Kennzeichnung bleibt alles andere (Owner-Mail „Auftrag:“, sonstige
  * lokale Dateien). Direkte Terminal-Eingaben laufen nicht durch die Inbox.
@@ -29,6 +34,7 @@ import { routingPraefix } from './routing.js';
 export type Herkunft =
   | { art: 'chat'; kennung: string }
   | { art: 'dashboard' }
+  | { art: 'owner-dashboard' }
   | null;
 
 /** Zeitstempel des Pollers vor dem Namen in done/ (für Namen aus done/). */
@@ -48,13 +54,19 @@ export function herkunftAus(dateiname: string, text: string): Herkunft {
       && /^Sekretariat-Auftrag\s+\S+/.test(text.replace(/^﻿/, ''))) {
     return { art: 'dashboard' };
   }
+  /* Eingabefeld „Hans Dampf“: Name UND erste Zeile müssen passen (wie beim Sekretariat). */
+  if (/^\d{8}-\d{4}-hansdampf-[a-z0-9]{4,16}\.txt$/.test(name)
+      && /^Hans-Dampf-Auftrag\s+\S+/.test(text.replace(/^\uFEFF/, ''))) {
+    return { art: 'owner-dashboard' };
+  }
   return null;
 }
 
 /** Klartext der Quelle für Kopfzeile, Quittung und Telegram. */
 export function quellenText(h: Herkunft): string | null {
   if (!h) return null;
-  return h.art === 'chat' ? `Claude-Chat ${h.kennung}` : 'Dashboard-Freigabe';
+  if (h.art === 'chat') return `Claude-Chat ${h.kennung}`;
+  return h.art === 'owner-dashboard' ? 'Dashboard-Owner' : 'Dashboard-Freigabe';
 }
 
 /**

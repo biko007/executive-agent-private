@@ -12,6 +12,7 @@
  *   POST /api/sekretariat/vorgaenge/<k>/schritte/<id>/vorschau
  *   POST /api/sekretariat/vorgaenge/<k>/schritte/<id>/freigeben  Header X-Approval-Token, Body aus der Vorschau
  *   POST /api/sekretariat/vorgaenge/<k>/schritte/<id>/ablehnen   { grund }
+ *   POST /api/sekretariat/hans-dampf                             { text } Feld „Hans Dampf“ → Prompt-Inbox, QUELLE: Dashboard-Owner (13.12.2026)
  *   POST /api/sekretariat/vorgaenge/<k>/delegieren               { an: doris|matthias|thomas|null, benachrichtigen? }
  *   GET  /api/sekretariat/zahlungen                             Zahlungslauf: überweisen, abgebucht, Eingang, unklar, Konten
  *   GET  /api/sekretariat/bewegungen                            Bewegungen > 100 € ohne Vorgang (Punkt 2, 10.12.2026)
@@ -36,6 +37,7 @@ import { bewegungenOhneVorgang, bewegungZuordnen } from './bewegungen.js';
 import { privatausgaben, regelSetzen } from './privatausgaben.js';
 import { originalAnsicht, originalDatei } from './original.js';
 import { delegieren, DELEGATION_SCHLUESSEL } from './delegation.js';
+import { hansDampfAuftrag } from './hans-dampf.js';
 import { log as auditLog } from '../../shared/audit/index.js';
 import { rueckmeldungen, graphEntwurfSuche } from './rueckmeldung.js';
 import { graphGet } from '../../shared/m365/index.js';
@@ -163,6 +165,8 @@ export function registerSekretariatHttpRoutes(api: any) {
         /* Ab hier schreibend: Akteur und Sitzung kommen nur vom Dashboard-Proxy. */
         if (!actor || !sessionId) { json(res, 403, { error: 'Dashboard-Sitzung fehlt', code: 'SITZUNG_FEHLT' }); return true; }
         if (pfad === '/api/sekretariat/aktualisieren') { json(res, 200, await aktualisieren(actor)); return true; }
+        /* Feld „Hans Dampf“ (Owner 13.12.2026): allgemeiner Owner-Auftrag ohne Vorgang → Prompt-Inbox. */
+        if (pfad === '/api/sekretariat/hans-dampf') { json(res, 200, await hansDampfAuftrag(await leseKoerper(req), { actor, sessionId }, u)); return true; }
         /* Bezüge und Abschlussvermerk (Gedächtnis) — schreibend, mit Audit. */
         const vbm = pfad.match(new RegExp(`^/api/sekretariat/vorgaenge/${SCHLUESSEL}/bezuege(/entfernen)?$`));
         if (vbm) {
