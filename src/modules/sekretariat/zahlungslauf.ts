@@ -132,6 +132,8 @@ export async function zahlungsplaeneAktualisieren(o: PlanOptionen): Promise<{ ge
 export interface ZahlungsZeile {
   vorgang: string; kurz: string | null; titel: string; objekt: string | null; art: ZahlungsArt; betrag: number | null; empfaenger: string | null;
   faellig: string | null; ueberfaellig: boolean; konto: string | null; zweck: string | null; frage: string | null;
+  /** Konto nicht aus dem Schritt, sondern aus der letzten Zahlung an denselben Empfänger (Liquidität, Owner 13.12.2026) */
+  kontoVermutet?: boolean;
 }
 export interface KontoSumme { konto: string; name: string | null; summe: number; saldo: number | null; stand: string | null; reicht: boolean | null }
 export interface Zahlungsliste {
@@ -139,8 +141,45 @@ export interface Zahlungsliste {
   konten: KontoSumme[]; woche: { anzahl: number; summe: number; ueberfaellig: number };
 }
 
+/** Frühere Abgänge: Gegenüber und letzte vier Ziffern des eigenen Kontos, neueste zuerst. */
+export interface ZahlungsHistorie { name: string; ende: string; datum: string; /** Inhaber des eigenen Kontos, normiert (inhaberSchluessel) */ inhaber: string }
+
+/** Inhaber normieren: Bankbezeichnungen wie „Bickel / Jürgen“ oder „Jürgen Bickel (zahlt)“ sind dieselbe Person. */
+export function inhaberSchluessel(name: string | null | undefined): string | null {
+  const t = String(name ?? '').toLowerCase();
+  if (!t.trim()) return null;
+  if (t.includes('la perla')) return 'la perla gmbh';
+  if (t.includes('sängerheim') || t.includes('saengerheim')) return 'sängerheim holding gmbh';
+  if (t.includes('bikolino')) return 'bikolino gmbh';
+  if (t.includes('bickel') && !/gmbh|\bkg\b|\bag\b/.test(t)) return 'jürgen bickel';
+  return t.trim();
+}
+
+/** Wörter, die keinen Empfänger unterscheiden. */
+const KONTO_FUELL = new Set(['gmbh', 'co.', 'kg', 'mbh', 'gbr', 'ohg', 'und', 'der', 'die', 'das', 'firma', 'herr', 'frau']);
+
+/**
+ * Konto aus der letzten Zahlung an denselben Empfänger (rein, getestet). Geprüft wird je Wort des Empfängers ab
+ * 4 Zeichen, längstes zuerst, als ganzes Wort im Gegenüber der Bank („H. Maurer GmbH“ → „maurer“). Nur Konten des Inhabers,
+ * dem das Objekt gehört. Kein Treffer → null.
+ */
+export function vermuteKonto(empfaenger: string | null, historie: ZahlungsHistorie[], inhaber: string | null): string | null {
+  /* Owner 13.12.2026: nie ein Konto eines anderen Inhabers (MG24 privat ≠ La Perla GmbH); Inhaber unbekannt → kein Vorschlag. */
+  if (!empfaenger || !inhaber) return null;
+  historie = historie.filter((h) => h.inhaber === inhaber);
+  const worte = [...new Set(empfaenger.toLowerCase().split(/[^a-zäöüß0-9.]+/).map((w) => w.replace(/\.$/, '')))]
+    .filter((w) => w.length >= 4 && !KONTO_FUELL.has(w)).sort((a, b) => b.length - a.length);
+  for (const w of worte) {
+    const re = new RegExp(`(^|[^a-zäöüß])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^a-zäöüß])`, 'i');
+    const treffer = historie.find((h) => re.test(h.name));
+    if (treffer) return treffer.ende;
+  }
+  return null;
+}
+
 /** Blöcke bilden (rein, getestet). `heute` JJJJ-MM-TT. */
-export function bildeListe(vorgaenge: Vorgang[], heute: string, konten: Array<{ ende: string; name: string | null; saldo: number | null; stand: string | null }> = []): Zahlungsliste {
+export function bildeListe(vorgaenge: Vorgang[], heute: string, konten: Array<{ ende: string; name: string | null; saldo: number | null; stand: string | null }> = [],
+  historie: ZahlungsHistorie[] = [], objektInhaber: Record<string, string> = {}): Zahlungsliste {
   const zeilen: Array<ZahlungsZeile & { sicher: boolean }> = [];
   for (const v of vorgaenge) {
     const p = v.zahlungsplan;
@@ -152,6 +191,12 @@ export function bildeListe(vorgaenge: Vorgang[], heute: string, konten: Array<{ 
     zeilen.push({ vorgang: v.kennung, kurz: v.kurz ?? null, titel: v.titel, objekt: v.objekt ?? v.mandant ?? null, art: p.art, betrag: p.betrag,
       empfaenger: p.empfaenger, faellig: p.faellig, ueberfaellig: !!p.faellig && p.faellig < heute, konto: p.konto, zweck: p.zweck,
       frage: p.frage ?? null, sicher: p.sicher });
+  }
+  /* Fehlt das Konto im Schritt: das Konto der letzten Zahlung an denselben Empfänger, als „vermutet“ gekennzeichnet. */
+  for (const z of zeilen) {
+    if (z.konto || (z.art !== 'ueberweisen' && z.art !== 'lastschrift')) continue;
+    const ende = vermuteKonto(z.empfaenger, historie, z.objekt ? objektInhaber[z.objekt.toLowerCase()] ?? null : null);
+    if (ende) { z.konto = ende; z.kontoVermutet = true; }
   }
   const nachFrist = (a: ZahlungsZeile, b: ZahlungsZeile) => (a.faellig ?? '9999').localeCompare(b.faellig ?? '9999') || (b.betrag ?? 0) - (a.betrag ?? 0);
   const ohne = ({ sicher: _s, ...z }: ZahlungsZeile & { sicher: boolean }): ZahlungsZeile => z;
@@ -184,7 +229,25 @@ export async function zahlungsliste(jetzt = new Date()): Promise<Zahlungsliste> 
     `SELECT iban, display_name, current_balance, last_sync_at FROM banking_accounts WHERE status = 'active' AND COALESCE(account_type,'') <> 'familie'`);
   const konten = k.filter((x) => x.iban).map((x) => ({ ende: String(x.iban).replace(/\s/g, '').slice(-4), name: x.display_name,
     saldo: x.current_balance == null ? null : Number(x.current_balance), stand: x.last_sync_at ? new Date(x.last_sync_at).toISOString().slice(0, 10) : null }));
-  return bildeListe(rows.map((r) => r.daten), heute, konten);
+  /* Abgänge der letzten 18 Monate (aktive Konten, ohne Familie) für das vermutete Zahlungskonto. */
+  /* Fehlt die Umsatztabelle (Test-DB) oder scheitert die Abfrage, bleibt das Konto leer – die Liste kommt trotzdem. */
+  const h = await query<{ name: string; iban: string; datum: Date; inhaber: string | null }>(
+    `SELECT t.counterparty_name AS name, a.iban, t.booking_date AS datum, a.owner_name AS inhaber FROM banking_transactions t JOIN banking_accounts a ON a.id = t.account_id
+      WHERE t.amount < 0 AND t.counterparty_name IS NOT NULL AND a.iban IS NOT NULL AND a.status = 'active' AND COALESCE(a.account_type,'') <> 'familie'
+        AND COALESCE(a.display_name,'') !~* '(kreditkarte|mastercard|visa|darlehen|paypal|revolut)'
+        AND t.duplicate_of IS NULL AND t.booking_date > now() - interval '18 months' ORDER BY t.booking_date DESC`)
+    .then((r) => r.rows, () => [] as Array<{ name: string; iban: string; datum: Date; inhaber: string | null }>);
+  const historie = h.map((x) => ({ name: x.name, ende: String(x.iban).replace(/\s/g, '').slice(-4), datum: new Date(x.datum).toISOString().slice(0, 10),
+    inhaber: inhaberSchluessel(x.inhaber) ?? '' }));
+  /* Inhaber je Objekt aus den Stammdaten; „privat“ ist der Owner. */
+  const obj = await query<{ code: string; owner: string | null; legal_owner: string | null }>(`SELECT code, owner, legal_owner FROM properties`)
+    .then((r) => r.rows, () => [] as Array<{ code: string; owner: string | null; legal_owner: string | null }>);
+  const objektInhaber: Record<string, string> = { privat: 'jürgen bickel' };
+  for (const o of obj) {
+    const i = inhaberSchluessel(o.legal_owner ?? (o.owner === 'personal' ? 'Jürgen Bickel' : o.owner?.replace(/_/g, ' ')));
+    if (i) objektInhaber[o.code.toLowerCase()] = i;
+  }
+  return bildeListe(rows.map((r) => r.daten), heute, konten, historie, objektInhaber);
 }
 
 const euro = (n: number) => `${n.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;

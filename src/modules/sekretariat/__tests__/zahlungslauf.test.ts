@@ -115,3 +115,44 @@ describe('Zahlungsangaben lesen (Test-DB)', () => {
     expect(r2.ki).toBe(0);   // unveränderter Schritt: nicht neu lesen
   });
 });
+
+describe('Vermutetes Zahlungskonto (Liquidität, Owner 13.12.2026)', () => {
+  const { vermuteKonto, inhaberSchluessel, bildeListe, planHash } = require('../zahlungslauf.js');
+  const JB = 'jürgen bickel', LP = 'la perla gmbh';
+  const historie = [
+    { name: 'H. Maurer GmbH & Co. KG', ende: '4295', datum: '2026-07-27', inhaber: LP },
+    { name: 'H. Maurer GmbH & Co. KG', ende: '9268', datum: '2026-05-02', inhaber: JB },
+    { name: 'Stadtwerke Tuttlingen GmbH', ende: '9268', datum: '2026-11-16', inhaber: JB },
+    { name: 'ista SE', ende: '0028', datum: '2026-06-23', inhaber: JB },
+    { name: 'Miguel Santarcieri', ende: '9268', datum: '2026-12-01', inhaber: JB },
+  ];
+  test('nur Konten des Objekt-Inhabers: MG24 (privat) nie vom La-Perla-Konto, N24 nie vom Privatkonto', () => {
+    expect(vermuteKonto('H. Maurer GmbH & Co. KG', historie, JB)).toBe('9268');
+    expect(vermuteKonto('Maurer', historie, LP)).toBe('4295');
+    expect(vermuteKonto('ista SE', historie, LP)).toBeNull();
+    expect(vermuteKonto('Maurer', historie, null)).toBeNull();
+  });
+  test('längstes Wort als ganzes Wort; Füllwort, Wortteil oder kein Treffer: null', () => {
+    expect(vermuteKonto('Julia Herr / Miguel Angel Santarcieri', historie, JB)).toBe('9268');
+    expect(vermuteKonto('Holzmanufaktur Rottweil GmbH (HOMA)', historie, JB)).toBeNull();
+    expect(vermuteKonto('GmbH', historie, JB)).toBeNull();
+    expect(vermuteKonto('Maurerbetrieb Ost', historie, JB)).toBeNull();
+    expect(vermuteKonto(null, historie, JB)).toBeNull();
+  });
+  test('Inhaber normiert', () => {
+    expect(inhaberSchluessel('Bickel / Jürgen')).toBe(JB);
+    expect(inhaberSchluessel('Jürgen Bickel (zahlt)')).toBe(JB);
+    expect(inhaberSchluessel('La Perla GmbH')).toBe(LP);
+    expect(inhaberSchluessel(null)).toBeNull();
+  });
+  test('bildeListe: vermutetes Konto je Objekt-Inhaber, Konto aus dem Schritt hat Vorrang', () => {
+    const mk = (id: string, objekt: string, konto: string | null) => {
+      const v: any = { kennung: id, titel: id, objekt, status: 'offen', naechsterSchritt: 'Maurer 10,00 €' };
+      v.zahlungsplan = { hash: planHash(v), art: 'ueberweisen', betrag: 10, empfaenger: 'Maurer', faellig: '2026-12-20', konto, zweck: null, sicher: true, gelesen: '', quelle: 'ki' };
+      return v;
+    };
+    const l = bildeListe([mk('v-1', 'MG24', null), mk('v-2', 'N24', null), mk('v-3', 'MG24', '1111'), mk('v-4', 'XY9', null)], '2026-12-13', [], historie, { mg24: JB, n24: LP });
+    const z = Object.fromEntries(l.ueberweisen.map((x: any) => [x.vorgang, [x.konto, x.kontoVermutet]]));
+    expect(z).toEqual({ 'v-1': ['9268', true], 'v-2': ['4295', true], 'v-3': ['1111', undefined], 'v-4': [null, undefined] });
+  });
+});
