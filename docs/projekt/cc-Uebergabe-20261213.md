@@ -75,10 +75,12 @@ neben den eigenen Änderungen Doppelvorgänge.
   Kontowurzel ohne Präfix (nur damit `/Austausch`). Adapter `src/adapters/dropbox.ts`: `uploadFile`,
   `downloadFile`, `listFolder`, `createFolder`, `moveFile`; **keine `search`-Methode**, `listFolder` ist
   **nicht rekursiv** (selbst absteigen). Einträge tragen `tag`, nicht `['.tag']`.
-- **Neu 13.12.2026:** `downloadFile` scheitert an Pfaden mit Umlauten oder `€` („Header 'Dropbox-API-Arg' has
-  invalid value“), weil der JSON-Kopf nicht ASCII-maskiert wird. Umgehung: eigener Aufruf mit
-  `JSON.stringify(...)` und `\uXXXX`-Maskierung aller Zeichen > 0x7E. Der Adapter ist nicht geändert
-  (eigener Codeauftrag).
+- **Behoben 13.12.2026 (Stundenlauf 8 → ~1–2 min):** Die Dateinamensuche in `sekretariat/eigene-artefakte.ts` sprang bei
+  langen Report-Zeilen quadratisch zurück (379 von 469 s Rechenzeit je Lauf, gemessen mit `bun --cpu-prof-md`). Jetzt
+  linear (Endung suchen, rückwärts sammeln); Test „Laufzeit“ hält es. Bei langsamen Läufen zuerst profilieren.
+- **Behoben 13.12.2026:** `downloadFile` (und Upload) scheiterten an Pfaden mit Umlauten oder `€` („Header
+  'Dropbox-API-Arg' has invalid value“). Seit 13.12. maskiert `apiArgKopf` (adapters/dropbox.ts) alle Zeichen
+  > 0x7E als `\uXXXX`; die 19 SWT-Dateien in `/Austausch/` werden seitdem gelesen statt jede Stunde neu versucht.
 - Zwei parallele `transfer`-Bäume: `/Apps/bikosoc-reports/transfer/` und
   `/Apps/bikosoc-reports/bikosoc-reports/transfer/` — gleiche Namen, verschiedener Inhalt.
   `transfer/mail-inbox` liegt im Report-Baum.

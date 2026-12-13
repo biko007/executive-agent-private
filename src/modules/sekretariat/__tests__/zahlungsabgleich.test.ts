@@ -40,10 +40,14 @@ describe('findeZahlung', () => {
     const r = findeZahlung(m([[100, '2026-11-20']], ['muster']), [u(1, '2026-11-22', -100, 'Muster'), u(2, '2026-11-25', -100, 'Muster')], new Set(), HEUTE);
     expect(r).toBeNull();
   });
-  test('ein Umsatz gehört nur einem Vorgang; künftige Buchungen zählen nicht', () => {
+  test('ein Umsatz gehört nur einem Vorgang; künftige Buchungen zählen nur bis 5 Tage Vorlauf (Owner 13.12.2026)', () => {
     const umsaetze = [u(1, '2026-12-09', -4860, 'Daniela Sambale')];
     expect(findeZahlung(m([[4860, '2026-11-04']], ['sambale']), umsaetze, new Set([1]), HEUTE)).toBeNull();
-    expect(findeZahlung(m([[4860, '2026-11-04']], ['sambale']), umsaetze, new Set(), '2026-12-08')).toBeNull();
+    /* Sonntag überwiesen, Buchungstag Montag: zählt. */
+    expect(findeZahlung(m([[4860, '2026-11-04']], ['sambale']), umsaetze, new Set(), '2026-12-08')?.id).toBe(1);
+    expect(findeZahlung(m([[4860, '2026-11-04']], ['sambale']), umsaetze, new Set(), '2026-12-04')?.id).toBe(1);
+    /* Mehr als 5 Tage in der Zukunft (Dauerauftrag, Terminüberweisung): zählt nicht. */
+    expect(findeZahlung(m([[4860, '2026-11-04']], ['sambale']), umsaetze, new Set(), '2026-12-03')).toBeNull();
   });
 });
 

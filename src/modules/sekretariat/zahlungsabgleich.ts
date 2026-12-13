@@ -105,11 +105,18 @@ export function belegBetraege(v: Pick<Vorgang, 'naechsterSchritt' | 'erstellt'>,
  * Trockenlauf 09.12.2026: Telekom ZZ5, Samsung). Mehrere Kandidaten: der dem jüngsten Beleg nächste,
  * wenn der zweitnächste mindestens 10 Tage weiter weg liegt; sonst nichts.
  */
+/** Spätester Buchungstag, der noch zählt: heute + 5 Tage (Wochenende und Feiertage bis zum nächsten Bankarbeitstag). */
+export function bisVorlauf(heute: string): string {
+  return new Date(Date.parse(`${heute}T00:00:00Z`) + 5 * TAG).toISOString().slice(0, 10);
+}
+
 export function findeZahlung(m: Merkmale, umsaetze: Umsatz[], vergeben: Set<number>, heute: string): Umsatz | null {
   if (!m.betraege.size || (!m.worte.length && !m.ibanEnden.length)) return null;
   const kandidaten: Array<{ u: Umsatz; abstand: number }> = [];
   for (const u of umsaetze) {
-    if (vergeben.has(u.id) || u.datum > heute) continue;
+    /* Vorgemerkte Umsätze mit Buchungstag bis 5 Tage nach heute zählen (Owner 13.12.2026: am Sonntag überwiesen,
+       Buchungstag Montag — die Zahlung ist geleistet und sollte sofort aus Vorgang und Liste fallen). */
+    if (vergeben.has(u.id) || u.datum > bisVorlauf(heute)) continue;
     if ((m.richtung === 'ein') !== (u.betrag > 0)) continue;
     const beleg = m.betraege.get(cent(u.betrag));
     if (!beleg) continue;
