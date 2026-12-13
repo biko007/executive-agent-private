@@ -1,22 +1,25 @@
 # Executive Agent — CLAUDE.md
 
-**Stand: 2026-07-20** | Sprint-Historie: docs/CHANGELOG.md | Offene Punkte: docs/TODO.md | Infra-Detail: docs/INFRA.md
+**Stand: 2026-12-13** | Einstieg: §0 | Sprint-Historie: docs/CHANGELOG.md | Offene Punkte: docs/TODO.md | Infra-Detail: docs/INFRA.md
 
 ---
 
-## §0 Erster Schritt nach `/clear` (Stand 22.10.2026)
+## §0 Erster Schritt nach `/clear` (Stand 13.12.2026)
 
-**Vor jeder Arbeit zuerst `docs/projekt/cc-Uebergabe-20261022.md` lesen,
-danach `docs/projekt/cc-Uebergabe-20261019.md` ab Abschnitt 6.**
+**Vor jeder Arbeit in dieser Reihenfolge lesen:**
 
-Die Fassung vom 22.10. ersetzt die Abschnitte 1 bis 5 der Fassung vom 19.10.
-(Owner-Punkte, Termine, Repositories, Dienste, Banking-Stand, offene
-technische Punkte, Datenänderungen seit 19.10.); deren Abschnitte 6 bis 9
-(Fallen, Ablageorte, stehende Regeln, Fachstand) gelten weiter. Für V043, den
-Dropbox-Umstieg oder das Agenten-Backend zusätzlich `cc-Uebergabe-20261016.md`.
+1. **`docs/SYSTEMHANDBUCH.md`, Kapitel 1–4** (Zweck, Kontext, Bausteine, Abläufe). Für Sekretariat-Aufträge
+   zusätzlich **4.2 und 4.2a** genau.
+2. **Die jüngste Übergabe: `docs/projekt/cc-Uebergabe-20261213.md`** (Dienste, offene Punkte, laufende
+   Aufträge, Fallen, Ablageorte, stehende Regeln — nur was nicht schon im Handbuch steht).
+3. **`docs/ARCHITECTURE.md` nur bei Bedarf** (Moduldetails; §17 = Langfassung der Betriebsautomatisierung,
+   die früher in §8 dieser Datei stand).
 
-**Beim Schreiben einer neuen Übergabe wird der Dateiname in diesem Abschnitt
-mitgezogen** — sonst zeigt der Boot-Hinweis auf einen alten Stand.
+Ältere Übergaben (`cc-Uebergabe-20261022.md`, `-20261019.md`, `-20261016.md`) sind **Archiv**. Was daraus
+noch gilt, steht in der Übergabe vom 13.12.2026 oder im Handbuch.
+
+**Beim Schreiben einer neuen Übergabe wird der Dateiname in Punkt 2 mitgezogen** — sonst zeigt der
+Einstieg auf einen alten Stand.
 
 Dieser Abschnitt ordnet nichts an, was §1 bis §9 widerspricht; er legt nur die
 Lesereihenfolge fest. Die Vorrangregel aus §1 bleibt unberührt.
@@ -347,7 +350,7 @@ aller betroffenen Repos prüfen. DONE nur bei vollständigen Gates; sonst PARTIA
 
 ## §8 Betriebsautomatisierung-Kurzreferenz
 
-Details zu allen Features: docs/CHANGELOG.md (Betriebsautomatisierung-Narrativ).
+Kurzreferenz. Langfassung je Feature: `docs/ARCHITECTURE.md` §17 (bis 13.12.2026 hier), Abläufe `docs/SYSTEMHANDBUCH.md` Kapitel 3–4, Historie `docs/CHANGELOG.md`. Regeln für cc stehen vollständig hier.
 
 | Feature | Kurzbeschreibung |
 |---------|-----------------|
@@ -358,47 +361,25 @@ Details zu allen Features: docs/CHANGELOG.md (Betriebsautomatisierung-Narrativ).
 | **/ccstop** | Kill-Switch Claude Code in bikosoc (Owner-only, assertBoundOwner) |
 | **/ccgo** | Plan-Approval (Owner-only; Slug-Match-Prüfung: Folgeauftrag docs/TODO.md #1) |
 | **/do \<text\>** | Prompt-Dispatch an tmux bikosoc (injection-sicher, `--` Separator) |
-| **Prompt-Inbox** | `~/inbox/*.txt` → tmux bikosoc, systemd-Timer 10s, → `~/inbox/done/`. **Seit 26.10.2026 Admin-Kanal:** `prompt-admin-*.txt` (auch hinter Dropbox-/Mail-Vorsatz) → tmux-Sitzung `admin` (Fenster `admin`, `~/admin`, Start `~/admin/start-admin.sh`), Quittung `report-prompt-inbox-admin-*.md`, Report `report-admin-*.md`. Läuft die Sitzung nicht, bleibt die Datei liegen — nie Rückfall auf bikosoc. Eigene Sitzung statt Fenster in bikosoc, weil alle Kontrollwege auf das aktive Fenster von `bikosoc` zielen. **Seit 02.11.2026 Nachprüfung:** 15 s nach dem Eintippen wird das Pane gelesen; erst bei Annahme Verschieben + Quittung. „Login expired“, offener Dialog oder kein Fortschritt → Datei bleibt, Quittung `report-prompt-inbox-nicht-uebergeben-*.md` (Status fehler → dev), Sperrfrist 10 min (`~/inbox/.nicht-uebergeben.json`). cc-Start: `~/bin/cc-start.sh` (docs/INFRA.md). **Seit 05.11.2026 Routing nach Präfix** `JJJJMMTT-HHMM-<präfix>-<thema>.txt` über `~/.config/openclaw/inbox-sessions.conf` (`<präfix>=<sitzung>:<verzeichnis>`, ohne Treffer bikosoc) mit Autostart fehlender Sitzungen (`scripts/cc-sitzung-start.sh`, Anmeldung `scripts/cc-anmeldung.sh`); Details docs/SHARED_PLATFORM.md §8a. **Seit 10.12.2026 Herkunft:** erste Zeile `QUELLE: …` (C9), Quittung `quelle:` |
+| **Prompt-Inbox** | `~/inbox/*.txt` → tmux, Timer 10 s, → `~/inbox/done/`; Admin-Kanal `prompt-admin-*`, Routing nach Präfix (`inbox-sessions.conf`), Nachprüfung nach 15 s, nie Rückfall auf bikosoc; erste Zeile `QUELLE:` (C9). Details ARCHITECTURE §17.1, SHARED_PLATFORM §8a |
 | **/arm [push]** | Owner-only via Hans_Dampf; setzt `~/.armed-bikosoc` (one-shot); cc setzt /arm NIE selbst. **Seit 16.10.2026 sind `/arm` und `/arm push` gleichbedeutend** — beide geben frei UND stoßen den wartenden Schritt an. Angestoßen wird nur, was angemeldet ist: cc-Vormerkung (`scripts/arm-vormerken.ts`) oder sichtbar wartende Übertragung. Unbekanntes Argument armt NICHT (fail-closed) |
 | **/memory list/drop** | Owner-Memory Pflege (assertBoundOwner, `memdrop_` Callback) |
-| **Mail-Eingangskanal** (alt) | Mails an `juergen.bickel+bikosoc@bikolino.com`; ohne Kennzeichnung Ablage nach `transfer/mail-inbox/`, Betreff ab `Auftrag:` zusätzlich Auftragsdatei in `~/inbox/`. Timer `mail-eingang.timer`, 5 min. **Bleibt funktionsfähig, data@ ist bevorzugt** |
-| **Sammelstelle data@** | `data@bikolino.com` ist die **einzige** Owner-Adresse für Weiterleitungen (ab 18.10.2026). Alles ausser Proton wird zusätzlich wie beim Eingangskanal abgelegt (`transfer/mail-inbox/<datum>_<betreff>/` mit `mail.eml`, `body.md`, Anhängen) und bei Betreff ab `Auftrag:` als Auftragsdatei zugestellt. Proton-Weiterleitungen nur ins Register und in den Ordner `Proton`. Timer `mail-register.timer`, 5 min |
-| **Neuheiten stündlich** (Mails + Dokumente) | Seit 27.10.2026, `scripts/neuheiten-stunde.ts`, Timer `neuheiten-stunde.timer` Minute 7 (ersetzt `mail-register-stunde`). **Mails:** `juergen.bickel@bikolino.com` (Graph) und `jbickel2@yahoo.de` (IMAP `readOnly`) nur lesend ab 18.10.2026 → `artifacts/personal/mail-register/m365.jsonl`/`yahoo.jsonl`, Doppel über Message-ID gegen alle drei Register (Logik `src/modules/neuheiten/mail-lauf.ts`). **Dokumente:** SharePoint (Laufwerk Dokumente) und OneDrive über Graph-Delta, Dropbox-Kontowurzel über `list_folder`-Cursor, nur lesend → `artifacts/personal/doc-register/<quelle>.jsonl` je Datei-Version (id + Hash), CSV `transfer/doc-register/`. iCloud über den Spiegel `~/icloud-spiegel/` (rsync-Push vom iMac, Owner 27.10.2026; lokal gelesen, Datenklasse privat, Register ohne CSV-Upload; Frühwarnung, wenn Marker `.letzter-lauf` älter als 26 h, Hinweis ab 20 GB). Relevanz: `mail-register/relevanz.json` (Block `dokumente` für Dateien). Je Neuheit Vorschlag a–f, nie ausgeführt — Freigabe `Freigabe Mail|Dok <id> <a–f>`. Nur bei relevanten Neuheiten: `report-neuheiten-stunde-<JJJJMMTT-HHMM>.md` direkt nach Dropbox `/bikosoc-reports/`. **Seit 15.11.2026 stumm:** keine Telegram-Nachricht je Stundenlauf; einzige Ausnahme „⚠️ Dringend: <Kurz> – <Frist/Betrag> – Freigabe Vorgang <Kurz>“ — seit der Telegram-Diät 29.11.2026 nur bei Frist ≤ 3 Tage oder Betrag ≥ 5.000 € mit Frist, je Vorgang einmal (`sekretariat/bericht.ts` `dringendAuswahl`, s. „Telegram-Diät“ unten); Netz-Treffer ohne Vorgang nie; iCloud-Hinweis nur noch als Quellenzeile im Morgenbriefing. Die Vorlauf-Suche sammelt alle seit dem letzten Vorlauf berührten Vorgänge (`vorgaengeSeitVorlauf`). Erstlauf `--nur mail|dokumente --nachlauf`, Probe `--probe`. **Seit 07.11.2026 Vorlauf-Suche** (Vorschlag 4a): Timer `neuheiten-vorbriefing.timer` (seit 15.11.2026 alle 5 min mit `--nach-plan`, 15 min vor dem Briefing zur Ortszeit; vorher 06:45/20:45 Berlin) → `--vorbriefing` (gleiche Sperre; zusätzlich Gesendet juergen.bickel@/data@/Yahoo und Yahoo alle Ordner außer Bulk/Trash/Draft; Kostendeckel 1,50 $ je Lauf, Zeitlimit 10 min) → `artifacts/personal/neuheiten/vorbriefing.json` → Briefing-Abschnitt „🧩 Zuordnungsfragen“ (max. 5, Freigabewort, „Quelle X nicht abrufbar“). Details: `docs/ARCHITECTURE.md` 9e |
-| **Neuheiten-Sekretariat** (Stufe 1, seit 27.10.2026) | Spec `docs/projekt/Spec-Neuheiten-Sekretariat-v1.md`. Im Stundenlauf `neuheiten-stunde` je Neuheit (Mail juergen.bickel@/Yahoo/data@, Dokument SharePoint/OneDrive/Dropbox/iCloud): Vorfilter nur für Offensichtliches (Newsletter, Paket, System, Social, eigene Mail; **Gesundheit immer raus, nie ans Modell**) → **zweites Netz** (Frist+Aufforderung, Betrag+Rechnung, Behörde, Vertrag/Kündigung, Bank/Versicherung — Treffer immer gemeldet) → **KI-Bewertung** `claude-sonnet-4-6` (Anthropic, wie Trading) mit Kontext aus bikosoc (Objekte, Kontakte, Fristen, offene Vorgänge 90 Tage), JSON-Schema `sekretariat/schema.ts` → **Vorgang** (Thread-ID hart, sonst KI-Kennung/Titel) → Vorschlag a–f mit nächstem Schritt. Report/Telegram je Vorgang mit **Kurzbezeichnung** `<Objekt>-<Thema>-<Gegenüber>` (Feld `kurz`, `sekretariat/kurz.ts`, stabil, eindeutig mit `-2`; Kennung nur in Klammern; seit 03.11.2026), `Freigabe Vorgang <Kurzbezeichnung …>` (Stufe 1: Chat beauftragt cc; Kennung geht weiterhin; auflösen mit `bun run scripts/sekretariat-freigabe.ts "<Zeile>"`, Unbekanntes → drei ähnlichste). Umbenennen per Korrekturskript (`aenderung.kurz`). Speicher `artifacts/personal/sekretariat/` (elemente.json, vorgaenge.json, nicht-relevant.jsonl, kosten.jsonl, laeufe.jsonl) — seit 03.12.2026 nur noch Lese-Abbild: Akte in Postgres (`sek_vorgaenge`, `sek_elemente`, `sek_schritte`, `sek_ereignisse`; schreiben nur über `sekretariat/speicher.ts`), Reiter „Sekretariat“ mit Freigabe im Dashboard (`docs/ARCHITECTURE.md` 9i). Statuskette mit Alarm (dev), Deckel 60 KI-Aufrufe/h, Nachlauf `--sekretariat-nachlauf` ohne Deckel. Ein/aus: `sekretariat/einstellungen.json` `{"modus":"ki"|"regeln"}` (ohne Datei: regeln) |
-| **Reise-Import** | Reisedateien aus Dropbox **`/Austausch/reisen/<kennung>.json`** (Schema `bikosoc.reise/1`) → `artifacts/personal/travel/`, PDFs aus `/Austausch/reisen/dokumente/` → `documents/reise/`, verarbeitet nach `/Austausch/reisen/done/`. Zugriff über `dropboxVollzugang` (Kontowurzel). `transfer/reisen/` im App-Ordner bleibt als **alter** zweiter Weg lesbar. Timer `reise-import.timer`, 10 min. Anleitung: `/Austausch/reisen/README-dashboard-import.md`. **Seit 07.11.2026 Kalender** (Vorschlag 4c Stufe 2): je übernommener Version Flüge, Umstiege, Buchungen/Fristen Art „termin“ als M365-Termine in juergen.bickel@ (Ortszeit je Flughafen, `reise-import/kalender.ts`), nur Termine mit Marker `bikosoc:reise:<reise>:<etappe>`; Probe/Nachholen/Rückweg `scripts/reise-kalender.ts <id> [--probe] [--entfernen]`; `/tripsync` alte Form abgeschaltet |
-| **Report-Ablage** | Seit 26.11.2026: täglich 03:00 Berlin (Taktgeber `index.ts`, Modul `src/modules/report-ablage`) wandern Dateien der obersten Ebene von `/bikosoc-reports/`, älter als 7 Tage (Datum im Namen, sonst Dropbox-Änderungsdatum), per `move_batch_v2` nach `ALTE REPORTS/`. Unterordner nie, nie löschen/überschreiben, max. 1.000 je Lauf, Journal; Telegram dev nur bei Fehler. Trockenlauf `bun run scripts/report-ablage.ts --trocken [--stichtag JJJJ-MM-TT]`. Details `docs/ARCHITECTURE.md` 9g |
-| **Global Snow Monitor** | Seit 01.12.2026, Modul `src/modules/snow`, Timer `snow-lauf.timer` 05:15/17:15 Berlin (`scripts/snow-lauf.ts`, Lock 49). Freie Quellen (Open-Meteo ECMWF/GFS/ICON + ERA5, SNOTEL, SLF, JMA, EAWS, avalanche.org, Avalanche Canada, NOAA CPC), Tabellen `snow_*` (Prognosen nie überschrieben), deterministische Scores, Powder Alerts (eigene Nachricht, max. 2/Tag, Dublettenschutz), Snow Briefing Mo/Do → Zeile im Morgenbriefing (`schnee` in `MorgenKurzDaten`, Vermerk nach Zustellung). Dashboard `?tab=snow`, `GET /api/snow/*`, `PUT /api/snow/einstellungen` (CSRF, Audit). Stammdaten-Erweiterung nur über `stammdaten.json`. Details `docs/snow-monitor.md` |
-| **Banking-Montagslauf** | Mo 13:00 Berlin echter Abgleich (`runWeeklySyncWithReport`, Taktgeber `index.ts`). **Seit 07.11.2026 (4e):** Volksbank (`abgleichNurUeberVerbinden`) wird nicht per FinTS angestoßen, sondern bekommt eine Erinnerung „Bank verbinden“ mit letztem Abruf (unterdrückt, wenn < 3 Tage), Laufzeile `REMINDER_SENT`/`REMINDER_SKIPPED`, `trigger_source=timer`. **4d:** Fehlermeldungen nur mit Endziffern, Grund (Bankcode + Klartext) in `error_message`, Link „Bank verbinden“; Abruf nach „Bank verbinden“ als Lauf `run_phase=verbinden`. Details `docs/ARCHITECTURE.md` §5 |
-| **Banking-Wochencheck** | Montag 13:45 Berlin, nach dem Montagsabgleich: `scripts/banking-wochencheck.ts` schreibt `~/bikosoc-spec/report-banking-wochencheck-<YYYYMMDD>.md` (Abgleich je Institut, Saldenprobe je Konto gegen den ersten Bezugswert, unklare Buchungen, Mieterstrom-Soll/Ist, ausgebliebene Daueraufträge, Abflüsse > 5.000 €, NK-Fristen). Rein lesend; Merkdatei und Regelwerk unter `artifacts/personal/banking-wochencheck/`. Timer `banking-wochencheck.timer` (Unit in `scripts/systemd/`), vor dem ersten Lauf `--grundstand` |
-| **Morgen-/Abendbriefing** | Modul `src/modules/briefing`, Taktgeber in `index.ts` (jede Minute). Morgen `briefingTime` (Standard 07:00), Abend `abendBriefingTime` (Standard 21:00, `/abendbriefingtime HH:MM`). Fehlt ein Briefing 15 min nach Sollzeit, wird es **einmal** nachgeholt, sonst kurze Fehlermeldung an Telegram. Ausfallende Quellen erscheinen als „⚠️ … nicht abrufbar“. Morgen zusätzlich: offene cc-Aufträge (Reportköpfe 24 h; seit 29.10.2026 „Entwurf … senden“ gegen Gesendete Elemente geprüft — seit 07.11.2026 auch Yahoo Sent/Draft und ohne Betreff über die Empfänger nach Reportzeit, Kopfzeile `betreff:` Pflicht —, erledigt in `~/bikosoc-spec/.aktionen-erledigt.json`, Vortage ≤ 7 Tage und Ältere nur als Anzahl — gilt auch abends), NK-/Objektfristen ≤ 30 Tage, Kontensumme + Saldenalter, Trading (Paper) mit Vortag aus dem Tagesbuch, Reisen ≤ 7 Tage. Abend: cc-Tagesrückblick, Termine morgen, Fristen ≤ 14 Tage (dazu Sekretariat-Fristen ab Vorlauf); seit 30.10.2026 im Stundenlauf **Fristen-Abgleich** `sekretariat/fristabgleich.ts` (offene Fristen mit Mail-Bezug gegen Gesendete Elemente juergen.bickel@ → erledigt + Audit `frist.auto-erledigt`, Folgefrist nur Vorschlag), Abend „✅ Fristen heute erledigt“, >14 Tage überfällig und unbearbeitet als „⚠️ veraltet? n“ — **nur per Telegram** (seit 27.10.2026, keine Mail). Ablage Tabelle `briefings` (Boot-Migration Modul `briefing`), Dashboard-Panel „Briefing“ in „Heute“ über `GET /api/briefing?tage=7`. **Seit 15.11.2026 Telegram-Kurzfassung** (`briefing/kurz.ts`): Telegram bekommt nur noch die Kurzfassung, die Vollfassung bleibt unverändert in `briefings.text_html` und im Dashboard. Morgen (Richtwert ≤ 25 Zeilen): Kopf (Datum, Ort/Ortszeit, Sonne, Wetter in einer Zeile) · Heute (Termine des Briefingtags in Ortszeit + Flüge/Umstiege, morgen als Zähler) · „⚡ Jetzt handeln“ (heute fällig, überfällig, ≤ 2 Tage: privat, Fuhrpark, Sekretariat, Banking; max. 5 mit Freigabewort, Rest `+ n weitere →` Tagesübersicht `?tab=heute`; seit 15.11. 22:50 **NK nie einzeln** — NK-Tageslauf-Fristen, Mietobjekte `NK_OBJEKTE` MG24/N24/L19/S28/I83/D4 und NK-Stichworte — nur eine Zeile „🏠 NK: n offen (m überfällig) →“; **Info-/Hinweis-Fristen nie**; seit 23:25 auch **cc-Prüffristen nie** (`istCcFrist`: „Banking-Prüfung …“, „Eingang … prüfen“; was mit „Owner“ beginnt, bleibt) — 📍-Zeile mit der Zone des Reiseplans wie im Kopf) · Zuordnungsfragen nur > 0 · Banking nur bei IMPORT_FAILED, Erinnerung „Bank verbinden“ oder unklaren Buchungen am Tag nach dem Wochencheck · Gesundheit nur aktiver Alert · Trading nur bei Fehler · Quellenausfälle eine Zeile · Fußzeile Vollansicht + cc-Login nur < 14 Tage/Fehler. Abend (Richtwert ≤ 12): Kopf, Morgen, Jetzt handeln, Zuordnungsfragen nur > 0, „cc heute: erledigt n / Fehler n“. Probe ohne Versand: `curl 'http://127.0.0.1:18789/api/internal/briefing-probe?art=morgen|abend'` (nur localhost). **Seit 15.11.2026 zur Ortszeit** (`briefing/zeitplan.ts`): `briefingTime`/`abendBriefingTime` gelten in der Zone des Aufenthaltsorts. Ort aus den Reiseflügen (`ABC → XYZ` im Titel, Zone je Flughafen aus `reise-import/kalender.ts` FLUGHAEFEN): morgens Ankunftsort des letzten Flugs vor dem Tag, abends inkl. Flüge des Tages (Reisetag: morgens Abflugort, abends Ankunftsort); außerhalb einer Reise und ab dem Tag nach Reiseende Europe/Berlin/Tuttlingen. Der Taktgeber rechnet den Plan jede Minute neu (Reise-Import wirkt sofort) und schreibt ihn bei Änderung nach `artifacts/personal/briefing/zeitplan.json`; Marke gegen Doppelsendung = (Art, Briefingtag) in `briefings`, Lücke nach Osten zulässig. Kopf der Kurzfassung „07:00 San Francisco (16:00 Berlin)“. Vorlauf-Suche: Timer `neuheiten-vorbriefing.timer` alle 5 min mit `--vorbriefing --nach-plan`, läuft nur im Fenster Sollzeit −15 bis −3 min, einmal je Briefing (`neuheiten/vorbriefing-erledigt.json`). NK-Tageslauf meldet nicht selbst, solange das Morgenbriefing des Ortstags noch innerhalb 12 h geplant ist (`morgenNochGeplant`). **NK-Tageslauf** (08:00) meldet nur noch selbst, wenn das Morgenbriefing des Tages NICHT zugestellt ist |
+| **Mail-Eingangskanal** (alt) | `juergen.bickel+bikosoc@bikolino.com`, Timer `mail-eingang` 5 min; data@ ist bevorzugt. Details ARCHITECTURE 9b, §17.1 |
+| **Sammelstelle data@** | `data@bikolino.com` = einzige Owner-Adresse für Weiterleitungen; Ablage `transfer/mail-inbox/`, Betreff `Auftrag:` → Inbox. Timer `mail-register` 5 min. Details ARCHITECTURE 9c, §17.1 |
+| **Neuheiten stündlich** (Mails + Dokumente) | `scripts/neuheiten-stunde.ts`, Timer :07; alle Postfächer und Ablagen nur lesend, Vorschlag a–f, nie ausgeführt; stumm außer „⚠️ Dringend“ (Telegram-Diät); Vorlauf-Suche vor jedem Briefing. Details SYSTEMHANDBUCH 4.2, ARCHITECTURE 9e, §17.1 |
+| **Neuheiten-Sekretariat** | KI-Bewertung je Neuheit → Vorgang mit Kurzbezeichnung, Freigabe `Freigabe Vorgang <Kurz>` (`scripts/sekretariat-freigabe.ts`); Akte in Postgres, schreiben nur über `sekretariat/speicher.ts`, Korrektur `scripts/sekretariat-korrektur.ts`. Details SYSTEMHANDBUCH 4.2/4.2a, ARCHITECTURE 9f/9i, §17.1 |
+| **Reise-Import** | `/Austausch/reisen/<kennung>.json` → `artifacts/personal/travel/`, Timer 10 min, Kalendertermine mit Marker; `scripts/reise-kalender.ts`. Details ARCHITECTURE 9d, §17.1 |
+| **Report-Ablage** | täglich 03:00: Reports > 7 Tage → `ALTE REPORTS/`, nie löschen. Details ARCHITECTURE 9g, §17.1 |
+| **Global Snow Monitor** | Timer `snow-lauf` 05:15/17:15, Lock 49. Details `docs/snow-monitor.md`, SYSTEMHANDBUCH 4.3a, §17.1 |
+| **Banking-Montagslauf** | Mo 13:00 Abgleich; Volksbank nur Erinnerung „Bank verbinden“. Details ARCHITECTURE §5, §17.1 |
+| **Banking-Wochencheck** | Mo 13:45, `scripts/banking-wochencheck.ts`, rein lesend → `report-banking-wochencheck-<YYYYMMDD>.md`. Details SYSTEMHANDBUCH 4.4, §17.1 |
+| **Morgen-/Abendbriefing** | 07:00/21:00 Ortszeit; Telegram nur Kurzfassung (`briefing/kurz.ts`), Vollfassung Dashboard; nur per Telegram, keine Mail; Probe `curl 'http://127.0.0.1:18789/api/internal/briefing-probe?art=morgen|abend'`. Details SYSTEMHANDBUCH 4.3, §17.1 |
 
-**Telegram-Diät (Owner-Freigabe 29.11.2026 22:05, Zielwert ≤ 4 Nachrichten/Tag):** Ersetzt die Dringend-Schwellen der
-Zeile „Neuheiten stündlich“ oben. (1) Dringend je Vorgang genau einmal (`sekretariat/dringend-gemeldet.json`), nur Frist ≤ 3 Tage
-oder ≥ 5.000 € mit Frist; > 100.000 € unplausibel → Zuordnungsfrage „Betrag prüfen“. (2) Banking nach „Bank verbinden“ eine Zeile
-je Bank + eine Familienzeile, Kontozeilen nur bei Abweichung. (3) Abendbriefing = Delta zum Morgen (`briefing/diaet.ts`,
-`artifacts/personal/briefing/telegram-diaet.json`), Sonne/Mond + Wetter in beiden Briefings. (4) „Jetzt handeln“-Punkte ruhen nach
-3 zugestellten Briefings (Telegram „💤 n ruhend →“, Dashboard-Karte „Ruhend“ über `GET /api/briefing` → `ruhend`), wieder aktiv bei
-neuer Frist/Statusänderung. (5) Zuordnungsfragen nur als Zähler. (6) Tageslicht-Karte des Dashboards (`tagesuebersicht.js`,
-headless, `briefing/tageslicht-bild.ts`) als Telegram-Foto mit dem Briefing als Bildunterschrift; Rückfall Text ohne Alarm.
-Gedächtnis wird nur nach Zustellung geschrieben; die Probe-Route schreibt nie. Details SYSTEMHANDBUCH 4.3.
+**Telegram-Diät (Owner 29.11.2026):** Zielwert ≤ 4 Nachrichten/Tag; Dringend je Vorgang einmal (Frist ≤ 3 Tage oder ≥ 5.000 € mit Frist). Details SYSTEMHANDBUCH 4.3, ARCHITECTURE §17.2.
 
-**Banking nach Kontoinhaber (Owner-Auftrag 29.11.2026 19:36):** Der Banking-Reiter gruppiert je Bank nach
-`banking_accounts.owner_name` (Zwischensumme ohne Darlehen; unten je Inhaber über alle Banken). Den Inhaber liefert der
-Sidecar beim „Bank verbinden“ aus den UPD; `upsertAccount` füllt nur leere Felder. Inhaber nie aus Bezeichnung raten —
-leer heißt „Zuordnung offen“, bis der Owner entscheidet (Setzen per `PATCH /api/banking/accounts/:id` `owner_name`, Audit).
-Weicht der Bankwert von einem gespeicherten Inhaber ab, wird nicht überschrieben, sondern gemeldet (`banking/inhaber.ts`,
-`artifacts/personal/banking-inhaber/abweichungen.json`, Audit `account.owner_mismatch`, Wochencheck Abschnitt 8, je
-Abweichung einmal). Der Owner entscheidet per Freigabewort „Freigabe Inhaber …XXXX bestätigt“ bzw. „… von der Bank übernehmen“; cc setzt den Inhaber über `renameAccount` (PATCH-Weg) — das gilt als Bestätigung bzw. Behebung. Inhaber, die Skripte per SQL setzen, werden beim nächsten Verbinden neu verglichen.
+**Banking nach Kontoinhaber (Owner 29.11.2026):** Inhaber nie aus der Bezeichnung raten; Abweichung zur Bank wird gemeldet, nicht überschrieben; cc setzt den Inhaber nur nach Freigabewort „Freigabe Inhaber …XXXX …“ über `renameAccount` (PATCH-Weg). Details ARCHITECTURE §17.3.
 
-**Bereich Familie (Owner-Auftrag 29.11.2026 18:13):** Volksbank-Konten von Klaus Bickel †, Hans-Jürgen Weinhold
-(inkl. Haushaltskonto Maria Weinhold), Claudia Link und Otto Lukas Bickel werden mitgeführt, aber **getrennt**:
-Modul `src/modules/familie`, Ablage `artifacts/personal/familie/` (`familie.json`, `umsaetze/<kennung>.json`).
-In `banking_accounts` bleiben die Konten `archived` mit `account_type = 'familie'` — **niemals** auf `active` setzen
-und **niemals** Familienumsätze in `banking_transactions` schreiben (Mietzuordnung/Buchungsvorschläge lesen ohne
-Kontofilter). Abruf nur im Dialog nach „Bank verbinden“ (`abruf-nach-verbinden.ts`, Status `familie`/`familie_fehler`
-zählt nicht als Erfolg oder Fehler des Owner-Laufs). Claudias Kreditkarte …2557 bleibt Konto des Owners (nur Ansicht).
-Dashboard `?tab=familie`, Abendbriefing am 1. eine Zeile je Person. Nicht in Burn, Liquidität, Privatausgaben,
-Monatsabschluss.
+**Bereich Familie (Owner 29.11.2026):** Familienkonten in `banking_accounts` bleiben `archived` mit `account_type = 'familie'` — **niemals** `active`, **niemals** Familienumsätze in `banking_transactions`; nicht in Burn, Liquidität, Privatausgaben, Monatsabschluss. Modul `src/modules/familie`. Details ARCHITECTURE §17.4.
 
 **Mailversand — nur Entwürfe, ohne Ausnahme:**
 Es gilt die Regel vom 19.10.2026: cc und Agenten legen Mails nur als Entwurf an
@@ -440,15 +421,9 @@ eindeutig; sonst geschieht nichts.
 
 **Wartet mit Termin (Owner 11.12.2026 10:49):** Hat der Owner nach einem Sekretariat-Auftrag nichts zu tun und wird nur auf Dritte gewartet (Zahlung, Antwort, Lieferung), schreibt cc in den Reportkopf `owner_aufgabe: nein`, `wartet_auf: "<worauf, mit Betrag/Gegenüber>"` und `termin: JJJJ-MM-TT` (fehlt er, gilt die Frist). Der Vorgang geht dann auf „wartet“ statt „Ergebnis prüfen“ und kommt zurück, sobald das Erwartete eintrifft oder der Termin erreicht ist (`sekretariat/warten.ts`, SYSTEMHANDBUCH 4.2a). Hat der Owner etwas zu entscheiden: `owner_aufgabe: ja` oder die Zeile weglassen.
 
-**Zahlungslauf (Owner 09.12.2026):** `sekretariat/zahlungslauf.ts` liest stündlich je Vorgang die offene Zahlung aus dem nächsten
-Schritt (KI nur bei geändertem Schritt, Betrag nur wörtlich belegt, Gesundheit nie ans Modell); Dashboard Sekretariat → „Zahlungen“,
-Morgenbriefing montags eine Zeile, sonst nur bei Fälligkeit. Nur Anzeige — Überweisungen anlegen braucht eine Änderung von C3.
+**Zahlungslauf (Owner 09.12.2026):** `sekretariat/zahlungslauf.ts`, nur Anzeige — Überweisungen anlegen braucht eine Änderung von C3. Details ARCHITECTURE §17.5.
 
-**Aktenprüfung (Owner 09.12.2026):** Täglich ab 05:00 Berlin prüft `sekretariat/aktenpruefung.ts` alle offenen
-Vorgänge auf Fehlerklassen (Doppel, Objekt ≠ Titel, Schritt ≠ Tatsache, liegengeblieben, Titel falsch/zu eng,
-fremde Belege; Titel/Belege mit `claude-opus-5-5`). Selbst korrigiert: Titel (gleiches Kürzel, keine neuen Nummern)
-und überholte Schritte; alles andere Vermerk + Report `report-aktenpruefung-*`. Neue Fehlerklassen, die der Owner
-findet, kommen als Regel dorthin — nicht nur als Einzelkorrektur.
+**Aktenprüfung (Owner 09.12.2026):** täglich 05:00 (`sekretariat/aktenpruefung.ts`), Report `report-aktenpruefung-*`. Neue Fehlerklassen, die der Owner findet, kommen als Regel dorthin — nicht nur als Einzelkorrektur. Details ARCHITECTURE §17.6.
 
 **Absender A/B für jeden Entwurf (Owner-Freigabe 28.11.2026, 22:45):**
 Gilt für Sekretariat, Nachfass-Logik und alle Mailentwürfe von cc.
@@ -482,22 +457,7 @@ Gilt für Sekretariat, Nachfass-Logik und alle Mailentwürfe von cc.
 Ordner `Posteingang/Proton` am 18.10.2026 leer entfernt, die geplante
 Outlook-Regel auf `+proton` ist hinfällig. Details: `docs/ARCHITECTURE.md` 9b und 9c.
 
-**Meldungsdisziplin (2026-09-18) — Env-Flags in `~/.config/openclaw/env`:**
-
-Die täglichen Prüfungen laufen unverändert weiter; gedrosselt ist nur der Telegram-Versand.
-Jede Prüfung schreibt ihr Ergebnis ins Ledger, die Montags-Zusammenfassung liest daraus.
-
-| Flag | Default | Wirkung |
-|------|---------|---------|
-| `HEALTH_REPORT_MODE` | `exception` | `exception` = Daily Health Check (08:00 Berlin) meldet nur bei Abweichung; `always` = altes Verhalten mit täglicher OK-Meldung |
-| `WEEKLY_SUMMARY_ENABLED` | `true` | Montag 08:00 Berlin: EINE Wochen-Nachricht („Woche OK" + Kurzstatistik); die Tagesmeldung entfällt an dem Tag, Abweichungen der Woche sind in der Nachricht gelistet |
-| `MAIL_BOOKING_SCAN_ENABLED` | `true` | `false` pausiert den Mail-Buchungs-/Termin-Scan: kein Parsing, kein LLM-Call, keine „Buchungsbestätigung erkannt"-Meldung. Es wird nichts gelöscht — Reaktivierung = `true` + `systemctl --user restart openclaw-gateway.service` |
-
-- Ledger: `artifacts/personal/health/report-ledger.json` (60 Tage, ein Eintrag/Tag)
-- Trading-Kennzahlen der Woche kommen per `GET http://127.0.0.1:18793/weekly-stats`
-  vom trading-agent (dort `HEALTH_REPORT_MODE` / `TRADING_REPORT_MODE`, gleiche Semantik)
-- Code: `report-ledger.ts` (Ledger + `dailyHealthAction()` + `buildWeeklySummary()`),
-  Gate des Mail-Scans in `src/modules/mail/commands.ts` (`mailBookingScanEnabled()`)
+**Meldungsdisziplin (2026-09-18):** Env-Flags `HEALTH_REPORT_MODE`, `WEEKLY_SUMMARY_ENABLED`, `MAIL_BOOKING_SCAN_ENABLED` in `~/.config/openclaw/env`. Details ARCHITECTURE §17.7.
 
 **Regel /ccgo (E3, Owner-Entscheidung):**
 /ccgo bestätigt einen wartenden Plan-Prompt NUR wenn: (a) der Plan zuvor über den Watcher
@@ -576,23 +536,9 @@ nur mit Runbook + Backup + Transaktion + Nachverifikation.
 
 ---
 
-## §9 Betriebsstatus (2026-09-04)
+## §9 Betriebsstatus
 
-- Alle Sprints 1–Phase 3 abgeschlossen; Details: docs/CHANGELOG.md
-- Tests: 430/0/0 (`npm test`), Smoke: 31/31
-- Offene Sprints: 6 (Fleet Postgres), 7a (Banking-CSV)
-- Offene Punkte: Etappe n (L19), SP Hard-Delete Phase 2, Withings Callback F-009
-- Plan-Dropbox-Upload: aktiv (Plans → `/bikosoc-plans/`, Reports → `/bikosoc-reports/`)
-- Armed-Flag-Fix: deployed (`deny-destructive.sh:85` → `~/.armed-bikosoc`)
-- CLAUDE.md-Rewrite: 2026-07-20 (Panel-Review-Freigabe, Struktur §1–§9)
-- OpenClaw-Upgrade 2026.6.11 → **2026.9.1** (2026-09-04): Node auf 22.23.2, Gateway-Unit zeigt jetzt
-  auf `~/.npm-global/lib/node_modules/openclaw` (npm-Prefix des Users), Rückfall 6.11 bleibt unter
-  `/usr/lib/node_modules/openclaw` liegen.
-- Hook-Stage: `before_agent_start` (in 9.1 entfernt) → **`before_prompt_build`** (index.ts).
-  Voraussetzung in der Config, beide explizit gesetzt:
-  `plugins.entries.executive-agent.hooks.allowConversationAccess: true` +
-  `...hooks.allowPromptInjection: true` (9.1 gated `before_prompt_build` über beide Flags).
-- Plugin-Manifest: `entry`/`main` entfernt (in 9.1 keine Manifest-Felder), Einstieg über
-  `package.json` → `openclaw.extensions`; `openclaw.compat.pluginApi: ">=2026.8.1"` ergänzt.
-- Neu in 9.1: Plugins brauchen Capability-Consent
-  (`openclaw plugins enable executive-agent --accept-capabilities`).
+Kein Status in dieser Datei. Aktueller Stand: die jüngste Übergabe `docs/projekt/cc-Uebergabe-<datum>.md` (§0),
+Dienste und Läufe `docs/SYSTEMHANDBUCH.md` Kapitel 3 und 6, offene Punkte `docs/TODO.md`,
+Historie `docs/CHANGELOG.md`. Der frühere Stand vom 04.09.2026 (OpenClaw-Upgrade auf 2026.9.1,
+Hook-Stage `before_prompt_build`, Capability-Consent) steht in `docs/ARCHITECTURE.md` §17.8.
