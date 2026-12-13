@@ -1,6 +1,6 @@
 /** Zahlungsabgleich (Owner 09.12.2026, Befund Heizöl Sambale) — die Fälle des Trockenlaufs als Prüfungen. */
 import { describe, expect, test } from 'bun:test';
-import { zahlungBleibtOffen, schrittNachBuchungOhneKi, tatsachenVon, erwarteteRichtung, findeZahlung, schrittOhneKi, unterscheidendeWorte, betraegeAusText, type Merkmale, type Umsatz } from '../zahlungsabgleich.js';
+import { rechnungsNummern, zahlungBleibtOffen, schrittNachBuchungOhneKi, tatsachenVon, erwarteteRichtung, findeZahlung, schrittOhneKi, unterscheidendeWorte, betraegeAusText, type Merkmale, type Umsatz } from '../zahlungsabgleich.js';
 
 const u = (id: number, datum: string, betrag: number, gegenueber: string, text = '', ibanEnde = ''): Umsatz =>
   ({ id, datum, betrag, gegenueber, text, ibanEnde, konto: 'Mietkonto' });
@@ -122,5 +122,34 @@ describe('Merkmale aus dem Zahlungsplan (Owner 13.12.2026)', () => {
     const pm = planMerkmale({ zahlungsplan: plan({}), erstellt: '2026-11-11T12:00:00Z' });
     const mm = m([[256.53, pm.datum]], pm.worte);
     expect(findeZahlung(mm, [u(9, '2026-12-14', -256.53, 'ista SE', 'Rechnungsnummer 046725651')], new Set(), '2026-12-13')?.id).toBe(9);
+  });
+});
+
+describe('Rechnungsnummer im Verwendungszweck (Owner 13.12.2026, Holzmanufaktur R26.0234)', () => {
+  const mn = (betrag: number | null, nummern: string[]): Merkmale =>
+    ({ ...m(betrag == null ? [] : [[betrag, '2026-11-11']], ['holzmanufaktur']), nummern });
+  test('Nummern aus Buchung, Schritt und Zahlungsplan; Daten und Wortteile zählen nicht', () => {
+    const n = rechnungsNummern({
+      naechsterSchritt: 'Ihre 2026-11-11 Rechnung vom 11.11.2026 prüfen, RE 26115980 offen',
+      buchung: { text: '✓ gebucht: instandhaltung, 1876,08 €, Rechnung R26.0234 · prüfen' },
+      zahlungsplan: { zweck: '0001-ARV-2026-173291' },
+    });
+    expect(n.sort()).toEqual(['0001arv2026173291', '26115980', 'r260234'].sort());
+  });
+  test('10 Cent Abweichung: Zahlung mit „ReNr R26.0234“ wird gefunden', () => {
+    const z = u(13043, '2026-12-14', -1875.98, 'HOLZMANUFAKTUR ROTTWEIL GMBH', 'ReNr R26.0234DATUM 13.12.2026, 17.06 UHR');
+    expect(findeZahlung(mn(1876.08, ['r260234']), [z], new Set(), '2026-12-13')?.id).toBe(13043);
+  });
+  test('Nummer passt, Betrag weicht mehr als 2 % ab: keine Zuordnung über die Nummer', () => {
+    const z = u(1, '2026-12-14', -900, 'HOLZMANUFAKTUR', 'ReNr R26.0234');
+    expect(findeZahlung(mn(1876.08, ['r260234']), [z], new Set(), '2026-12-13')).toBeNull();
+  });
+  test('zwei Umsätze mit derselben Nummer: keine Zuordnung', () => {
+    const a = u(1, '2026-12-01', -1875.98, 'HOLZ', 'R26.0234');
+    const b = u(2, '2026-12-05', -1875.98, 'HOLZ', 'R26.0234 Teil 2');
+    expect(findeZahlung(mn(null, ['r260234']), [a, b], new Set(), '2026-12-13')).toBeNull();
+  });
+  test('Eingang statt Abgang zählt nicht', () => {
+    expect(findeZahlung(mn(1875.98, ['r260234']), [u(1, '2026-12-14', 1875.98, 'HOLZ', 'R26.0234')], new Set(), '2026-12-13')).toBeNull();
   });
 });

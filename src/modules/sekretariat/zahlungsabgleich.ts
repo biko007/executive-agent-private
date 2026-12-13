@@ -40,6 +40,8 @@ export interface Merkmale {
   richtung: 'aus' | 'ein';
   worte: string[];
   ibanEnden: string[];
+  /** Rechnungsnummern des Vorgangs, normiert (nur a-z0-9). Steht eine im Verwendungszweck, genügt ein Betrag in ±2 %. */
+  nummern?: string[];
 }
 export interface Zahlung { umsatz: number; datum: string; betrag: number; gegenueber: string; konto: string; gesehen: string }
 
@@ -125,7 +127,45 @@ export function bisVorlauf(heute: string): string {
   return new Date(Date.parse(`${heute}T00:00:00Z`) + 5 * TAG).toISOString().slice(0, 10);
 }
 
+/** Normierte Nummer: nur Kleinbuchstaben und Ziffern, damit „R26.0234“ und „ReNr R260234“ zusammenpassen. */
+const nummerNorm = (t: string) => norm(t).replace(/[^a-z0-9]/g, '');
+
+/**
+ * Rechnungsnummern eines Vorgangs: aus der eigenen Buchung („Rechnung R26.0234“), dem Verwendungszweck des
+ * Zahlungsplans und „Rechnung/RE/Rg …“ im Schritt. Nur Nummern mit mindestens 4 Ziffern und 6 Zeichen —
+ * kürzere träfen fremde Umsätze.
+ * WARUM (Owner 13.12.2026): Holzmanufaktur R26.0234 überwiesen mit „ReNr R26.0234“, aber die Automatik hatte
+ * 1.876,08 statt 1.875,98 € gelesen — der Cent-genaue Betragsvergleich fand die Zahlung nie.
+ */
+export function rechnungsNummern(v: Pick<Vorgang, 'naechsterSchritt'> & { buchung?: { text?: string } | null; zahlungsplan?: { zweck?: string | null } | null }): string[] {
+  const roh: string[] = [];
+  const muster = /(?<![a-zäöüß])(?:rechnung(?:snummer)?|re(?:-?nr)?|rg(?:-?nr)?|renr)\.?:?\s+([A-Za-z]{0,4}[0-9][A-Za-z0-9./-]{4,})/gi;
+  for (const t of [v.buchung?.text ?? '', v.naechsterSchritt ?? '']) for (const x of String(t).matchAll(muster)) roh.push(x[1]);
+  if (v.zahlungsplan?.zweck) roh.push(...String(v.zahlungsplan.zweck).split(/[\s,;]+/));
+  /* Daten sind keine Rechnungsnummern („Rechnung 2026-11-11“, „RE 11.11.2026“). */
+  const datum = /^(\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.\d{2,4})$/;
+  return [...new Set(roh.map((x) => x.replace(/[.,;:]+$/, '')).filter((x) => !datum.test(x)).map(nummerNorm).filter((x) => x.length >= 6 && (x.match(/[0-9]/g) ?? []).length >= 4))];
+}
+
+/** Umsatz, dessen Verwendungszweck eine Rechnungsnummer des Vorgangs nennt: eindeutig, Richtung und Betrag (±2 %, falls bekannt) passen. */
+function findeNachNummer(m: Merkmale, umsaetze: Umsatz[], vergeben: Set<number>, heute: string): Umsatz | null {
+  if (!m.nummern?.length) return null;
+  const fruehestes = [...m.betraege.values()].map((b) => b.frueh).sort()[0];
+  const betraege = [...m.betraege.keys()];
+  const treffer = umsaetze.filter((u) => {
+    if (vergeben.has(u.id) || u.datum > bisVorlauf(heute)) return false;
+    if ((m.richtung === 'ein') !== (u.betrag > 0)) return false;
+    if (fruehestes && Date.parse(u.datum) < Date.parse(fruehestes) - 3 * TAG) return false;
+    const text = nummerNorm(`${u.text} ${u.gegenueber}`);
+    if (!m.nummern!.some((n) => text.includes(n))) return false;
+    return !betraege.length || betraege.some((c) => Math.abs(cent(u.betrag) - c) <= Math.max(2, c * 0.02));
+  });
+  return treffer.length === 1 ? treffer[0] : null;
+}
+
 export function findeZahlung(m: Merkmale, umsaetze: Umsatz[], vergeben: Set<number>, heute: string): Umsatz | null {
+  const perNummer = findeNachNummer(m, umsaetze, vergeben, heute);
+  if (perNummer) return perNummer;
   if (!m.betraege.size || (!m.worte.length && !m.ibanEnden.length)) return null;
   const kandidaten: Array<{ u: Umsatz; abstand: number }> = [];
   for (const u of umsaetze) {
@@ -338,10 +378,17 @@ export async function zahlungsabgleich(o: AbgleichOptionen): Promise<{ geprueft:
     /* Geprüfter Zahlungsplan: Empfänger als Suchwort, belegter Betrag als weiterer Kandidat (Owner 13.12.2026). */
     const plan = planMerkmale(v);
     if (plan.betrag != null && plan.datum && !betraege.has(cent(plan.betrag))) betraege.set(cent(plan.betrag), { frueh: plan.datum, spaet: plan.datum });
+    /* Eigene Buchung: deren Betrag ist belegt (Belegautomatik oder cc) — auch wenn der Beleg selbst nicht lesbar war. */
+    if (v.buchung?.status === 'gebucht' && typeof v.buchung.betrag === 'number' && v.buchung.betrag > 0 && !betraege.has(cent(v.buchung.betrag))) {
+      const d = String(v.buchung.zeit ?? v.erstellt).slice(0, 10);
+      const frueh = [...betraege.values()].map((b) => b.frueh).sort()[0] ?? String(v.erstellt).slice(0, 10);
+      betraege.set(cent(v.buchung.betrag), { frueh: frueh < d ? frueh : d, spaet: d });
+    }
     const m: Merkmale = {
       kennung: v.kennung, betraege, richtung: erwarteteRichtung(`${v.titel} ${v.kurz ?? ''} ${v.naechsterSchritt} ${v.kurzfassung ?? ''}`),
       worte: [...new Set([...unterscheidendeWorte(v, eigene.map((e) => e.von ?? '')), ...plan.worte])],
       ibanEnden: [...String(v.naechsterSchritt ?? '').matchAll(/DE\d{2}\s?…\s?(\d{4})/g)].map((x) => x[1]),
+      nummern: rechnungsNummern(v),
     };
     const u = findeZahlung(m, umsaetze, vergeben, heute);
     if (!u) continue;
