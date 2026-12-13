@@ -6,7 +6,17 @@
  * Upload: simple (<=150MB) or chunked session (>150MB).
  */
 
+
 import type { Readable } from "node:stream";
+
+/**
+ * Inhalt der Kopfzeile „Dropbox-API-Arg“ (Owner-Befund 13.12.2026: 19 SWT-Dateien mit „Schönhalde“ bzw. „€“ im Namen
+ * waren nie lesbar — fetch lehnt Zeichen außerhalb von Latin-1 in Kopfzeilen ab). Dropbox verlangt dafür JSON mit
+ * maskierten Nicht-ASCII-Zeichen (\uXXXX); das ist gleichwertig und kommt bei Dropbox als derselbe Pfad an.
+ */
+export function apiArgKopf(wert: unknown): string {
+  return JSON.stringify(wert).replace(/[\u007f-\uffff]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
+}
 
 // ---------------------------------------------------------------------------
 // Types
@@ -303,7 +313,7 @@ export function createDropboxAdapter(params: {
 
   const roh: DropboxAdapter = {
     async uploadFile(uploadParams): Promise<DropboxUploadResult> {
-      const apiArg = JSON.stringify({
+      const apiArg = apiArgKopf({
         path: uploadParams.path,
         mode: "overwrite",
         autorename: false,
@@ -365,7 +375,7 @@ export function createDropboxAdapter(params: {
             token,
             {
               headers: {
-                "Dropbox-API-Arg": JSON.stringify({ close: false }),
+                "Dropbox-API-Arg": apiArgKopf({ close: false }),
                 "Content-Type": "application/octet-stream",
               },
               body: chunk,
@@ -380,7 +390,7 @@ export function createDropboxAdapter(params: {
               token,
               {
                 headers: {
-                  "Dropbox-API-Arg": JSON.stringify({ close: false }),
+                  "Dropbox-API-Arg": apiArgKopf({ close: false }),
                   "Content-Type": "application/octet-stream",
                 },
                 body: chunk,
@@ -403,7 +413,7 @@ export function createDropboxAdapter(params: {
           offset = chunk.length;
         } else {
           // Append chunk
-          const apiArg = JSON.stringify({
+          const apiArg = apiArgKopf({
             cursor: { session_id: sessionId, offset },
             close: false,
           });
@@ -432,7 +442,7 @@ export function createDropboxAdapter(params: {
         throw new DropboxError("network_error", "No data received from stream");
       }
 
-      const finishArg = JSON.stringify({
+      const finishArg = apiArgKopf({
         cursor: { session_id: sessionId, offset },
         commit: {
           path: streamParams.path,
@@ -550,7 +560,7 @@ export function createDropboxAdapter(params: {
       const response = await apiCallWithRefresh(
         `${CONTENT_BASE}/2/files/download`,
         {
-          headers: { "Dropbox-API-Arg": JSON.stringify({ path: filePath }) },
+          headers: { "Dropbox-API-Arg": apiArgKopf({ path: filePath }) },
           body: null,
         },
       );
