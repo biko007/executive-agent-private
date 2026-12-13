@@ -163,6 +163,60 @@ function findeNachNummer(m: Merkmale, umsaetze: Umsatz[], vergeben: Set<number>,
   return treffer.length === 1 ? treffer[0] : null;
 }
 
+/** Merkmale eines Vorgangs für den Abgleich (gemeinsam für Stundenlauf und Rückblick-Test). */
+export function merkmaleVon(v: Vorgang, eigene: ElementAuszug[]): Merkmale {
+  const betraege = belegBetraege(v, eigene);
+  /* Geprüfter Zahlungsplan: Empfänger als Suchwort, belegter Betrag als weiterer Kandidat (Owner 13.12.2026). */
+  const plan = planMerkmale(v);
+  if (plan.betrag != null && plan.datum && !betraege.has(cent(plan.betrag))) betraege.set(cent(plan.betrag), { frueh: plan.datum, spaet: plan.datum });
+  /* Eigene Buchung: deren Betrag ist belegt (Belegautomatik oder cc) — auch wenn der Beleg selbst nicht lesbar war. */
+  if (v.buchung?.status === 'gebucht' && typeof v.buchung.betrag === 'number' && v.buchung.betrag > 0 && !betraege.has(cent(v.buchung.betrag))) {
+    const d = String(v.buchung.zeit ?? v.erstellt).slice(0, 10);
+    const frueh = [...betraege.values()].map((b) => b.frueh).sort()[0] ?? String(v.erstellt).slice(0, 10);
+    betraege.set(cent(v.buchung.betrag), { frueh: frueh < d ? frueh : d, spaet: d });
+  }
+  return {
+    kennung: v.kennung, betraege, richtung: erwarteteRichtung(`${v.titel} ${v.kurz ?? ''} ${v.naechsterSchritt} ${v.kurzfassung ?? ''}`),
+    worte: [...new Set([...unterscheidendeWorte(v, eigene.map((e) => e.von ?? '')), ...plan.worte])],
+    ibanEnden: [...String(v.naechsterSchritt ?? '').matchAll(/DE\d{2}\s?…\s?(\d{4})/g)].map((x) => x[1]),
+    nummern: rechnungsNummern(v),
+  };
+}
+
+/**
+ * Beinahe-Treffer (Owner 13.12.2026, Baustein 3): Ein Umsatz, bei dem mindestens drei von vier Merkmalen passen —
+ * Name (Gegenüber/IBAN-Ende), Rechnungsnummer, Betrag (±2 %), Datum (Fenster wie findeZahlung) — und der Betrag
+ * höchstens 10 % abweicht. Nur eindeutig, sonst nichts. Er wird NICHT zugeordnet, sondern dem Owner mit Ja/Nein
+ * gezeigt (Vorgang und Liste „Bewegungen ohne Vorgang“). WARUM: Bisher geschah bei knapp verfehlten Treffern gar
+ * nichts (Holzmanufaktur: Name, Datum, Nummer passten, Betrag um 0,10 € daneben).
+ */
+export function beinaheTreffer(m: Merkmale, umsaetze: Umsatz[], vergeben: Set<number>, heute: string, abgelehnt: Set<number> = new Set()):
+  { u: Umsatz; merkmale: string[] } | null {
+  const betraege = [...m.betraege.entries()];
+  if (!betraege.length && !m.nummern?.length) return null;
+  const kandidaten: Array<{ u: Umsatz; merkmale: string[] }> = [];
+  for (const u of umsaetze) {
+    if (vergeben.has(u.id) || abgelehnt.has(u.id) || u.datum > bisVorlauf(heute)) continue;
+    if ((m.richtung === 'ein') !== (u.betrag > 0)) continue;
+    const c = cent(u.betrag);
+    const naechster = betraege.map(([b, d]) => ({ b, d, ab: Math.abs(b - c) })).sort((x, y) => x.ab - y.ab)[0];
+    if (naechster && naechster.ab > naechster.b * 0.1) continue;
+    if (!naechster && !m.nummern?.length) continue;
+    const merkmale: string[] = [];
+    const text = norm(`${u.gegenueber} ${u.text}`);
+    if (m.worte.some((w) => text.includes(w)) || (u.ibanEnde && m.ibanEnden.includes(u.ibanEnde))) merkmale.push('Name');
+    const nr = nummerNorm(`${u.text} ${u.gegenueber}`);
+    if (m.nummern?.some((n) => nr.includes(n))) merkmale.push('Rechnungsnummer');
+    if (naechster && naechster.ab <= Math.max(2, naechster.b * 0.02)) merkmale.push(naechster.ab === 0 ? 'Betrag' : 'Betrag (fast)');
+    if (naechster) {
+      const t = Date.parse(u.datum), frueh = Date.parse(naechster.d.frueh), spaet = Date.parse(naechster.d.spaet);
+      if (!(t < frueh - 3 * TAG || t > frueh + 123 * TAG || t < spaet - 15 * TAG)) merkmale.push('Datum');
+    }
+    if (merkmale.length >= 3) kandidaten.push({ u, merkmale });
+  }
+  return kandidaten.length === 1 ? kandidaten[0] : null;
+}
+
 export function findeZahlung(m: Merkmale, umsaetze: Umsatz[], vergeben: Set<number>, heute: string): Umsatz | null {
   const perNummer = findeNachNummer(m, umsaetze, vergeben, heute);
   if (perNummer) return perNummer;
@@ -368,30 +422,29 @@ export async function zahlungsabgleich(o: AbgleichOptionen): Promise<{ geprueft:
   for (const r of frueher) if (r.u) vergeben.add(Number(r.u));
 
   const treffer: AbgleichTreffer[] = [];
+  let vorschlaegeGeaendert = false;
   let kostenUsd = 0;
   let geprueft = 0;
   for (const { daten: v } of vorgaenge) {
     if (v.zahlung) continue;
     geprueft++;
     const eigene = elemente.filter((e) => e.vorgang === v.kennung);
-    const betraege = belegBetraege(v, eigene);
-    /* Geprüfter Zahlungsplan: Empfänger als Suchwort, belegter Betrag als weiterer Kandidat (Owner 13.12.2026). */
-    const plan = planMerkmale(v);
-    if (plan.betrag != null && plan.datum && !betraege.has(cent(plan.betrag))) betraege.set(cent(plan.betrag), { frueh: plan.datum, spaet: plan.datum });
-    /* Eigene Buchung: deren Betrag ist belegt (Belegautomatik oder cc) — auch wenn der Beleg selbst nicht lesbar war. */
-    if (v.buchung?.status === 'gebucht' && typeof v.buchung.betrag === 'number' && v.buchung.betrag > 0 && !betraege.has(cent(v.buchung.betrag))) {
-      const d = String(v.buchung.zeit ?? v.erstellt).slice(0, 10);
-      const frueh = [...betraege.values()].map((b) => b.frueh).sort()[0] ?? String(v.erstellt).slice(0, 10);
-      betraege.set(cent(v.buchung.betrag), { frueh: frueh < d ? frueh : d, spaet: d });
-    }
-    const m: Merkmale = {
-      kennung: v.kennung, betraege, richtung: erwarteteRichtung(`${v.titel} ${v.kurz ?? ''} ${v.naechsterSchritt} ${v.kurzfassung ?? ''}`),
-      worte: [...new Set([...unterscheidendeWorte(v, eigene.map((e) => e.von ?? '')), ...plan.worte])],
-      ibanEnden: [...String(v.naechsterSchritt ?? '').matchAll(/DE\d{2}\s?…\s?(\d{4})/g)].map((x) => x[1]),
-      nummern: rechnungsNummern(v),
-    };
+    const m = merkmaleVon(v, eigene);
     const u = findeZahlung(m, umsaetze, vergeben, heute);
-    if (!u) continue;
+    if (!u) {
+      /* Baustein 3 (Owner 13.12.2026): kein sicherer Treffer — ein eindeutiger Beinahe-Treffer wird dem Owner gezeigt. */
+      const b = o.trocken ? null : beinaheTreffer(m, umsaetze, vergeben, heute, new Set(v.zahlungAbgelehnt ?? []));
+      const alt = v.zahlungVorschlag?.umsatz ?? null;
+      if ((b?.u.id ?? null) !== alt) {
+        await aendereVorgang(o.zustand, v.kennung, (x) => {
+          if (b) x.zahlungVorschlag = { umsatz: b.u.id, datum: b.u.datum, betrag: b.u.betrag, gegenueber: b.u.gegenueber, konto: b.u.konto, merkmale: b.merkmale, gesehen: jetzt.toISOString() };
+          else delete x.zahlungVorschlag;
+        }, { abbild: false });
+        vorschlaegeGeaendert = true;
+        if (b) log(`[sekretariat] Beinahe-Treffer ${v.kurz ?? v.kennung}: ${b.u.betrag} € ${b.u.datum} ${b.u.gegenueber} (${b.merkmale.join(', ')})`);
+      }
+      continue;
+    }
     vergeben.add(u.id);
     if (o.trocken) {
       const z0: Zahlung = { umsatz: u.id, datum: u.datum, betrag: u.betrag, gegenueber: u.gegenueber, konto: u.konto, gesehen: jetzt.toISOString() };
@@ -404,12 +457,12 @@ export async function zahlungsabgleich(o: AbgleichOptionen): Promise<{ geprueft:
     const { neu, erledigt, kosten } = await neuerSchritt(v, tatsachenVon({ ...v, zahlung: z }), schrittOhneKi(v, z), o.ki, log);
     kostenUsd += kosten;
     const zeit = jetzt.toISOString();
-    await anwenden(o.zustand, v, neu, erledigt, `Zahlung gesehen: ${zahlungText(z)}`, (x) => { x.zahlung = z; }, zeit);
+    await anwenden(o.zustand, v, neu, erledigt, `Zahlung gesehen: ${zahlungText(z)}`, (x) => { x.zahlung = z; delete x.zahlungVorschlag; }, zeit);
     await auditLog({ actor: 'system', module: 'sekretariat', action: 'vorgang.zahlung', entityType: 'vorgang', entityId: v.kennung,
       after: { umsatz: u.id, betrag: u.betrag, datum: u.datum, erledigt }, source: 'zahlungsabgleich' });
     treffer.push({ vorgang: v.kennung, kurz: v.kurz ?? null, zahlung: z, erledigt });
     log(`[sekretariat] Zahlung ${v.kurz ?? v.kennung}: ${zahlungText(z)}${erledigt ? ' → erledigt' : ''}`);
   }
-  if (treffer.length && !o.trocken) await schreibeAbbild(o.zustand);
+  if ((treffer.length || vorschlaegeGeaendert) && !o.trocken) await schreibeAbbild(o.zustand);
   return { geprueft, treffer, kostenUsd: Math.round(kostenUsd * 1000) / 1000 };
 }

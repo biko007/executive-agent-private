@@ -112,4 +112,28 @@ describe('Liste und Zuordnung', () => {
     await expect(bw.bewegungZuordnen(zustand, 999, { grund: 'egal' }, 'owner', JETZT)).rejects.toMatchObject({ code: 'BEWEGUNG_UNBEKANNT' });
     await expect(bw.bewegungZuordnen(zustand, 4, { vorgang: 'gibt-es-nicht' }, 'owner', JETZT)).rejects.toMatchObject({ code: 'VORGANG_UNBEKANNT' });
   });
+
+  test('Beinahe-Treffer (Baustein 3/4): Vermutung in der Liste, „nein“ merkt die Ablehnung, „ja“ ordnet zu', async () => {
+    const sp = await import('../speicher.js');
+    await db.query(`INSERT INTO banking_transactions (id, account_id, bank_transaction_id, booking_date, amount, currency, counterparty_name, counterparty_iban, raw_payload)
+                    VALUES (10, 8, 'k', '2026-12-09', -1875.98, 'EUR', 'Holzmanufaktur Rottweil GmbH', 'DE00HM', '{}')`);
+    const stand = await sp.ladeStand(zustand);
+    stand.vorgaenge.push({ kennung: 'v-000000bb', kurz: 'MG24-Fenster', titel: 'Wartung Fenster', objekt: 'mg24', status: 'offen', erstellt: '2026-11-11T00:00:00Z',
+      aktualisiert: '2026-11-11T00:00:00Z', frist: null, vorschlag: 'a', naechsterSchritt: 'Rechnung bezahlen', begruendung: 'x', elemente: [],
+      zahlungVorschlag: { umsatz: 10, datum: '2026-12-09', betrag: -1875.98, gegenueber: 'Holzmanufaktur Rottweil GmbH', konto: 'Giro', merkmale: ['Name', 'Betrag (fast)', 'Datum'], gesehen: 'x' } } as any);
+    await sp.sichereStand(zustand, stand);
+    const l = await bw.bewegungenOhneVorgang(zustand, JETZT);
+    expect(l.offen.find((x) => x.id === 10)!.vermutung).toMatchObject({ vorgang: 'v-000000bb', art: 'vorschlag' });
+    await bw.vorschlagEntscheiden(zustand, 'MG24-Fenster', false, 'owner', JETZT);
+    let v = (await db.query<any>(`SELECT daten FROM sek_vorgaenge WHERE id = 'v-000000bb'`)).rows[0].daten;
+    expect(v.zahlungAbgelehnt).toEqual([10]);
+    expect(v.zahlungVorschlag).toBeUndefined();
+    await expect(bw.vorschlagEntscheiden(zustand, 'MG24-Fenster', true, 'owner', JETZT)).rejects.toMatchObject({ code: 'KEIN_VORSCHLAG' });
+    await db.query(`UPDATE sek_vorgaenge SET daten = jsonb_set(daten, '{zahlungVorschlag}', '{"umsatz":10,"datum":"2026-12-09","betrag":-1875.98,"gegenueber":"H","konto":"Giro","merkmale":["Name"],"gesehen":"x"}') WHERE id = 'v-000000bb'`);
+    await bw.vorschlagEntscheiden(zustand, 'v-000000bb', true, 'owner', JETZT);
+    v = (await db.query<any>(`SELECT daten FROM sek_vorgaenge WHERE id = 'v-000000bb'`)).rows[0].daten;
+    expect(v.zahlung).toMatchObject({ umsatz: 10, betrag: -1875.98 });
+    expect(v.zahlungVorschlag).toBeUndefined();
+  });
 });
+

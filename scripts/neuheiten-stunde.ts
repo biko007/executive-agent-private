@@ -57,6 +57,8 @@ import {
 import { fristAbgleich, type GesendeteMail } from '../src/modules/sekretariat/fristabgleich.js';
 import { eigeneAntworten } from '../src/modules/sekretariat/gesendet.js';
 import { zahlungsabgleich, buchungenNachziehen } from '../src/modules/sekretariat/zahlungsabgleich.js';
+import { schlussAbgleich } from '../src/modules/sekretariat/schlussregel.js';
+import { anthropicBildLeser } from '../src/modules/sekretariat/belegdaten.js';
 import { bankOrdnerLauf } from '../src/modules/banking/quellen.js';
 import { paypalAbgleich } from '../src/modules/banking/paypal-abgleich.js';
 import { berichtsDateien } from '../src/modules/sekretariat/eigene-artefakte.js';
@@ -796,7 +798,8 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
          neue Post ab AUTO_START; der Bestand nur über den freigegebenen Nachlauf. Ohne KI-Aufruf. */
       try {
         // KI-Kostenart (Owner 07.12.2026) nur im KI-Modus des Sekretariats und mit Schlüssel.
-        const kiBeleg = sekEinstellungen().modus === 'ki' && env('ANTHROPIC_API_KEY') ? { ki: anthropicClient(env('ANTHROPIC_API_KEY')) } : undefined;
+        /* bildLeser: gescannte PDFs werden abgeschrieben und nachgerechnet (Owner 13.12.2026, belegdaten.ts). */
+        const kiBeleg = sekEinstellungen().modus === 'ki' && env('ANTHROPIC_API_KEY') ? { ki: anthropicClient(env('ANTHROPIC_API_KEY')), bildLeser: anthropicBildLeser(env('ANTHROPIC_API_KEY')) } : undefined;
         const bl = await belegautomatik({ zustand: SEK_ZUSTAND, seit: AUTO_START, log, ki: kiBeleg });
         const bk = await bankvorschlaegeAutomatik({ seit: AUTO_START, log });
         if (bl.gebucht || bk.gebucht || bl.fehler || bk.fehler || bl.kiAufrufe) {
@@ -831,6 +834,9 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
         /* Buchungen der Belegautomatik und die eben erkannten in den Vorgang übernehmen (sonst stand dort weiter „Beleg buchen“). */
         const bn = await buchungenNachziehen({ zustand: SEK_ZUSTAND, ki: kiZ, jetzt, log });
         if (bn.nachgezogen) log(`sekretariat-buchungen: ${bn.nachgezogen} Vorgang/Vorgänge nachgezogen, ${bn.erledigt} erledigt ≈ ${bn.kostenUsd} $`);
+        /* Feste Schlussregel (Owner 13.12.2026): Zahlung + Buchung + passender Betrag → erledigt, ohne KI-Ermessen. */
+        const sr = await schlussAbgleich({ zustand: SEK_ZUSTAND, jetzt, log });
+        if (sr.erledigt.length) log(`sekretariat-schluss: ${sr.erledigt.length} Vorgang/Vorgänge nach fester Regel erledigt`);
       } catch (e: any) { warn(`neuheiten: Zahlungsabgleich nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }
       /* Punkt 1 (Owner 10.12.2026): Ruhende Vorgänge gegen neue Umsätze und neue Post prüfen; Wiedervorlage → offen.
          Nach Belegautomatik und Zahlungsabgleich, damit deren neue Daten schon stehen. */

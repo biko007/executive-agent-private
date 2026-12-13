@@ -16,6 +16,7 @@
 import { belegautomatik, bankvorschlaegeAutomatik } from '../src/modules/sekretariat/belegautomatik.js';
 import { schreibeAbbild } from '../src/modules/sekretariat/speicher.js';
 import { anthropicClient } from '../src/modules/sekretariat/ki.js';
+import { anthropicBildLeser } from '../src/modules/sekretariat/belegdaten.js';
 import { closePool } from '../src/shared/db/index.js';
 import path from 'node:path';
 import os from 'node:os';
@@ -36,7 +37,7 @@ const euro = (n: number) => n.toLocaleString('de-DE', { minimumFractionDigits: 2
 
 try {
   // --ki: Kostenart von der KI (Owner „KI-Kostenart ok“ 07.12.2026); ohne Deckel, Kosten stehen am Ende.
-  const ki = process.argv.includes('--ki') && process.env.ANTHROPIC_API_KEY ? { ki: anthropicClient(process.env.ANTHROPIC_API_KEY) } : undefined;
+  const ki = process.argv.includes('--ki') && process.env.ANTHROPIC_API_KEY ? { ki: anthropicClient(process.env.ANTHROPIC_API_KEY), bildLeser: anthropicBildLeser(process.env.ANTHROPIC_API_KEY) } : undefined;
   const r = await belegautomatik({ zustand, nurOffeneVorgaenge: true, trocken, ki, kiGrenze: 500, nurElemente, log: console.error });
   const b = ohneBank ? { zeilen: [], gebucht: 0, fehler: 0 } : await bankvorschlaegeAutomatik({ trocken, ausser, log: console.error });
   if (!trocken) await schreibeAbbild(zustand);

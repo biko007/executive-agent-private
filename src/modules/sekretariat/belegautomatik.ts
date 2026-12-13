@@ -39,6 +39,7 @@ import { kostenUsd, type KiClient } from './ki.js';
 import { maskiere } from '../mail-register/relevanz.js';
 import type { ElementStand, Vorgang } from './lauf.js';
 import { vermerkeEigeneAblage, quickXorHash } from '../doc-register/eigene-ablage.js';
+import { pdfLesen, rechenpruefung, TEXT_MIN, type Belegdaten, type BildLeser, type Lesart } from './belegdaten.js';
 
 /** Obergrenze je Rechnung (Owner-Plan 07.12.2026); darüber bleibt es eine Frage an den Owner. */
 export const AUTO_GRENZE = 10_000;
@@ -203,6 +204,8 @@ export const KI_JE_LAUF = 20;
 export interface Position { kostenart: string; umlagefaehig: boolean; betrag: number; von: string; bis: string; grund?: string }
 export interface KiAntwort {
   rechnung: boolean; lieferant: string; rechnungsnummer: string; rechnungsdatum: string; brutto: number;
+  /** Gedruckter Netto- und Steuerbetrag, falls im Beleg genannt (Rechenprüfung, Owner 13.12.2026). */
+  netto?: number | null; ust?: number | null;
   positionen: Position[]; sicher: boolean; hinweis: string;
 }
 
@@ -216,12 +219,13 @@ export function kiSystem(kategorien: Array<{ code: string; name: string }>): str
     '- Wartung (Heizung, Aufzug, Brandschutz) ist umlagefähig; der Austausch defekter Teile ist Instandhaltung.',
     '- Jahres-/Verbrauchsabrechnung: je Kostenart eine Position mit den BRUTTO-Kosten des Abrechnungszeitraums (nicht Nachzahlung, nicht Abschläge, kein Guthaben); brutto = Summe der Positionen.',
     '- Normale Rechnung: brutto = Rechnungsbetrag; von/bis = Leistungszeitraum oder Leistungsdatum (sonst Rechnungsdatum).',
+    '- brutto, netto, ust: genau die im Text gedruckten Beträge — nie selbst ausrechnen. Steht kein Bruttobetrag im Text (z. B. nur netto in einer Mail): rechnung=false, hinweis „Bruttobetrag fehlt im Text“. netto/ust null, wenn nicht gedruckt.',
     '- Gutschrift, Mahnung, Angebot, Abrechnung an Mieter, Einspeisevergütung oder keine Kostenrechnung: rechnung=false.',
     '- sicher=false, wenn die Zuordnung zur Kostenart oder zum Objekt nicht klar aus dem Text folgt.',
     '- Hat die Rechnung keine Rechnungsnummer (z. B. Privatverkauf): rechnungsnummer leer lassen.',
     '- Enthält das Dokument mehrere Rechnungen (verschiedene Rechnungsnummern): rechnung=false, hinweis „mehrere Rechnungen“.',
     '- hinweis höchstens 25 Wörter, grund höchstens 10 Wörter.',
-    'Antworte ausschließlich mit dem JSON-Objekt, ohne Vorrede, ohne Herleitung, ohne Markdown: {"rechnung":bool,"lieferant":"…","rechnungsnummer":"…","rechnungsdatum":"JJJJ-MM-TT","brutto":Zahl,',
+    'Antworte ausschließlich mit dem JSON-Objekt, ohne Vorrede, ohne Herleitung, ohne Markdown: {"rechnung":bool,"lieferant":"…","rechnungsnummer":"…","rechnungsdatum":"JJJJ-MM-TT","brutto":Zahl,"netto":Zahl|null,"ust":Zahl|null,',
     '"positionen":[{"kostenart":"code","umlagefaehig":bool,"betrag":Zahl,"von":"JJJJ-MM-TT","bis":"JJJJ-MM-TT","grund":"kurz"}],"sicher":bool,"hinweis":"ein Satz"}',
   ].join('\n');
 }
@@ -241,6 +245,8 @@ export function jsonAus(roh: string): string {
   const e = roh.lastIndexOf('}');
   return a >= 0 && e > a ? roh.slice(a, e + 1) : roh;
 }
+
+const zahlOderNull = (x: unknown): number | null => (typeof x === 'number' && Number.isFinite(x) ? Math.round(x * 100) / 100 : null);
 
 /** Prüft die KI-Antwort deterministisch; bei Fehlern ein Grund statt einer Buchung. */
 export function kiAntwortPruefen(roh: string, codes: Set<string>): { antwort: KiAntwort } | { grund: string } {
@@ -270,7 +276,7 @@ export function kiAntwortPruefen(roh: string, codes: Set<string>): { antwort: Ki
   // Unsicher: nicht umlagefähig buchen — im Zweifel nichts zu Lasten der Mieter (Owner 07.12.2026).
   if (!sicher) for (const x of positionen) x.umlagefaehig = false;
   return { antwort: { rechnung: true, lieferant: String(a.lieferant ?? '').slice(0, 120) || 'unbekannt', rechnungsnummer: nr.slice(0, 60),
-    rechnungsdatum: a.rechnungsdatum, brutto, positionen, sicher, hinweis: String(a.hinweis ?? '').slice(0, 200) } };
+    rechnungsdatum: a.rechnungsdatum, brutto, netto: zahlOderNull(a.netto), ust: zahlOderNull(a.ust), positionen, sicher, hinweis: String(a.hinweis ?? '').slice(0, 200) } };
 }
 
 export type TextLesen = (e: ElementStand) => Promise<string>;
@@ -323,6 +329,20 @@ export const belegText: TextLesen = async (e) => {
   return /\.pdf$/i.test(d.name) ? pdfText(d.inhalt) : '';
 };
 
+/**
+ * Erstes Lesen eines Belegs mit Herkunft (Owner 13.12.2026, `belegdaten.ts`): PDF → ZUGFeRD, Text, sonst Bildabschrift;
+ * Mail → Mailtext plus PDF-Anhänge. Was hier nicht gelesen wird, kann die Rechenprüfung nicht bestehen.
+ */
+export async function belegLesen(e: ElementStand, bildLeser?: BildLeser): Promise<Belegdaten> {
+  if (e.typ === 'mail') {
+    const text = await belegText(e);
+    return { lesart: text.replace(/\s+/g, ' ').trim().length >= TEXT_MIN ? 'text' : 'leer', text, eingebettet: null, kostenUsd: 0 };
+  }
+  const d = await originalDatei(e.kennung);
+  if (!/\.pdf$/i.test(d.name)) return { lesart: 'leer', text: '', eingebettet: null, kostenUsd: 0 };
+  return pdfLesen(Buffer.from(d.inhalt), (b) => pdfText(b), bildLeser);
+}
+
 /* ── Prüfung eines Belegs gegen die Datenbank ───────────────────────────────── */
 
 export interface Pruefung {
@@ -336,6 +356,8 @@ export interface Pruefung {
     property_id: number; lieferant: string; nr: string; datum: string; betrag: number; grundlage: string;
     /** KI hat die Kostenart bestimmt; `pruefen`: KI war unsicher (nicht umlagefähig gebucht). */
     ki: boolean; pruefen: boolean;
+    /** Woraus der Betrag gelesen und geprüft wurde (fehlt: Original nicht abrufbar, Betrag aus der Bewertung). */
+    lesart?: Lesart;
     positionen: Array<Position & { cost_category_id: number }>;
   };
   vorhandeneBuchung?: number;
@@ -348,7 +370,7 @@ const EIGENE_ABSENDER = /^(juergen\.bickel|data|rechnung|hans\.dampf|matthias\.b
 /** Ausschlüsse, bei denen auch die KI nicht weiterhilft: Das ist keine Kostenrechnung an das Objekt. */
 const HARTER_AUSSCHLUSS = /Gutschrift|Nebenkostenabrechnung an Mieter|Ausgangsrechnung|Mahnung|Angebot/;
 
-export interface KiZugang { ki: KiClient; textLesen?: TextLesen }
+export interface KiZugang { ki: KiClient; textLesen?: TextLesen; /** Abschrift gescannter PDFs (Owner 13.12.2026). */ bildLeser?: BildLeser }
 
 export async function pruefeBeleg(e: ElementStand, regeln: AusgabenRegel[], kiZugang?: KiZugang, o: { adresseSuchen?: boolean } = {}): Promise<Pruefung> {
   /* GMX Eltern (Owner 08.12.2026): Familienpost geht nie in die Buchhaltung der Gesellschaften —
@@ -359,7 +381,16 @@ export async function pruefeBeleg(e: ElementStand, regeln: AusgabenRegel[], kiZu
   const b = e.bewertung;
   let objekt = String(b?.objekt ?? '').toLowerCase() || null;
   let objektGrund = '';
-  let volltextVorab: string | null = null;
+  /* Ein Lesen je Prüfung: Adresse, Rechenprüfung und KI nutzen denselben Text. `textLesen` ersetzt es in Tests. */
+  let gelesen: Belegdaten | null = null;
+  const lies = async (): Promise<Belegdaten> => {
+    if (gelesen) return gelesen;
+    if (kiZugang?.textLesen) {
+      const text = await kiZugang.textLesen(e);
+      gelesen = { lesart: text.replace(/\s+/g, ' ').trim().length >= TEXT_MIN ? 'text' : 'leer', text, eingebettet: null, kostenUsd: 0 };
+    } else gelesen = await belegLesen(e, kiZugang?.bildLeser);
+    return gelesen;
+  };
   if (b?.art === 'rechnung' && !objekt) {
     /* Ohne Objekt in der Bewertung: erst das vom Owner am Vorgang gesetzte Objekt, dann die Adresse im
        Beleg (Befund 07.12.2026: Hilliger-Heizöl, Lieferort Schönhalde 28 nur im PDF-Anhang). */
@@ -368,7 +399,7 @@ export async function pruefeBeleg(e: ElementStand, regeln: AusgabenRegel[], kiZu
       if (rows[0]?.objekt) { objekt = rows[0].objekt; objektGrund = ' (Objekt vom Vorgang)'; }
     }
     if (!objekt && kiZugang && o.adresseSuchen) {
-      volltextVorab = await (kiZugang.textLesen ?? belegText)(e);
+      const volltextVorab = (await lies()).text;
       const { rows: objekte } = await query<{ code: string; street: string | null; postal_code: string | null }>(
         'SELECT code, street, postal_code FROM properties WHERE code = ANY($1::text[])', [Object.keys(OBJEKT_ORDNER)]);
       objekt = objektAusAdresse(volltextVorab, objekte);
@@ -417,18 +448,32 @@ export async function pruefeBeleg(e: ElementStand, regeln: AusgabenRegel[], kiZu
       else {
         const katId = await kostenartId(k.kostenart);
         if (!katId) return offen(`Kostenart ${k.kostenart} unbekannt`);
-        return abschliessen(basis, propertyId, {
-          lieferant: k.lieferant, nr, datum, betrag, grundlage: k.grundlage + objektGrund, ki: false, pruefen: false,
-          positionen: [{ kostenart: k.kostenart, umlagefaehig: k.umlagefaehig, betrag, von: datum, bis: datum, cost_category_id: katId }],
-        });
+        /* Rechenprüfung auch hier: Der Betrag stammt aus der Bewertung — er muss im Beleg selbst stehen.
+           Ist das Original nicht abrufbar, bleibt es beim bisherigen Weg (Betrag aus der Bewertung). */
+        let d: Belegdaten | null = null;
+        try { d = await lies(); } catch { d = null; }
+        const rp = d ? rechenpruefung({ brutto: betrag }, d) : null;
+        if (rp) grundFest = rp;
+        else {
+          const p = await abschliessen(basis, propertyId, {
+            lieferant: k.lieferant, nr, datum, betrag, grundlage: k.grundlage + objektGrund, ki: false, pruefen: false, lesart: d?.lesart,
+            positionen: [{ kostenart: k.kostenart, umlagefaehig: k.umlagefaehig, betrag, von: datum, bis: datum, cost_category_id: katId }],
+          });
+          return d?.kostenUsd ? { ...p, kiKosten: d.kostenUsd } : p;
+        }
       }
     }
   }
 
   /* 2. KI-Weg: ganzer Rechnungstext, Antwort deterministisch geprüft. */
   if (!kiZugang) return offen(grundFest!);
-  const volltext = (volltextVorab ?? await (kiZugang.textLesen ?? belegText)(e)).replace(/[ \t]+/g, ' ').trim();
-  if (volltext.length < 40) return offen(`${grundFest} — Rechnungstext nicht lesbar (Scan ohne Text?)`);
+  const d = await lies();
+  const lesKosten = d.kostenUsd;
+  const volltext = d.text.replace(/[ \t]+/g, ' ').trim();
+  if (d.lesart === 'leer' || volltext.length < TEXT_MIN) {
+    const r = offen(`${grundFest} — Rechnungstext nicht lesbar (Scan ohne Text?)${kiZugang.bildLeser ? ', auch die Bildabschrift nicht' : ''} — Betrag bitte am Original prüfen`);
+    return lesKosten ? { ...r, kiKosten: lesKosten } : r;
+  }
   const { rows: kats } = await query<{ id: number; code: string; name: string }>('SELECT id, code, name FROM cost_categories WHERE active ORDER BY id');
   const bisher = [...new Set(hist.map((h) => `${h.lieferant}: ${h.kostenart}${h.umlagefaehig ? '' : ' (nicht umlagefähig)'}`))].slice(0, 40);
   const nutzer = [
@@ -439,16 +484,20 @@ export async function pruefeBeleg(e: ElementStand, regeln: AusgabenRegel[], kiZu
     maskiere(volltext).slice(0, 15_000),
   ].filter(Boolean).join('\n\n');
   const antwort = await kiZugang.ki(kiSystem(kats), nutzer);
-  const kiKosten = kostenUsd(antwort.tokensEin, antwort.tokensAus, antwort.cacheLesen, antwort.cacheSchreiben);
+  const kiKosten = kostenUsd(antwort.tokensEin, antwort.tokensAus, antwort.cacheLesen, antwort.cacheSchreiben) + lesKosten;
   const g = kiAntwortPruefen(antwort.text, new Set(kats.map((k) => k.code)));
   if ('grund' in g) return { ...offen(`KI: ${g.grund}`), kiKosten };
   const a = g.antwort;
+  /* Rechenprüfung (Owner 13.12.2026, Befund Holzmanufaktur): Brutto wörtlich im Beleg, Netto + USt = Brutto. */
+  const rp = rechenpruefung({ brutto: a.brutto, netto: a.netto, ust: a.ust }, d);
+  if (rp) return { ...offen(rp), kiKosten };
 
   const schon = await buchungMitNummer(propertyId, a.rechnungsnummer);
   if (schon) return { ...basis, ergebnis: 'bereits-gebucht', grund: `Rechnung ${a.rechnungsnummer} ist bereits gebucht`, vorhandeneBuchung: schon, kiKosten };
   const idNach = new Map(kats.map((k) => [k.code, k.id]));
   const p = await abschliessen(basis, propertyId, {
     lieferant: a.lieferant, nr: a.rechnungsnummer, datum: a.rechnungsdatum, betrag: a.brutto,
+    lesart: d.lesart,
     grundlage: (a.sicher ? `KI aus dem Rechnungstext${a.hinweis ? ` (${a.hinweis})` : ''}` : `KI unsicher — Kostenart prüfen${a.hinweis ? ` (${a.hinweis})` : ''}`) + objektGrund,
     ki: true, pruefen: !a.sicher,
     positionen: a.positionen.map((x) => ({ ...x, cost_category_id: idNach.get(x.kostenart)! })),
@@ -842,7 +891,8 @@ export async function belegautomatik(o: {
           status: 'gebucht', zeit, buchungId: gebucht.ids[0], betrag: b.betrag, kostenart: b.positionen.map((x) => x.kostenart).join(' + '),
           ablage: ablage.pfad ?? undefined, ki: b.ki, pruefen: b.pruefen,
           text: `${ablage.pfad ? '✓ abgelegt' : `Ablage offen (${ablage.grund})`} · ✓ gebucht: ${arten}, ${euro(b.betrag)}, Rechnung ${b.nr}`
-            + (b.pruefen ? ' · Kostenart bitte in der NK-Abrechnung prüfen (KI unsicher)' : b.ki ? ' · Kostenart von der KI' : ''),
+            + (b.pruefen ? ' · Kostenart bitte in der NK-Abrechnung prüfen (KI unsicher)' : b.ki ? ' · Kostenart von der KI' : '')
+            + (b.lesart === 'zugferd' ? ' · Betrag aus den eingebetteten Rechnungsdaten (ZUGFeRD)' : b.lesart === 'bild' ? ' · Scan: Betrag aus der Bildabschrift, im Beleg geprüft' : ''),
         };
       } else if (p.ergebnis === 'bereits-gebucht') {
         marke = { status: 'gebucht', zeit, buchungId: p.vorhandeneBuchung, text: `✓ ${p.grund}` };

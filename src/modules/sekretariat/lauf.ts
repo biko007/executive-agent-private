@@ -126,6 +126,10 @@ export interface Vorgang {
   kurzfassung?: string | null;
   /** Zugeordneter Bankumsatz (zahlungsabgleich.ts, 09.12.2026). */
   zahlung?: { umsatz: number; datum: string; betrag: number; gegenueber: string; konto: string; gesehen: string };
+  /** Beinahe-Treffer (Baustein 3, 13.12.2026): ≥ 3 von 4 Merkmalen, wartet auf Ja/Nein des Owners. */
+  zahlungVorschlag?: { umsatz: number; datum: string; betrag: number; gegenueber: string; konto: string; merkmale: string[]; gesehen: string };
+  /** Vom Owner abgelehnte Vorschläge (Umsatz-IDs) — werden nicht wieder vorgeschlagen. */
+  zahlungAbgelehnt?: number[];
   /** Gelesene Zahlungsangabe für den Zahlungslauf (zahlungslauf.ts, Owner 09.12.2026); `hash` = Stand des Schritts. */
   zahlungsplan?: import('./zahlungslauf.js').Zahlungsplan;
   /** Im Kalender gefundener Termin zu „Termin eintragen“ (rueckkanaele.ts, 09.12.2026); `anzeige` „20.12.2026 19:30“. */

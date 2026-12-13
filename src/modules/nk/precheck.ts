@@ -1,6 +1,6 @@
 /**
  * nk/precheck — NK Readiness shared pre-check module.
- * Runs 21 diagnostic checks to determine if a property+year is ready
+ * Runs 22 diagnostic checks to determine if a property+year is ready
  * for Nebenkostenabrechnung calculation.
  */
 import { query as dbQuery } from '../../shared/db/index.js';
@@ -593,6 +593,30 @@ export async function nkPreCheck(propertyId: number, year: number): Promise<PreC
       severity: 'info',
       message: `Unit ${el.unit_code} has billing_mode "inklusive" — excluded from NK settlement`,
       details: { lease_id: el.id, unit_code: el.unit_code },
+    });
+  }
+
+  // 22. KOSTENART_KI_UNSICHER (Owner 13.12.2026): Die Belegautomatik bucht bei unsicherer Kostenart
+  // nicht umlagefähig, damit kein Mieter zu viel zahlt. Der Vorgang im Sekretariat ist trotzdem erledigt —
+  // die Frage gehört hierher, wo über die Umlage entschieden wird. Wer die Buchung im Objekt-Reiter
+  // ändert, setzt updated_at; dann gilt sie als geprüft.
+  const { rows: unsicher } = await dbQuery(
+    `SELECT b.id, b.vendor_name, b.invoice_number, b.amount_gross, c.code AS kostenart
+       FROM expense_bookings b LEFT JOIN cost_categories c ON c.id = b.cost_category_id
+      WHERE b.property_id = $1 AND b.archived_at IS NULL
+        AND b.notes LIKE '%Kostenart prüfen (KI unsicher%'
+        AND b.updated_at <= b.created_at + interval '1 minute'
+        AND coalesce(b.service_period_start, b.invoice_date) <= $2 AND coalesce(b.service_period_end, b.invoice_date) >= $3
+      ORDER BY b.id`,
+    [propertyId, `${year}-12-31`, `${year}-01-01`]
+  );
+  if (unsicher.length > 0) {
+    findings.push({
+      code: 'KOSTENART_KI_UNSICHER',
+      severity: 'warning',
+      message: `${unsicher.length} booking(s) auto-booked as not apportionable because the cost category was uncertain: `
+        + unsicher.map((b: any) => `#${b.id} ${b.vendor_name ?? ''} ${b.invoice_number ?? ''} (${b.kostenart})`).join('; '),
+      details: { booking_ids: unsicher.map((b: any) => b.id) },
     });
   }
 

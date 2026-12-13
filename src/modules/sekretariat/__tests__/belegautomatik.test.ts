@@ -302,8 +302,11 @@ describe('KI-Kostenart (Owner 07.12.2026)', () => {
 
   /* Test-KI: liest nur den gemeinten Beleg; alle anderen offenen Belege der Testdatenbank haben „keinen Text“
      und gehen deshalb nicht an die KI — sonst bekäme jeder Beleg dieselbe Antwort. */
+  /* Seit der Rechenprüfung (Owner 13.12.2026) muss der Bruttobetrag der Antwort im Beleg stehen — der Testbeleg
+     trägt ihn deshalb, wie jede echte Rechnung („Gesamtbetrag 531,63 EUR“). */
+  const gedruckt = (json: string) => Number(JSON.parse(json).brutto).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const kiMit = (text: string, nur: string) => ({ ki: async () => ({ text, tokensEin: 1000, tokensAus: 200 }),
-    textLesen: async (e: any) => (e.kennung === nur ? 'Rechnung '.repeat(20) : '') });
+    textLesen: async (e: any) => (e.kennung === nur ? `${'Rechnung '.repeat(20)}\nGesamtbetrag ${gedruckt(text)} EUR` : '') });
 
   test('Lieferant mit wechselnder Kostenart: KI bucht, Reparatur nicht umlagefähig, markiert', async () => {
     await schreibe([vorgang('v-b0000040', ['d-b0000040'])],
@@ -444,5 +447,26 @@ describe('KI-Kostenart (Owner 07.12.2026)', () => {
     const w = await ba.belegautomatik({ zustand, trocken: true, ki: kiMit(antwort({ lieferant: 'Stadtwerke', rechnungsnummer: 'ARV-W-2025', rechnungsdatum: '2026-01-20', brutto: 1000,
       positionen: [{ kostenart: 'wasser', umlagefaehig: true, betrag: 1000, von: '2025-01-01', bis: '2025-12-31' }] }), 'd-b00000b2') });
     expect(w.zeilen.find((z) => z.element === 'd-b00000b2')).toMatchObject({ ergebnis: 'offen', grund: expect.stringMatching(/ohne Rechnungsnummer/) });
+  });
+
+  test('Rechenprüfung (Owner 13.12.2026, Holzmanufaktur): berechneter Betrag, falsche Summe, Scan ohne Text → nicht gebucht', async () => {
+    await schreibe([vorgang('v-b00000c0', ['m-b00000c0'])],
+      [beleg('m-b00000c0', 'v-b00000c0', { typ: 'mail', titel: 'WG: R26.0234 MG24 Wartung Fenster', beleg: 'm-b00000c0 (m365)', nummern: ['R26.0234'], betraege: [] })]);
+    const holz = (x: Record<string, unknown>) => antwort({ lieferant: 'Holzmanufaktur Rottweil GmbH', rechnungsnummer: 'R26.0234', rechnungsdatum: '2026-11-11', brutto: 1876.08,
+      positionen: [{ kostenart: 'instandhaltung', umlagefaehig: false, betrag: 1876.08, von: '2026-10-21', bis: '2026-10-21' }], ...x });
+    const mailText = 'Hallo Herr Bickel, anbei die Rechnung R26.0234 über netto 1.576,45 € für die Wartung der Fenster. '.repeat(2);
+    const mitText = (json: string, text: string) => ({ ki: async () => ({ text: json, tokensEin: 1, tokensAus: 1 }), textLesen: async (e: any) => (e.kennung === 'm-b00000c0' ? text : '') });
+    // 1. nur netto in der Mail, KI rechnet brutto aus → nicht gebucht
+    let r = await ba.belegautomatik({ zustand, trocken: true, ki: mitText(holz({}), mailText), nurElemente: ['m-b00000c0'] });
+    expect(r.zeilen[0]).toMatchObject({ ergebnis: 'offen', grund: expect.stringMatching(/steht nicht im Beleg/) });
+    // 2. Netto + USt ergibt nicht brutto → nicht gebucht
+    const falsch = 'Rechnung R26.0234 Gesamtsumme exkl. MwSt 1.576,45 EUR zuzüglich 19 % MwSt 299,53 EUR Gesamtsumme 1.876,08 EUR';
+    r = await ba.belegautomatik({ zustand, trocken: true, ki: mitText(holz({ netto: 1576.45, ust: 299.53 }), falsch), nurElemente: ['m-b00000c0'] });
+    expect(r.zeilen[0]).toMatchObject({ ergebnis: 'offen', grund: expect.stringMatching(/ergibt nicht Brutto/) });
+    // 3. richtig gelesen → gebucht wird
+    const richtig = falsch.replace('1.876,08', '1.875,98');
+    const ok = holz({ brutto: 1875.98, netto: 1576.45, ust: 299.53, positionen: [{ kostenart: 'instandhaltung', umlagefaehig: false, betrag: 1875.98, von: '2026-10-21', bis: '2026-10-21' }] });
+    r = await ba.belegautomatik({ zustand, trocken: true, ki: mitText(ok, richtig), nurElemente: ['m-b00000c0'] });
+    expect(r.zeilen[0].ergebnis).toBe('buchen');
   });
 });

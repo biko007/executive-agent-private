@@ -153,3 +153,24 @@ describe('Rechnungsnummer im Verwendungszweck (Owner 13.12.2026, Holzmanufaktur 
     expect(findeZahlung(mn(1875.98, ['r260234']), [u(1, '2026-12-14', 1875.98, 'HOLZ', 'R26.0234')], new Set(), '2026-12-13')).toBeNull();
   });
 });
+
+describe('Beinahe-Treffer (Owner 13.12.2026, Baustein 3)', () => {
+  test('Holzmanufaktur: Name, Datum, Nummer passen, Betrag 0,10 € daneben → Vorschlag statt Zuordnung', async () => {
+    const { beinaheTreffer } = await import('../zahlungsabgleich.js');
+    const mm = { ...m([[1876.08, '2026-11-11']], ['holzmanufaktur']), nummern: ['r260234'] };
+    const umsatz = u(7, '2026-12-01', -1875.98, 'Holzmanufaktur Rottweil GmbH', 'R26.0234');
+    expect(findeZahlung(mm, [umsatz], new Set(), HEUTE)?.id).toBe(7);           // über die Nummer schon sicher
+    const ohneNr = { ...mm, nummern: [] };
+    const b = beinaheTreffer(ohneNr, [u(8, '2026-12-01', -1870, 'Holzmanufaktur Rottweil GmbH')], new Set(), HEUTE);
+    expect(b?.u.id).toBe(8);
+    expect(b?.merkmale).toEqual(['Name', 'Betrag (fast)', 'Datum']);
+  });
+  test('nur zwei Merkmale, abgelehnt oder zwei Kandidaten: kein Vorschlag', async () => {
+    const { beinaheTreffer } = await import('../zahlungsabgleich.js');
+    const mm = m([[500, '2026-11-20']], ['muster']);
+    expect(beinaheTreffer(mm, [u(1, '2026-11-25', -500, 'Anderer')], new Set(), HEUTE)).toBeNull();            // Betrag + Datum
+    expect(beinaheTreffer(mm, [u(1, '2026-11-25', -490, 'Muster')], new Set(), HEUTE, new Set([1]))).toBeNull();  // abgelehnt
+    expect(beinaheTreffer(mm, [u(1, '2026-11-25', -490, 'Muster'), u(2, '2026-11-26', -495, 'Muster')], new Set(), HEUTE)).toBeNull();
+    expect(beinaheTreffer(mm, [u(1, '2026-11-25', -700, 'Muster')], new Set(), HEUTE)).toBeNull();             // > 10 % daneben
+  });
+});

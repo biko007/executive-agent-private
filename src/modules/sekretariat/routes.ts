@@ -33,7 +33,7 @@ import { chronik, chronikMarkdown } from './chronik.js';
 import { abschlussSetzen } from './abschluss.js';
 import { autoBuchungen, rueckgaengig } from './belegautomatik.js';
 import { zahlungsliste } from './zahlungslauf.js';
-import { bewegungenOhneVorgang, bewegungZuordnen } from './bewegungen.js';
+import { bewegungenOhneVorgang, bewegungZuordnen, vorschlagEntscheiden } from './bewegungen.js';
 import { privatausgaben, regelSetzen } from './privatausgaben.js';
 import { originalAnsicht, originalDatei } from './original.js';
 import { delegieren, DELEGATION_SCHLUESSEL } from './delegation.js';
@@ -204,6 +204,14 @@ export function registerSekretariatHttpRoutes(api: any) {
         if (dgm) {
           const body = await leseKoerper(req);
           json(res, 200, await delegieren(dgm[1], { an: body?.an ?? null, benachrichtigen: !!body?.benachrichtigen }, actor, u.zustand));
+          return true;
+        }
+        /* Baustein 3 (Owner 13.12.2026): „Zahlung gefunden? ja/nein“ zum Beinahe-Treffer eines Vorgangs. */
+        const zvm = pfad.match(new RegExp(`^/api/sekretariat/vorgaenge/${SCHLUESSEL}/zahlungsvorschlag$`));
+        if (zvm) {
+          const body = await leseKoerper(req);
+          if (typeof body?.ja !== 'boolean') { json(res, 400, { error: 'JA_FEHLT', message: '„ja“ muss true oder false sein' }); return true; }
+          json(res, 200, await vorschlagEntscheiden(u.zustand, zvm[1], body.ja, actor));
           return true;
         }
         /* Punkt 2: Bewegung einem Vorgang zuordnen oder ausdrücklich „ohne Vorgang“ (mit Grund). */

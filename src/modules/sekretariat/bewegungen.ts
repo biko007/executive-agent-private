@@ -18,6 +18,9 @@ import path from 'node:path';
 import { query } from '../../shared/db/index.js';
 import { log as auditLog } from '../../shared/audit/index.js';
 import { aendereVorgang, schreibeAbbild } from './speicher.js';
+import { anwenden, schrittOhneKi, zahlungText, merkmaleVon, norm, type ElementAuszug, type Zahlung } from './zahlungsabgleich.js';
+import { schlussGrund, schlussText } from './schlussregel.js';
+import type { Vorgang } from './lauf.js';
 
 export const SCHWELLE_EUR = 100;
 export const FENSTER_TAGE = 30;
@@ -63,9 +66,12 @@ export function leseMarken(zustand: string): Record<string, OhneVorgangMarke> {
   try { return JSON.parse(fs.readFileSync(markenDatei(zustand), 'utf-8')); } catch { return {}; }
 }
 
+/** Vermutung zur Bewegung (Owner 13.12.2026, Baustein 4): Beinahe-Treffer eines Vorgangs oder nur der Name passt. */
+export interface Vermutung { vorgang: string; kurz: string | null; merkmale: string[]; art: 'vorschlag' | 'name' }
+
 export interface BewegungsListe {
   stand: string; schwelle: number; tage: number;
-  offen: (Bewegung & { tageAlt: number })[];
+  offen: (Bewegung & { tageAlt: number; vermutung?: Vermutung })[];
   zaehler: Record<Einordnung, number>;
   summeOffen: number;
 }
@@ -114,8 +120,53 @@ export async function bewegungenOhneVorgang(zustand: string, jetzt = new Date())
     zaehler[e]++;
     if (e === 'offen') offen.push({ ...b, ibanGegen: b.ibanGegen ? `…${b.ibanGegen.slice(-4)}` : '', tageAlt: Math.round((jetzt.getTime() - new Date(`${datum}T12:00:00Z`).getTime()) / 86400000) });
   }
+  /* Rückwärtsprüfung (Baustein 4): Zu jeder offenen Bewegung der passende Vorgang, falls erkennbar —
+     zuerst ein Beinahe-Treffer des Abgleichs (≥ 3 Merkmale), sonst ein eindeutiger Namenstreffer. */
+  const vermutungen = await vermutungenZu(offen);
+  for (const b of offen) { const x = vermutungen.get(b.id); if (x) b.vermutung = x; }
   return { stand: jetzt.toISOString(), schwelle: SCHWELLE_EUR, tage: FENSTER_TAGE, offen, zaehler,
     summeOffen: Math.round(offen.reduce((a, b) => a + b.betrag, 0) * 100) / 100 };
+}
+
+/** Vermutungen für offene Bewegungen: Beinahe-Treffer am Vorgang, sonst genau ein offener Vorgang mit passendem Namen. */
+export async function vermutungenZu(offen: Array<{ id: number; betrag: number; gegenueber: string; zweck: string }>): Promise<Map<number, Vermutung>> {
+  const aus = new Map<number, Vermutung>();
+  if (!offen.length) return aus;
+  const { rows } = await query<{ daten: Vorgang }>(`SELECT daten FROM sek_vorgaenge WHERE status IN ('offen','wartet','freigegeben','ruhend') AND NOT (daten ? 'zahlung')`);
+  for (const { daten: v } of rows) {
+    const zv = v.zahlungVorschlag;
+    if (zv) aus.set(zv.umsatz, { vorgang: v.kennung, kurz: v.kurz ?? null, merkmale: zv.merkmale, art: 'vorschlag' });
+  }
+  const { rows: el } = await query<ElementAuszug>(
+    `SELECT daten->>'vorgang' AS vorgang, daten->>'datum' AS datum, daten->>'von' AS von, daten->'bewertung'->'fakten'->'betraege' AS betraege
+       FROM sek_elemente WHERE daten->>'vorgang' = ANY($1)`, [rows.map((r) => r.daten.kennung)]);
+  const worte = rows.map(({ daten: v }) => ({ v, m: merkmaleVon(v, el.filter((e) => e.vorgang === v.kennung)) }));
+  for (const b of offen) {
+    if (aus.has(b.id)) continue;
+    const text = norm(`${b.gegenueber} ${b.zweck}`);
+    const passend = worte.filter(({ m }) => (m.richtung === 'ein') === (b.betrag > 0) && m.worte.some((w) => w.length >= 5 && text.includes(w)));
+    if (passend.length === 1) aus.set(b.id, { vorgang: passend[0].v.kennung, kurz: passend[0].v.kurz ?? null, merkmale: ['Name'], art: 'name' });
+  }
+  return aus;
+}
+
+/**
+ * Owner-Entscheidung zu einem Beinahe-Treffer (Baustein 3): ja → zuordnen wie „Bewegung zuordnen“, nein → nie wieder
+ * vorschlagen. Kein Vermerk bei „nein“ — der Verlauf soll nicht mit Prüfnotizen volllaufen (Owner 13.12.2026).
+ */
+export async function vorschlagEntscheiden(zustand: string, vorgang: string, ja: boolean, actor: string, jetzt = new Date()) {
+  const { rows } = await query<{ daten: Vorgang }>(`SELECT daten FROM sek_vorgaenge WHERE id = $1 OR kurz = $1`, [vorgang]);
+  const v = rows[0]?.daten;
+  if (!v) throw new BewegungFehler(404, 'VORGANG_UNBEKANNT', 'Vorgang unbekannt');
+  const zv = v.zahlungVorschlag;
+  if (!zv) throw new BewegungFehler(409, 'KEIN_VORSCHLAG', 'Zu diesem Vorgang liegt kein Zahlungsvorschlag vor');
+  if (ja) return bewegungZuordnen(zustand, zv.umsatz, { vorgang: v.kennung }, actor, jetzt);
+  await aendereVorgang(zustand, v.kennung, (x) => {
+    x.zahlungAbgelehnt = [...new Set([...(x.zahlungAbgelehnt ?? []), zv.umsatz])].slice(-50);
+    delete x.zahlungVorschlag;
+  });
+  await auditLog({ actor, module: 'sekretariat', action: 'zahlungsvorschlag.abgelehnt', entityType: 'vorgang', entityId: v.kennung, after: { umsatz: zv.umsatz }, source: 'dashboard' });
+  return { ok: true, abgelehnt: zv.umsatz };
 }
 
 export class BewegungFehler extends Error { constructor(public status: number, public code: string, msg: string) { super(msg); } }
@@ -135,11 +186,15 @@ export async function bewegungZuordnen(zustand: string, id: number, eingabe: { v
     if (!v[0]) throw new BewegungFehler(404, 'VORGANG_UNBEKANNT', 'Vorgang unbekannt');
     const r = rows[0];
     const zahlung = { umsatz: id, datum: new Date(r.booking_date).toISOString().slice(0, 10), betrag: Number(r.amount), gegenueber: r.g, konto: r.konto ?? 'Konto', gesehen: zeit };
-    let schonBelegt = false;
-    await aendereVorgang(zustand, v[0].id, (x) => { if (x.zahlung) { schonBelegt = true; return false; } x.zahlung = zahlung; x.aktualisiert = zeit; });
-    if (schonBelegt) throw new BewegungFehler(409, 'ZAHLUNG_VORHANDEN', 'Der Vorgang hat schon eine Zahlung');
-    await query(`INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ($1,'vermerk','dashboard',$2,$3,$4::jsonb,$5)`,
-      [v[0].id, actor, `Bewegung zugeordnet: ${zahlung.datum} ${zahlung.betrag.toFixed(2).replace('.', ',')} € ${r.g}`.slice(0, 900), JSON.stringify({ umsatz: id }), zeit]);
+    const { rows: vd } = await query<{ daten: Vorgang }>(`SELECT daten FROM sek_vorgaenge WHERE id = $1`, [v[0].id]);
+    const vorher = vd[0].daten;
+    if (vorher.zahlung) throw new BewegungFehler(409, 'ZAHLUNG_VORHANDEN', 'Der Vorgang hat schon eine Zahlung');
+    /* Wie ein Treffer des Abgleichs (Owner 13.12.2026): Schritt ohne Zahlungssätze; stehen Zahlung und Buchung,
+       schließt die feste Schlussregel den Vorgang sofort. Ein Vermerk, nicht zwei. */
+    const mit = { ...vorher, zahlung } as Vorgang;
+    const grund = schlussGrund(mit);
+    await anwenden(zustand, vorher, grund ? schlussText(mit) : schrittOhneKi(vorher, zahlung as Zahlung), !!grund,
+      `Zahlung zugeordnet (${actor}): ${zahlungText(zahlung as Zahlung)}`, (x) => { x.zahlung = zahlung; delete x.zahlungVorschlag; }, zeit);
     await schreibeAbbild(zustand);
     await auditLog({ actor, module: 'sekretariat', action: 'bewegung.vorgang', entityType: 'banking_transaction', entityId: String(id), after: { vorgang: v[0].id }, source: 'dashboard' });
     return { ok: true, vorgang: v[0].id };

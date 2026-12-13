@@ -25,8 +25,9 @@ import { maskiere as maskiereIban } from '../mail-register/relevanz.js';
 import { gesundheitImText } from './element.js';
 import { anwenden, neuerSchritt, schrittNachBuchungOhneKi, tatsachenVon } from './zahlungsabgleich.js';
 import type { Vorgang } from './lauf.js';
+import { bewegungenOhneVorgang } from './bewegungen.js';
 
-export type Regel = 'doppel' | 'objekt' | 'schritt' | 'liegt' | 'titel' | 'fremd';
+export type Regel = 'doppel' | 'objekt' | 'schritt' | 'liegt' | 'titel' | 'fremd' | 'zahlung';
 export interface Befund { vorgang: string; kurz: string | null; titel: string; regel: Regel; text: string; korrigiert: boolean }
 
 /** Was die Prüfung von einem Beleg braucht. */
@@ -182,6 +183,21 @@ export async function aktenpruefung(o: PruefOptionen): Promise<{ geprueft: numbe
     const lb = liegtBrach(v, heute); if (lb) befunde.push(lb);
   }
 
+  /* Rückwärtsprüfung (Owner 13.12.2026, Baustein 4): von den Bankumsätzen aus. Eine Bewegung ohne Vorgang, deren
+     Gegenüber in genau einem offenen Vorgang steht (oder dort als Beinahe-Treffer wartet), wird dort gemeldet —
+     zugeordnet wird nichts, das entscheidet der Owner („Zahlung gefunden? ja/nein“ bzw. Bewegungsliste). */
+  try {
+    const bew = await bewegungenOhneVorgang(o.zustand, jetzt);
+    for (const b of bew.offen) {
+      if (!b.vermutung) continue;
+      const v = vorgaenge.find((x) => x.kennung === b.vermutung!.vorgang);
+      if (!v) continue;
+      const betrag = Math.abs(b.betrag).toFixed(2).replace('.', ',');
+      befunde.push({ vorgang: v.kennung, kurz: v.kurz ?? null, titel: v.titel, regel: 'zahlung', korrigiert: false,
+        text: `Bankumsatz ohne Vorgang passt wohl hierher: ${b.datum.split('-').reverse().join('.')} ${b.betrag < 0 ? '−' : '+'}${betrag} € ${b.gegenueber.slice(0, 60)} (${b.konto}; passt: ${b.vermutung.merkmale.join(', ')}). Bitte im Dashboard bestätigen oder ablehnen.` });
+    }
+  } catch (e: any) { log(`[aktenpruefung] Rückwärtsprüfung: ${String(e?.message ?? e).slice(0, 160)}`); }
+
   let korrigiert = 0, kosten = 0;
   if (o.ki) {
     for (const v of vorgaenge) {
@@ -255,7 +271,7 @@ export function pruefReport(r: { geprueft: number; befunde: Befund[]; korrigiert
   const offen = r.befunde.filter((b) => !b.korrigiert);
   if (!r.befunde.length) return null;
   const NAMEN: Record<Regel, string> = { doppel: 'Mögliche Doppelvorgänge', objekt: 'Objekt im Titel ≠ Objektfeld',
-    schritt: 'Nächster Schritt widerspricht Tatsachen', liegt: 'Liegengeblieben', titel: 'Titel', fremd: 'Beleg im falschen Vorgang' };
+    schritt: 'Nächster Schritt widerspricht Tatsachen', liegt: 'Liegengeblieben', titel: 'Titel', fremd: 'Beleg im falschen Vorgang', zahlung: 'Bankumsatz ohne Vorgang (Rückwärtsprüfung)' };
   const zeilen: string[] = [];
   for (const regel of Object.keys(NAMEN) as Regel[]) {
     const l = r.befunde.filter((b) => b.regel === regel);
