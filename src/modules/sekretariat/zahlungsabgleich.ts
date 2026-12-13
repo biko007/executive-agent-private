@@ -61,6 +61,21 @@ export function unterscheidendeWorte(v: Pick<Vorgang, 'kurz' | 'titel'>, absende
   return [...new Set(roh.map(norm).filter((w) => w.length >= 5 && /^[a-z]+$/.test(w) && !ALLGEMEIN.has(w)))];
 }
 
+/**
+ * Zusätzliche Merkmale aus dem geprüften Zahlungsplan (zahlungslauf.ts), rein und getestet (Owner 13.12.2026: ista 256,53 €
+ * und Mieter-Guthaben 499,41 € am Sonntag überwiesen, aber nicht zugeordnet — „ista“ war kein Suchwort, der Betrag stand
+ * nur im Schritt). Nur bei sicherem Plan für eine eigene Zahlung: Empfänger-Wörter ab 4 Zeichen und der Betrag, der dort
+ * wörtlich belegt ist (pruefePlan).
+ */
+const PLAN_FUELL = new Set(['herr', 'frau', 'und', 'gmbh', 'co', 'kg', 'mbh', 'firma', 'stadt']);
+export function planMerkmale(v: Pick<Vorgang, 'zahlungsplan' | 'erstellt'>): { worte: string[]; betrag: number | null; datum: string } {
+  const p = v.zahlungsplan;
+  const datum = String(v.erstellt ?? '').slice(0, 10);
+  if (!p || !p.sicher || (p.art !== 'ueberweisen' && p.art !== 'lastschrift')) return { worte: [], betrag: null, datum };
+  const worte = [...new Set(norm(p.empfaenger ?? '').split(/[^a-z]+/).filter((w) => w.length >= 4 && !ALLGEMEIN.has(w) && !PLAN_FUELL.has(w)))];
+  return { worte, betrag: typeof p.betrag === 'number' && p.betrag > 0 ? p.betrag : null, datum };
+}
+
 /** Beträge aus dem nächsten Schritt („4.860,00 €“, „50,00 €“). */
 export function betraegeAusText(t: string): number[] {
   return [...String(t ?? '').matchAll(/(\d{1,3}(?:\.\d{3})*,\d{2})\s*(?:€|EUR)/g)].map((m) => Number(m[1].replace(/\./g, '').replace(',', '.')));
@@ -320,9 +335,12 @@ export async function zahlungsabgleich(o: AbgleichOptionen): Promise<{ geprueft:
     geprueft++;
     const eigene = elemente.filter((e) => e.vorgang === v.kennung);
     const betraege = belegBetraege(v, eigene);
+    /* Geprüfter Zahlungsplan: Empfänger als Suchwort, belegter Betrag als weiterer Kandidat (Owner 13.12.2026). */
+    const plan = planMerkmale(v);
+    if (plan.betrag != null && plan.datum && !betraege.has(cent(plan.betrag))) betraege.set(cent(plan.betrag), { frueh: plan.datum, spaet: plan.datum });
     const m: Merkmale = {
       kennung: v.kennung, betraege, richtung: erwarteteRichtung(`${v.titel} ${v.kurz ?? ''} ${v.naechsterSchritt} ${v.kurzfassung ?? ''}`),
-      worte: unterscheidendeWorte(v, eigene.map((e) => e.von ?? '')),
+      worte: [...new Set([...unterscheidendeWorte(v, eigene.map((e) => e.von ?? '')), ...plan.worte])],
       ibanEnden: [...String(v.naechsterSchritt ?? '').matchAll(/DE\d{2}\s?…\s?(\d{4})/g)].map((x) => x[1]),
     };
     const u = findeZahlung(m, umsaetze, vergeben, heute);

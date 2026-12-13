@@ -104,3 +104,23 @@ test('offene Zahlung wird nicht gestrichen, solange kein Umsatz da ist (Befund i
   expect(zahlungBleibtOffen(v, ['Zahlung gesehen: Abgang 256,53 € …'], ki)).toBeNull();
   expect(zahlungBleibtOffen({ naechsterSchritt: 'Beleg buchen.', kurzfassung: '' }, [], ki)).toBeNull();
 });
+
+describe('Merkmale aus dem Zahlungsplan (Owner 13.12.2026)', () => {
+  const { planMerkmale } = require('../zahlungsabgleich.js');
+  const plan = (x: any) => ({ hash: 'h', art: 'ueberweisen', betrag: 256.53, empfaenger: 'ista SE', faellig: '2026-12-09', konto: null, zweck: null, sicher: true, gelesen: '', quelle: 'ki', ...x });
+  test('sicherer Plan: Empfänger ab 4 Zeichen als Suchwort, belegter Betrag', () => {
+    expect(planMerkmale({ zahlungsplan: plan({}), erstellt: '2026-11-11T12:00:00Z' })).toEqual({ worte: ['ista'], betrag: 256.53, datum: '2026-11-11' });
+    expect(planMerkmale({ zahlungsplan: plan({ empfaenger: 'Julia Herr / Miguel Angel Santarcieri', betrag: 499.41 }), erstellt: '2026-11-30T11:00:00Z' }).worte)
+      .toEqual(['julia', 'miguel', 'angel', 'santarcieri']);
+  });
+  test('unsicher, Erstattung oder ohne Plan: nichts', () => {
+    expect(planMerkmale({ zahlungsplan: plan({ sicher: false }), erstellt: '2026-11-11' })).toEqual({ worte: [], betrag: null, datum: '2026-11-11' });
+    expect(planMerkmale({ zahlungsplan: plan({ art: 'erstattung' }), erstellt: '2026-11-11' }).betrag).toBeNull();
+    expect(planMerkmale({ erstellt: '2026-11-11' }).worte).toEqual([]);
+  });
+  test('mit Plan-Merkmalen findet findeZahlung die Sonntagsüberweisung (Buchungstag Montag)', () => {
+    const pm = planMerkmale({ zahlungsplan: plan({}), erstellt: '2026-11-11T12:00:00Z' });
+    const mm = m([[256.53, pm.datum]], pm.worte);
+    expect(findeZahlung(mm, [u(9, '2026-12-14', -256.53, 'ista SE', 'Rechnungsnummer 046725651')], new Set(), '2026-12-13')?.id).toBe(9);
+  });
+});
