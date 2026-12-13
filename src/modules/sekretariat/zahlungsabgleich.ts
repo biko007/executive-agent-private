@@ -204,7 +204,9 @@ export function beinaheTreffer(m: Merkmale, umsaetze: Umsatz[], vergeben: Set<nu
     if (!naechster && !m.nummern?.length) continue;
     const merkmale: string[] = [];
     const text = norm(`${u.gegenueber} ${u.text}`);
-    if (m.worte.some((w) => text.includes(w)) || (u.ibanEnde && m.ibanEnden.includes(u.ibanEnde))) merkmale.push('Name');
+    /* Nur ein unterscheidendes Wort (≥ 6 Zeichen) zählt als Name: Live-Befund 13.12.2026 „Hotel Stadt Tuttlingen“
+       ↔ „Fairmont Hotels“ hing allein an „hotel“. */
+    if (m.worte.some((w) => w.length >= 6 && text.includes(w)) || (u.ibanEnde && m.ibanEnden.includes(u.ibanEnde))) merkmale.push('Name');
     const nr = nummerNorm(`${u.text} ${u.gegenueber}`);
     if (m.nummern?.some((n) => nr.includes(n))) merkmale.push('Rechnungsnummer');
     if (naechster && naechster.ab <= Math.max(2, naechster.b * 0.02)) merkmale.push(naechster.ab === 0 ? 'Betrag' : 'Betrag (fast)');

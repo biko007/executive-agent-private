@@ -167,10 +167,12 @@ describe('Beinahe-Treffer (Owner 13.12.2026, Baustein 3)', () => {
   });
   test('nur zwei Merkmale, abgelehnt oder zwei Kandidaten: kein Vorschlag', async () => {
     const { beinaheTreffer } = await import('../zahlungsabgleich.js');
-    const mm = m([[500, '2026-11-20']], ['muster']);
+    const mm = m([[500, '2026-11-20']], ['musterfirma']);
     expect(beinaheTreffer(mm, [u(1, '2026-11-25', -500, 'Anderer')], new Set(), HEUTE)).toBeNull();            // Betrag + Datum
-    expect(beinaheTreffer(mm, [u(1, '2026-11-25', -490, 'Muster')], new Set(), HEUTE, new Set([1]))).toBeNull();  // abgelehnt
-    expect(beinaheTreffer(mm, [u(1, '2026-11-25', -490, 'Muster'), u(2, '2026-11-26', -495, 'Muster')], new Set(), HEUTE)).toBeNull();
-    expect(beinaheTreffer(mm, [u(1, '2026-11-25', -700, 'Muster')], new Set(), HEUTE)).toBeNull();             // > 10 % daneben
+    expect(beinaheTreffer(mm, [u(1, '2026-11-25', -490, 'Musterfirma')], new Set(), HEUTE, new Set([1]))).toBeNull();  // abgelehnt
+    expect(beinaheTreffer(mm, [u(1, '2026-11-25', -490, 'Musterfirma'), u(2, '2026-11-26', -495, 'Musterfirma')], new Set(), HEUTE)).toBeNull();
+    expect(beinaheTreffer(mm, [u(1, '2026-11-25', -700, 'Musterfirma')], new Set(), HEUTE)).toBeNull();             // > 10 % daneben
+    const hotel = m([[1251, '2026-11-10']], ['hotel', 'tuttlingen']);                                          // Live-Befund Fairmont
+    expect(beinaheTreffer(hotel, [u(1, '2026-11-17', -1269.29, 'Fairmont Hotels')], new Set(), HEUTE)).toBeNull();
   });
 });
