@@ -69,7 +69,7 @@ export type {
 
 /* Telegram-Diät (Owner-Freigabe 29.11.2026 22:05) */
 export {
-  DIAET_DATEI, ZOMBIE_MAX, leseDiaet, schreibeDiaet, zombieAuswahl, handelnGezeigt, zaehleGezeigt,
+  DIAET_DATEI, ZOMBIE_MAX, STAFFEL_MONTAG_WOCHEN, leseDiaet, schreibeDiaet, zombieAuswahl, handelnGezeigt, zaehleGezeigt,
   ruhendeListe, zuordnungNeu, zuordnungGezeigtNeu, morgenVon, diaetVorhanden, grundstandDiaet,
 } from './diaet.js';
 export type { DiaetStand, HandelnZaehler, MorgenStand } from './diaet.js';

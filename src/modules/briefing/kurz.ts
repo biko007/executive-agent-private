@@ -169,6 +169,8 @@ export interface MorgenKurzDaten {
   zuordnung: ZuordnungZaehler;
   /** Zahl ruhender „Jetzt handeln"-Punkte (gezeigt ≥ 3×), nur Zähler mit Link */
   ruhend?: number;
+  /** Umbau Stufe 5: Wochenzähler des ältesten ruhenden Punkts */
+  ruhendWochen?: number;
   /** fertige Zeilen, nur bei Handlungsbedarf */
   banking: string[];
   /** fertige Zeile, nur bei aktivem Alert */
@@ -272,6 +274,8 @@ export function handelnFaellig(fristen: HandelnFrist[]): { faellig: HandelnFrist
 export interface HandelnOptionen {
   /** Zahl ruhender Punkte → eine Zeile „💤 n ruhend →" */
   ruhend?: number;
+  /** Umbau Stufe 5 (Wochenzähler): ältester ruhender Punkt seit so vielen Wochen */
+  ruhendWochen?: number;
   /** Diese Schlüssel nicht zeigen (abends: schon morgens gezeigt) */
   ohne?: Set<string>;
   /** NK-Zählerzeile zeigen (Standard ja) */
@@ -294,7 +298,7 @@ export function handelnAbschnitt(fristen: HandelnFrist[], ausfall: string[], o: 
     const ueber = nk.filter(f => f.tage < 0).length;
     zeilen.push(`🏠 NK: ${nk.length} offen${ueber ? ` (${ueber} überfällig)` : ''} → ${FRISTEN_URL}`);
   }
-  if (o.ruhend) zeilen.push(`💤 ${o.ruhend} ruhend → ${FRISTEN_URL}`);
+  if (o.ruhend) zeilen.push(`💤 ${o.ruhend} ruhend${o.ruhendWochen ? `, ältester seit ${o.ruhendWochen} Woche${o.ruhendWochen === 1 ? '' : 'n'}` : ''} → ${FRISTEN_URL}`);
   if (ausfall.length) zeilen.push(ausfallZeile(ausfall.join(', ')));
   if (!zeilen.length) return [];
   return ['', `${RUBRIK}${o.titel ?? '⚡ Jetzt handeln'}`, ...zeilen];
@@ -382,7 +386,7 @@ export function morgenKurzZeilen(d: MorgenKurzDaten): string[] {
     : `morgen: ${d.termineMorgen === 0 ? 'keine Termine' : `${d.termineMorgen} Termin${d.termineMorgen === 1 ? '' : 'e'}`}`;
   zeilen.push(...tagAbschnitt('📆 Heute', d.termineHeute, d.etappenHeute, morgen));
 
-  zeilen.push(...handelnAbschnitt(d.fristen, d.fristAusfall, { ruhend: d.ruhend }));
+  zeilen.push(...handelnAbschnitt(d.fristen, d.fristAusfall, { ruhend: d.ruhend, ruhendWochen: d.ruhendWochen }));
 
   const z = zuordnungKurz(d.zuordnung);
 

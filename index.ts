@@ -2393,7 +2393,8 @@ export default function (api: any) {
       try { return diaetVorhanden() ? leseDiaet() : grundstandDiaet(fristenAlle, now); }
       catch { return { handeln: {}, zuordnungGezeigt: [], morgen: null } as DiaetStand; }
     })();
-    const { aktiv, ruhend } = zombieAuswahl(fristenAlle, diaet);
+    /* Umbau Stufe 5: Staffel – montags morgens kommen ruhende Punkte wieder einzeln (diaet.ts). */
+    const { aktiv, ruhend, wochen: ruhendWochen } = zombieAuswahl(fristenAlle, diaet, { jetzt: now, morgen: true });
     const vorbriefing = leseVorbriefing();
     const fragenKurz = (vorbriefing?.fragen ?? []).map(f => f.kurz);
     /* Snow Monitor (30.11.2026): an Berichtstagen eine Zeile, wenn das Snow Briefing
@@ -2438,6 +2439,7 @@ export default function (api: any) {
       etappenHeute: kurzEtappen(kurzTag),
       fristen: aktiv,
       ruhend: ruhend.length,
+      ruhendWochen,
       fristAusfall: kf.ausfall,
       zuordnung: { stand: vorbriefing, neu: vorbriefing ? zuordnungNeu(fragenKurz, diaet) : null, offen: (() => { try { return leseOffeneZuordnungen(); } catch { return null; } })(),
         faellig: (() => { try { return leseFaelligeEntscheidungen(); } catch { return null; } })() },

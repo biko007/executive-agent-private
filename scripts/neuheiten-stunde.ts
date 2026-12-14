@@ -20,10 +20,9 @@
  *
  * Keine relevante Neuheit in der Stunde: kein Report, keine Meldung, nur Journal.
  */
-import { ruhendePruefen } from '../src/modules/sekretariat/ruhen.js';
-import { wartendePruefen, lastschriftenWarten } from '../src/modules/sekretariat/warten.js';
-import { zurueckgestellteNachholen } from '../src/modules/sekretariat/zurueckgestellt.js';
+import { lastschriftenWarten } from '../src/modules/sekretariat/warten.js';
 import { ohneAusgang, ausgangAbschnitt, AUSGANG_MARKE } from '../src/modules/sekretariat/altbestand.js';
+import { termineFaelligPruefen, terminDringend, type TerminMerker } from '../src/modules/sekretariat/termine.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -381,6 +380,8 @@ const SEK_ZUSTAND = path.join(PERSONAL, 'sekretariat');
 const DRINGEND_MERKER = path.join(SEK_ZUSTAND, 'dringend-gemeldet.json');
 /** Dringend-Zeilen, deren Zustellung scheiterte — gehen im nächsten Lauf mit. */
 const DRINGEND_AUSSTEHEND = path.join(SEK_ZUSTAND, 'dringend-ausstehend.json');
+/** Umbau Stufe 5: Merker der Terminüberwachung (`<kennung>#<termin>#bald|ueberfaellig`). */
+const TERMIN_MERKER = path.join(SEK_ZUSTAND, 'termin-dringend-gemeldet.json');
 const SEK_EINSTELLUNGEN = path.join(SEK_ZUSTAND, 'einstellungen.json');
 const sekNachlauf = argv.includes('--sekretariat-nachlauf');
 /** Nur den Nachlauf-Report aus dem Speicher neu schreiben — ohne Erfassen, ohne KI. */
@@ -857,22 +858,15 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
         const sr = await schlussAbgleich({ zustand: SEK_ZUSTAND, jetzt, log });
         if (sr.erledigt.length) log(`sekretariat-schluss: ${sr.erledigt.length} Vorgang/Vorgänge nach fester Regel erledigt`);
       } catch (e: any) { warn(`neuheiten: Zahlungsabgleich nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }
-      /* Punkt 1 (Owner 10.12.2026): Ruhende Vorgänge gegen neue Umsätze und neue Post prüfen; Wiedervorlage → offen.
-         Nach Belegautomatik und Zahlungsabgleich, damit deren neue Daten schon stehen. */
+      /* Umbau Stufe 5: EIN Terminprüfer — Ruhen-Wiedervorlage/Bedingung, Wartet-Termin/Eingang, zurückgestellte
+         Weckungen (Owner < 24 h), in dieser Reihenfolge; nach Belegautomatik und Zahlungsabgleich, damit deren neue
+         Daten schon stehen. Ein Fehler hält den Lauf nicht an. */
       try {
-        const rp = await ruhendePruefen({ zustand: SEK_ZUSTAND, jetzt, log });
-        if (rp.geweckt.length) log(`sekretariat-ruhend: ${rp.geweckt.length} von ${rp.geprueft} ruhenden Vorgängen wieder offen`);
-      } catch (e: any) { warn(`neuheiten: Prüfung ruhender Vorgänge nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }
-      /* „wartet“ mit Termin (Owner 11.12.2026): eingetroffen → Ergebnis prüfen; Termin erreicht → überfällig, Jetzt handeln. */
-      try {
-        const wp = await wartendePruefen({ zustand: SEK_ZUSTAND, jetzt, log });
-        if (wp.geweckt.length) log(`sekretariat-wartet: ${wp.geweckt.length} von ${wp.geprueft} wartenden Vorgängen wieder offen`);
-      } catch (e: any) { warn(`neuheiten: Prüfung wartender Vorgänge nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }
-      /* Umbau Stufe 2: Weckungen, die der Vorrang (Owner < 24 h) zurückgestellt hat, nach Ablauf nachholen. */
-      try {
-        const zn = await zurueckgestellteNachholen({ zustand: SEK_ZUSTAND, jetzt, log });
-        if (zn.nachgeholt.length || zn.verworfen.length) log(`sekretariat-nachholen: ${zn.nachgeholt.length} nachgeholt, ${zn.verworfen.length} verworfen (Owner entschied), ${zn.offen} noch gesperrt`);
-      } catch (e: any) { warn(`neuheiten: Nachholen zurückgestellter Weckungen nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }
+        const tp = await termineFaelligPruefen({ zustand: SEK_ZUSTAND, jetzt, log });
+        if (tp.ruhend.geweckt.length) log(`sekretariat-ruhend: ${tp.ruhend.geweckt.length} von ${tp.ruhend.geprueft} ruhenden Vorgängen wieder offen`);
+        if (tp.wartet.geweckt.length) log(`sekretariat-wartet: ${tp.wartet.geweckt.length} von ${tp.wartet.geprueft} wartenden Vorgängen wieder offen`);
+        if (tp.nachgeholt || tp.verworfen) log(`sekretariat-nachholen: ${tp.nachgeholt} nachgeholt, ${tp.verworfen} verworfen (Owner entschied), ${tp.gesperrt} noch gesperrt`);
+      } catch (e: any) { warn(`neuheiten: Terminprüfung nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }
       /* Zahlungslauf (Owner 09.12.2026): Zahlungsangabe je Vorgang neu lesen, wenn sich der Schritt geändert hat —
          nach dem Zahlungsabgleich, damit Bezahltes schon heraus ist. Höchstens 30 KI-Aufrufe je Lauf. */
       try {
@@ -987,7 +981,13 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
   /* Nicht zugestellte Meldungen des Vorlaufs kommen im nächsten Lauf wieder mit (Review 29.11.2026):
      dringendAuswahl sieht nur die Vorgänge DIESES Laufs. */
   const ausstehend = vb ? [] : (ladeJsonSicher<{ zeilen?: string[] }>(DRINGEND_AUSSTEHEND).zeilen ?? []);
-  const dringend = [...new Set([...ausstehend, ...auswahl.zeilen.map(ohneMieter)])];
+  /* Umbau Stufe 5: Fristen aus der EINEN Terminliste über alle offenen/wartenden Vorgänge — auch überfällige und
+     KI-Fristen von Vorgängen, die dieser Lauf nicht berührt hat. Je Vorgang/Termin/Phase genau einmal. */
+  const terminMerkerAlt = ladeJsonSicher<TerminMerker>(TERMIN_MERKER) as TerminMerker;
+  const td = vb ? { zeilen: [] as string[], merker: terminMerkerAlt, gemeldet: [] as string[] }
+    : terminDringend({ vorgaenge: stand.vorgaenge, jetzt, merker: terminMerkerAlt,
+      schonGemeldet: (k, t) => auswahl.merker[k]?.frist === t });
+  const dringend = [...new Set([...ausstehend, ...auswahl.zeilen.map(ohneMieter), ...td.zeilen.map(ohneMieter)])];
   let zugestellt = !dringend.length;
   if (dringend.length) {
     await fetch('http://127.0.0.1:18789/api/internal/notify', {
@@ -1002,6 +1002,7 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
      Zeilen in DRINGEND_AUSSTEHEND und gehen im nächsten Lauf mit. */
   if (!probe && !vb) {
     schreibeJsonAtomar(DRINGEND_MERKER, auswahl.merker);
+    schreibeJsonAtomar(TERMIN_MERKER, td.merker);
     if (zugestellt) { if (ausstehend.length) schreibeJsonAtomar(DRINGEND_AUSSTEHEND, { zeilen: [] }); }
     else schreibeJsonAtomar(DRINGEND_AUSSTEHEND, { zeilen: dringend, seit: new Date().toISOString() });
   }

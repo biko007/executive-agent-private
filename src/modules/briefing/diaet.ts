@@ -7,7 +7,7 @@
  * und dieselben Zuordnungsfragen. Damit sich nichts wiederholt, merkt sich
  * das Briefing, was es schon gezeigt hat:
  *
- *  - ZOMBIES RUHEN: Ein „Jetzt handeln"-Punkt erscheint höchstens dreimal
+ *  - ZOMBIES RUHEN (seit 14.12.2026 mit Staffel, siehe zombieAuswahl): Ein „Jetzt handeln"-Punkt erscheint dreimal
  *    (= 3 Briefings), danach ist er „ruhend": Telegram zeigt nur den Zähler
  *    „💤 n ruhend →", das Dashboard (Reiter Heute) die Liste. Er wird wieder
  *    aktiv bei neuer Frist (anderer Termin) oder Statusänderung/Owner-
@@ -88,17 +88,40 @@ function zaehlerGilt(e: HandelnZaehler | undefined, f: HandelnFrist): e is Hande
   return !!e && e.termin === f.termin && e.stand === standVon(f);
 }
 
+/**
+ * Eskalationsstaffel (Umbau Stufe 5, Owner-Freigabe 14.12.2026 17:40; Plan: „Ungelöste Pflichten verstummen nicht“):
+ * Nach ZOMBIE_MAX Briefings ruht ein Punkt nicht mehr dauerhaft, sondern
+ *   1. täglich: die ersten ZOMBIE_MAX Briefings (wie bisher),
+ *   2. montags: im Montags-Morgenbriefing wieder einzeln, STAFFEL_MONTAG_WOCHEN Wochen lang ab Ruhebeginn,
+ *   3. Wochenzähler: danach nur in der Zeile „💤 n ruhend, ältester seit W Wochen →“ — bis er erledigt ist.
+ * Wochentag Berlin (die Briefings kommen zur Ortszeit; Abweichung auf Reisen höchstens ein Tag, Arbeitsannahme).
+ */
+export const STAFFEL_MONTAG_WOCHEN = 4;
+
+function istMontagBerlin(jetzt: Date): boolean {
+  return new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Berlin', weekday: 'short' }).format(jetzt) === 'Mon';
+}
+
 /** Trennt ruhende Punkte ab. NK-Fristen und alles außerhalb von „Jetzt handeln" bleiben unberührt. */
-export function zombieAuswahl(fristen: HandelnFrist[], stand: DiaetStand): { aktiv: HandelnFrist[]; ruhend: HandelnFrist[] } {
+export function zombieAuswahl(fristen: HandelnFrist[], stand: DiaetStand, o: { jetzt?: Date; morgen?: boolean } = {}):
+  { aktiv: HandelnFrist[]; ruhend: HandelnFrist[]; wochen: number } {
   const ruhend: HandelnFrist[] = [];
   const faellig = new Set(handelnFaellig(fristen).faellig);
+  const jetzt = o.jetzt ?? new Date();
+  const montag = !!o.morgen && istMontagBerlin(jetzt);
+  let wochen = 0;
   const aktiv = fristen.filter((f) => {
     if (!faellig.has(f)) return true;
     const e = stand.handeln[handelnSchluessel(f)];
-    if (zaehlerGilt(e, f) && e.anzahl >= ZOMBIE_MAX) { ruhend.push(f); return false; }
+    if (zaehlerGilt(e, f) && e.anzahl >= ZOMBIE_MAX) {
+      const seitW = Math.floor((jetzt.getTime() - Date.parse(e.ruhendSeit ?? e.zuletzt)) / (7 * 86_400_000));
+      if (montag && seitW < STAFFEL_MONTAG_WOCHEN) return true;   // Stufe 2 der Staffel
+      wochen = Math.max(wochen, seitW);
+      ruhend.push(f); return false;
+    }
     return true;
   });
-  return { aktiv, ruhend };
+  return { aktiv, ruhend, wochen };
 }
 
 /** Die Punkte, die `handelnAbschnitt` einzeln zeigt (höchstens HANDELN_ZEILEN_MAX). */

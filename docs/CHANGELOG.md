@@ -4,6 +4,12 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 14.12.2026 — Umbau Stufe 5: eine Terminüberwachung, Staffel, Dringend mit Überfälligem
+
+- `sekretariat/termine.ts` (`terminliste`, `termineFaelligPruefen`, `terminDringend`), im Stundenlauf statt drei Einzelaufrufen; Dringend über alle offenen/wartenden Vorgänge inkl. überfälliger KI-Fristen.
+- `briefing/diaet.ts`: Staffel täglich → montags (4 Wochen) → Wochenzähler; `kurz.ts` Zähler mit Wochen.
+- Test `sekretariat/__tests__/termine.test.ts`.
+
 ## 14.12.2026 — Umbau Stufe 4 (ohne Migration): Ausgang für jeden Zustand
 
 - `altbestand.ts` (`ohneAusgang`, `wendeEntscheidungAn`, `ausgangAbschnitt`), `scripts/altbestand-anwenden.ts` (trocken/--anwenden), tägliche Prüfung in der Aktenprüfung (scharf nach Entscheidung).
