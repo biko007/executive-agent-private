@@ -593,7 +593,7 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
        über den Vorschlag f in „Kenntnis“. Der frühere Abschluss bleibt in `wiedereroeffnet` sichtbar. */
     /* Eigene Antwort erkannt (gesendet.ts) und jetzt meldet sich die Gegenseite: wieder offen. */
     if (v.status === 'wartet' && v.eigeneAntwort && b.relevant && e.datum >= v.eigeneAntwort.zeit) {
-      v.status = 'offen'; delete v.eigeneAntwort; delete v.wartetAuf;
+      v.status = 'offen'; delete v.eigeneAntwort; delete v.wartetAuf; delete v.warten;
     }
     /* Eigene Ablage ist keine neue Post (Befund 09.12.2026, N24 Rechnung 2026-0042): cc legte den Beleg in den
        Monatsstapel, das Dokumenten-Register meldete die Datei als neu, der erledigte Vorgang öffnete sich mit

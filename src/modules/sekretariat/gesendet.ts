@@ -150,12 +150,23 @@ export function ordneEigeneZu(s: Stand, mails: EigeneMail[], zeit: string, entwu
       v.eigeneAntwort = { zeit: m.zeit, element: kennung, postfach: m.postfach, vorherSchritt: v.eigeneAntwort?.vorherSchritt ?? v.naechsterSchritt };
       v.status = 'wartet';
       v.wartetAuf = `Antwort auf Ihre Mail vom ${tag} an ${m.an.join(', ') || 'die Gegenseite'}`;
+      /* Stufe 2 (Übergangstabelle): „wartet“ braucht einen Termin. Die Frist, wenn sie noch kommt, sonst 14 Tage nach
+         der eigenen Mail, frühestens morgen. Geweckt wird durch die Antwort (lauf.ts, eigeneAntwort) oder den Termin. */
+      v.warten = { worauf: v.wartetAuf, termin: antwortTermin(m.zeit, v.frist, zeit), seit: m.zeit, betrag: null, worte: [], quelle: 'owner' };
       v.naechsterSchritt = `Sie haben am ${tag} selbst geantwortet (${m.postfach}: „${m.betreff}“). Warten auf Antwort.`;
     }
     v.aktualisiert = zeit;
     raus.push({ vorgang: v.kennung, element: kennung, wartet, zeit: m.zeit, an: m.an, postfach: m.postfach });
   }
   return raus;
+}
+
+/** Termin für „wartet auf Antwort“: künftige Frist, sonst eigene Mail + 14 Tage; frühestens morgen. */
+export function antwortTermin(mailZeit: string, frist: string | null | undefined, jetzt: string): string {
+  const tag = (iso: string, plus: number) => new Date(Date.parse(iso.slice(0, 10) + 'T12:00:00Z') + plus * 86400_000).toISOString().slice(0, 10);
+  const morgen = tag(jetzt, 1);
+  const kandidat = frist && frist.slice(0, 10) >= morgen ? frist.slice(0, 10) : tag(mailZeit, 14);
+  return kandidat < morgen ? morgen : kandidat;
 }
 
 /* ── Ablauf mit eingereichten Zugriffen (testbar ohne Netz) ──────────────── */

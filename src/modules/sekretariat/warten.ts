@@ -141,10 +141,13 @@ export async function wartendePruefen(o: { zustand: string; jetzt?: Date; log?: 
     else if (w.art && plusTage(w.termin, w.nachfristTage ?? 0) <= heute) { grund = `${NICHT_EINGEGANGEN[w.art]} (${w.worauf}, Nachfrist ${w.nachfristTage ?? 0} Tage)`; ueberfaellig = true; }
     else if (!w.art && w.termin <= heute) { grund = `Termin ${w.termin} erreicht: ${w.worauf} ist nicht eingetroffen`; ueberfaellig = true; }
     if (!grund) continue;
+    let abgewiesen = false;
     await aendereVorgang(o.zustand, v.kennung, (x) => {
       if (x.status !== 'wartet' || !x.warten) return false;
       beendeWarten(x, grund!, zeit, ueberfaellig);
-    }, { abbild: false, akteur: ueberfaellig ? 'terminueberwachung' : 'stundenlauf', quelle: 'warten.wecken' });
+    }, { abbild: false, akteur: ueberfaellig ? 'terminueberwachung' : 'stundenlauf', quelle: 'warten.wecken', beiAbweisung: () => { abgewiesen = true; } });
+    /* Stufe 2: Vorrang (Owner < 24 h) — bleibt „wartet“, speicher.ts stellt das Wecken zurück (zurueckgestellt.ts). */
+    if (abgewiesen) { log(`[sekretariat] ${v.kurz ?? v.kennung}: Wecken zurückgestellt (Owner-Vorrang)`); continue; }
     await query(`INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ($1,'statuswechsel','system','zustandsregel',$2,$3::jsonb,$4)`,
       [v.kennung, `Warten beendet: ${grund}`, JSON.stringify({ von: 'wartet', nach: 'offen', worauf: w.worauf, termin: w.termin, ueberfaellig }), zeit]);
     await auditLog({ actor: 'system', module: 'sekretariat', action: 'vorgang.warten-beendet', entityType: 'vorgang', entityId: v.kennung,
@@ -225,14 +228,16 @@ export async function lastschriftenWarten(o: { zustand: string; jetzt?: Date; lo
     gesetzt.push({ kennung: v.kennung, kurz: v.kurz ?? null, worauf: w.worauf, termin: w.termin });
     if (o.trocken) continue;
     const hash = v.zahlungsplan!.hash;
+    let abgewiesen = false;
     const ok = await aendereVorgang(o.zustand, v.kennung, (x) => {
       const neu = lastschriftWarten(x as any, zeit);
       if (!neu) return false;
       setzeWarten(x, neu);
       (x as any).lastschriftWarten = { hash, zeit };
       x.aktualisiert = zeit;
-    }, { abbild: false, akteur: 'stundenlauf', quelle: 'warten.lastschrift' });
-    if (!ok) { gesetzt.pop(); continue; }
+    }, { abbild: false, akteur: 'stundenlauf', quelle: 'warten.lastschrift', beiAbweisung: () => { abgewiesen = true; } });
+    /* Stufe 2: Vorrang (Owner < 24 h) — bleibt offen; der nächste Stundenlauf versucht es nach Ablauf der Sperre erneut. */
+    if (!ok || abgewiesen) { gesetzt.pop(); continue; }
     /* Nichts freizugeben, solange gewartet wird (wie „wartet“ im Dashboard, akte.ts). */
     await query(`UPDATE sek_schritte SET status = 'erloschen', updated_at = now() WHERE vorgang = $1 AND status = 'offen'`, [v.kennung]);
     await query(`INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ($1,'statuswechsel','system','zustandsregel',$2,$3::jsonb,$4)`,

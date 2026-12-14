@@ -11,6 +11,7 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 - Schreiber 14 `anwenden`: verbindlich; abgewiesener Abschluss → Schritt „Abschluss vorgeschlagen“ (Aktenprüfung schließt nicht mehr selbst).
 - Schreiber 9 `rueckmeldung`: alle vier Statuswege über `statusDurchReport` (prüfen → schreiben → protokollieren); Gate akzeptiert `pruefeVorSchreiben` als Prüfung.
 - Schreiber 1–6 `lauf`: verbindlich; neue Post bei freigegebenem Vorgang → `waehrendAuftrag` statt offen; vom Vorrang gesperrtes Wecken → `zurueckgestellt`, nachgeholt durch `zurueckgestellt.ts` im Stundenlauf.
+- Schreiber 10–13: `gesendet` setzt „wartet“ mit Termin (`antwortTermin`); `warten.wecken`, `warten.lastschrift`, `ruhen.wecken` verbindlich, Vermerk/Audit nur bei echtem Wechsel.
 
 ## 14.12.2026 — Sekretariat: eigene Yahoo-Antworten ohne Verlauf erkannt
 

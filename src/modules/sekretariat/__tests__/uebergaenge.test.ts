@@ -233,3 +233,30 @@ describe('Stufe 2 verbindlich: Schreiber 1–6 (Stundenlauf) und Nachholen', () 
     expect((await protokoll('v-0000004b')).map((x: any) => x.modus)).toEqual(['abgewiesen']);
   });
 });
+
+describe('Stufe 2 verbindlich: Schreiber 10–13', () => {
+  test('antwortTermin: künftige Frist, sonst Mail + 14 Tage, frühestens morgen', async () => {
+    const { antwortTermin } = await import('../gesendet.js');
+    expect(antwortTermin('2026-12-10T09:00:00Z', '2026-12-20', '2026-12-14T10:00:00Z')).toBe('2026-12-20');
+    expect(antwortTermin('2026-12-10T09:00:00Z', '2026-12-01', '2026-12-14T10:00:00Z')).toBe('2026-12-24');
+    expect(antwortTermin('2026-11-01T09:00:00Z', null, '2026-12-14T10:00:00Z')).toBe('2026-12-15');
+  });
+  test('warten.wecken, warten.lastschrift, ruhen.wecken, gesendet sind verbindlich', async () => {
+    const { istVerbindlich } = await import('../uebergaenge.js');
+    for (const q of ['gesendet', 'warten.wecken', 'warten.lastschrift', 'ruhen.wecken', 'lauf.nachholen', 'rueckmeldung.report-ok']) expect(istVerbindlich(q)).toBe(true);
+    expect(istVerbindlich('akte.ereignis:erledigt')).toBe(false);
+  });
+  test('ruhen.wecken unter Vorrang: bleibt ruhend, Merker gesetzt', async () => {
+    await sp.schreibeAlles(db as any, { vorgaenge: [...(await sp.ladeStand(u.zustand)).vorgaenge,
+      vorgang('v-0000005a', 'Privat-Ruhend-Vorrang', { status: 'ruhend', ruhen: { bedingung: 'Brief', wiedervorlage: '2026-12-01', seit: '2026-11-01T00:00:00Z' } })], elemente: {} } as any);
+    await db.query(`INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ('v-0000005a','vermerk','dashboard','biko','Ruhen','{}'::jsonb,now())`);
+    let abgewiesen = false;
+    await sp.aendereVorgang(u.zustand, 'v-0000005a', (x) => { x.status = 'offen'; x.geweckt = { zeit: 'z', grund: 'Wiedervorlage 2026-12-01 erreicht', bedingung: 'Brief' }; delete x.ruhen; },
+      { akteur: 'stundenlauf', quelle: 'ruhen.wecken', beiAbweisung: () => { abgewiesen = true; } });
+    expect(abgewiesen).toBe(true);
+    const d = (await db.query(`SELECT status, daten FROM sek_vorgaenge WHERE id = 'v-0000005a'`)).rows[0];
+    expect(d.status).toBe('ruhend');
+    expect(d.daten.ruhen?.bedingung).toBe('Brief');
+    expect(d.daten.zurueckgestellt?.nach).toBe('offen');
+  });
+});

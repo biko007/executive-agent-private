@@ -147,6 +147,10 @@ export const VERBINDLICH: string[] = [
   'zahlungsabgleich.anwenden',   // 14: Zahlungsabgleich, Buchung nachziehen, Schlussregel, Bewegung zuordnen, Aktenprüfung, Kalender
   'rueckmeldung',                // 9: cc-Report (report, wartet, entwurf, report-ok)
   'lauf',                        // 1–6: Stundenlauf (neue Post: anlegen, wecken, wiederöffnen; nachholen)
+  'gesendet',                    // 10: eigene Antwort gesendet → wartet (mit Termin)
+  'warten.wecken',               // 11: Erwartetes eingetroffen / Termin erreicht
+  'warten.lastschrift',          // 12: angekündigte Lastschrift → wartet
+  'ruhen.wecken',                // 13: Bedingung erfüllt / Wiedervorlage
 ];
 export function istVerbindlich(quelle: string): boolean {
   return VERBINDLICH.some((p) => quelle === p || quelle.startsWith(`${p}:`) || quelle.startsWith(`${p}.`));

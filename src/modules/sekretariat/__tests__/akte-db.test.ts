@@ -267,7 +267,10 @@ describe('Eigene Antwort aus Gesendete Elemente (Owner 03.12.2026, Befund DFB)',
     expect(d!.vorgang.status).toBe('wartet');
     expect(d!.schritte.map((x: any) => x.status)).toEqual(['erloschen']);
     expect(d!.zeitleiste.some((z: any) => z.art === 'statuswechsel' && /Eigene Mail erkannt/.test(z.text) && /Freigabe erloschen/.test(z.text))).toBe(true);
-    expect((await akte.liste({ ansicht: 'weitere' })).vorgaenge.map((v) => v.kurz)).toContain('Privat-DFB-F');
+    /* Umbau Stufe 2 (14.12.2026): „wartet“ nach eigener Antwort hat jetzt einen Termin (gesendet.ts antwortTermin) und
+       steht deshalb in der Liste „Wartet“ statt unter „Weitere offen“ (Übergangstabelle: kein Zustand ohne Ausgang). */
+    expect((await akte.liste({ ansicht: 'wartet' })).vorgaenge.map((v) => v.kurz)).toContain('Privat-DFB-F');
+    expect(d!.vorgang.warten?.termin).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect((await akte.liste({ ansicht: 'fuer-sie' })).vorgaenge.map((v) => v.kurz)).not.toContain('Privat-DFB-F');
   });
 });

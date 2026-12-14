@@ -95,7 +95,9 @@ export function bedingungErfuellt(r: RuhenBedingung, umsaetze: NeuerUmsatz[], po
 }
 
 /** Wieder offen mit Hinweis — gemeinsam für Bedingung und Wiedervorlage. */
-async function wecken(zustand: string, v: Vorgang, grund: string, zeit: string) {
+async function wecken(zustand: string, v: Vorgang, grund: string, zeit: string): Promise<boolean> {
+  /* Stufe 2: Weist die Übergangstabelle ab (Vorrang), bleibt der Vorgang ruhend; speicher.ts stellt das Wecken zurück. */
+  let abgewiesen = false;
   await aendereVorgang(zustand, v.kennung, (x) => {
     if (x.status !== 'ruhend') return false;
     x.status = 'offen';
@@ -103,11 +105,13 @@ async function wecken(zustand: string, v: Vorgang, grund: string, zeit: string) 
     delete x.ruhen;
     x.kurzfassung = kurzfassungKuerzen(`Wieder offen – ${grund}. ${x.kurzfassung ?? ''}`);
     x.aktualisiert = zeit;
-  }, { abbild: false, akteur: 'stundenlauf', quelle: 'ruhen.wecken' });
+  }, { abbild: false, akteur: 'stundenlauf', quelle: 'ruhen.wecken', beiAbweisung: () => { abgewiesen = true; } });
+  if (abgewiesen) return false;
   await query(`INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ($1,'statuswechsel','system','zustandsregel',$2,$3::jsonb,$4)`,
     [v.kennung, `Ruhen beendet: ${grund}`, JSON.stringify({ von: 'ruhend', nach: 'offen', bedingung: v.ruhen?.bedingung ?? null }), zeit]);
   await auditLog({ actor: 'system', module: 'sekretariat', action: 'vorgang.geweckt', entityType: 'vorgang', entityId: v.kennung,
     before: { status: 'ruhend' }, after: { status: 'offen', grund }, source: 'zustandsregel' });
+  return true;
 }
 
 /** Neue Umsätze und neue Post seit `aeltester` — einmal laden, dann je Vorgang ab seinem `seit` filtern (auch warten.ts). */
@@ -159,7 +163,7 @@ export async function ruhendePruefen(o: { zustand: string; jetzt?: Date; log?: (
         if (anlass) grund = `Bedingung erfüllt (${r.bedingung}): ${anlass}`;
       }
       if (!grund) continue;
-      await wecken(o.zustand, v, grund, zeit);
+      if (!(await wecken(o.zustand, v, grund, zeit))) { log(`[sekretariat] ${v.kurz ?? v.kennung}: Wecken zurückgestellt (Owner-Vorrang)`); continue; }
       geweckt.push({ kennung: v.kennung, kurz: v.kurz ?? null, grund });
       log(`[sekretariat] ${v.kurz ?? v.kennung} wieder offen: ${grund}`);
     }
