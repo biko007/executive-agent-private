@@ -141,13 +141,14 @@ export const PROTOKOLL_AKTEUR = 'uebergaenge';
  * STUFE 2 = VERBINDLICH, Schreiber für Schreiber (Owner-Freigabe 14.12.2026 17:40 „1. wird programmiert …“).
  * Steht die Quelle eines Schreibers hier, wird ein Wechsel, den die Tabelle nicht erlaubt, ABGEWIESEN:
  * Der Status und seine Begleitfelder bleiben wie vorher, alle übrigen Änderungen des Schreibers gelten.
- * Abgleich: Quelle gleich oder mit „:“ dahinter (akte.ereignis:wartet). Reihenfolge laut Plan 14 → 9 → 1–6 → 10–13 → 7/8 → 15.
+ * Abgleich: Quelle gleich oder mit „:“ bzw. „.“ dahinter (akte.ereignis:wartet, rueckmeldung.report-ok). Reihenfolge laut Plan 14 → 9 → 1–6 → 10–13 → 7/8 → 15.
  */
 export const VERBINDLICH: string[] = [
   'zahlungsabgleich.anwenden',   // 14: Zahlungsabgleich, Buchung nachziehen, Schlussregel, Bewegung zuordnen, Aktenprüfung, Kalender
+  'rueckmeldung',                // 9: cc-Report (report, wartet, entwurf, report-ok)
 ];
 export function istVerbindlich(quelle: string): boolean {
-  return VERBINDLICH.some((p) => quelle === p || quelle.startsWith(`${p}:`));
+  return VERBINDLICH.some((p) => quelle === p || quelle.startsWith(`${p}:`) || quelle.startsWith(`${p}.`));
 }
 
 /** Felder, die zum Status gehören: Bei einer Abweisung bleiben sie wie vorher. */

@@ -2,7 +2,8 @@
  * Gate Umbauplan Stufe 1 (Owner-Freigabe 14.12.2026 „go Umbauplan Stufe 0–2“): Kein Statusschreiber an der
  * Übergangstabelle vorbei. Quelltextprüfung wie bei aus-deploy — läuft in npm test und damit in deploy.sh.
  *
- * 1. Wer `sek_vorgaenge` direkt per SQL ändert, muss in derselben Datei `beobachteUebergang` aufrufen.
+ * 1. Wer `sek_vorgaenge` direkt per SQL ändert, muss in derselben Datei `beobachteUebergang` (Stufe 1) oder die
+ *    verbindliche Prüfung `pruefeVorSchreiben` (Stufe 2, prüft vor dem Schreiben und protokolliert) aufrufen.
  * 2. Jeder Aufruf von `aendereVorgang` / `sichereStand` nennt seinen Akteur — sonst sieht die Beobachtung
  *    nur „unbekannt“ und kann nicht prüfen, wer den Wechsel ausgelöst hat.
  * 3. Das Schaubild im Systemhandbuch ist das aus der Tabelle erzeugte (eine Quelle, kein Abschreiben).
@@ -40,12 +41,12 @@ function aufrufe(text: string, name: string): string[] {
 }
 
 describe('kein Statusschreiber ohne Übergangsbeobachtung', () => {
-  test('direktes UPDATE sek_vorgaenge mit status nur zusammen mit beobachteUebergang', () => {
+  test('direktes UPDATE sek_vorgaenge mit status nur zusammen mit beobachteUebergang oder pruefeVorSchreiben', () => {
     const ohne = quellen.filter((p) => {
       const t = fs.readFileSync(p, 'utf-8');
       /* Kommentare (Rückweg-Hinweise in Skriptköpfen) zählen nicht. */
       const code = t.split('\n').filter((z) => !/^\s*(\*|\/\/)/.test(z)).join('\n');
-      return /UPDATE\s+sek_vorgaenge\s+SET\s+status/i.test(code) && !code.includes('beobachteUebergang(');
+      return /UPDATE\s+sek_vorgaenge\s+SET\s+status/i.test(code) && !code.includes('beobachteUebergang(') && !code.includes('pruefeVorSchreiben(');
     }).map(rel);
     expect(ohne).toEqual([]);
   });

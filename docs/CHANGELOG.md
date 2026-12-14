@@ -9,6 +9,7 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 - **Freigabe:** Owner 14.12.2026 17:40 „1. wird programmiert und wir programmieren bis zum Ziel ohne Unterbrechung!“ (Stufen 2–7 ohne Zwischenhalt).
 - Mechanik: `uebergaenge.ts` `VERBINDLICH`, `pruefeVorSchreiben` (vor dem Schreiben, Protokoll danach), `stelleStatusWiederHer`; `speicher.ts` weist ab, `aendereVorgang` meldet `beiAbweisung`.
 - Schreiber 14 `anwenden`: verbindlich; abgewiesener Abschluss → Schritt „Abschluss vorgeschlagen“ (Aktenprüfung schließt nicht mehr selbst).
+- Schreiber 9 `rueckmeldung`: alle vier Statuswege über `statusDurchReport` (prüfen → schreiben → protokollieren); Gate akzeptiert `pruefeVorSchreiben` als Prüfung.
 
 ## 14.12.2026 — Sekretariat: eigene Yahoo-Antworten ohne Verlauf erkannt
 

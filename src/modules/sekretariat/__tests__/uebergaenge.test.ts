@@ -110,7 +110,7 @@ beforeAll(async () => {
   akte = await import('../akte.js');
   sp = await import('../speicher.js');
   db = await import('../../../shared/db/index.js');
-  await sp.schreibeAlles(db as any, { vorgaenge: [vorgang('v-0000001a', 'Privat-Beobachtet'), vorgang('v-0000001b', 'Privat-Aktenpruefung'), vorgang('v-0000002a', 'Privat-Verbindlich14'), vorgang('v-0000002b', 'Privat-Zahlung14')], elemente: {} } as any);
+  await sp.schreibeAlles(db as any, { vorgaenge: [vorgang('v-0000001a', 'Privat-Beobachtet'), vorgang('v-0000001b', 'Privat-Aktenpruefung'), vorgang('v-0000002a', 'Privat-Verbindlich14'), vorgang('v-0000002b', 'Privat-Zahlung14'), vorgang('v-0000003a', 'Privat-Ruhend9', { status: 'ruhend', ruhen: { bedingung: 'x', wiedervorlage: '2027-01-10' } })], elemente: {} } as any);
 }, 60000);
 afterAll(async () => { delete process.env.SEKRETARIAT_SPEICHER; await db?.closePool?.(); await cleanup?.(); fs.rmSync(wurzel, { recursive: true, force: true }); });
 
@@ -170,5 +170,23 @@ describe('Stufe 2 verbindlich: Schreiber 14 (anwenden)', () => {
     const { rows } = await db.query(`SELECT status FROM sek_vorgaenge WHERE id = 'v-0000002b'`);
     expect(rows[0].status).toBe('erledigt');
     expect((await protokoll('v-0000002b')).map((x: any) => `${x.modus}:${x.erlaubt}`)).toEqual(['verbindlich:true']);
+  });
+});
+
+describe('Stufe 2 verbindlich: Schreiber 9 (cc-Report)', () => {
+  test('Report-ok will ruhend → erledigt: abgewiesen, Status bleibt, Vermerk am Vorgang', async () => {
+    const { statusDurchReport } = await import('../rueckmeldung.js');
+    const c = await db.getClient();
+    try {
+      await c.query('BEGIN');
+      const v = (await c.query(`SELECT daten FROM sek_vorgaenge WHERE id = 'v-0000003a' FOR UPDATE`)).rows[0].daten;
+      v.status = 'erledigt';
+      expect(await statusDurchReport(c as any, 'v-0000003a', v, 'ruhend', 'rueckmeldung.report-ok', '2026-12-14T12:00:00.000Z', null)).toBe(false);
+      await c.query('COMMIT');
+    } finally { c.release(); }
+    expect((await db.query(`SELECT status FROM sek_vorgaenge WHERE id = 'v-0000003a'`)).rows[0].status).toBe('ruhend');
+    expect((await protokoll('v-0000003a')).map((x: any) => x.modus)).toEqual(['abgewiesen']);
+    const t = (await db.query(`SELECT text FROM sek_ereignisse WHERE vorgang = 'v-0000003a' AND akteur = 'sekretariat'`)).rows[0].text;
+    expect(t).toMatch(/cc-Report wollte ruhend → erledigt; nicht übernommen/);
   });
 });
