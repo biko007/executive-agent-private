@@ -21,7 +21,7 @@
  * Keine relevante Neuheit in der Stunde: kein Report, keine Meldung, nur Journal.
  */
 import { ruhendePruefen } from '../src/modules/sekretariat/ruhen.js';
-import { wartendePruefen } from '../src/modules/sekretariat/warten.js';
+import { wartendePruefen, lastschriftenWarten } from '../src/modules/sekretariat/warten.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -856,6 +856,12 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
         const zp = await zahlungsplaeneAktualisieren({ zustand: SEK_ZUSTAND, ki: kiP, jetzt, log });
         if (zp.gelesen) log(`sekretariat-zahlungslauf: ${zp.gelesen} Zahlungsangabe(n) gelesen, ${zp.ki} KI ≈ ${zp.kostenUsd} $`);
       } catch (e: any) { warn(`neuheiten: Zahlungslauf nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }
+      /* Angekündigte Lastschrift/Zahlung (Owner-Freigabe 14.12.2026 „go Lastschrift-Wartelogik“): vor dem Termin nicht
+         vorlegen, sondern „wartet“ — nach dem Zahlungslauf, damit neu gelesene Zahlungsangaben schon zählen. */
+      try {
+        const lw = await lastschriftenWarten({ zustand: SEK_ZUSTAND, jetzt, log });
+        if (lw.gesetzt.length) log(`sekretariat-lastschrift: ${lw.gesetzt.length} Vorgang/Vorgänge wartet bis zur Abbuchung`);
+      } catch (e: any) { warn(`neuheiten: Lastschrift-Warten nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }
       /* Kalender (Owner 09.12.2026): Schritt „Termin im Kalender eintragen“ ist erledigt, wenn der Termin dort steht.
          Kalender juergen.bickel@ nur lesend (calendarView). */
       try {

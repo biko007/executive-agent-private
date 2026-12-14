@@ -112,6 +112,8 @@ export interface Vorgang {
   eigeneAntwort?: { zeit: string; element: string; postfach: string; vorherSchritt: string };
   /** „wartet“ mit Termin (warten.ts, Owner 11.12.2026): worauf, bis wann; fehlt beim alten Bestand „wartet“. */
   warten?: import('./warten.js').WartenBedingung;
+  /** Angekündigte Zahlung einmal je Zahlungsplan auf „wartet“ gesetzt (warten.ts lastschriftenWarten, 14.12.2026). */
+  lastschriftWarten?: { hash: string; zeit: string };
   verweis?: string;
   erstellt: string;
   aktualisiert: string;

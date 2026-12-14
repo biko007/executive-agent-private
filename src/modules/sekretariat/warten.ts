@@ -37,6 +37,10 @@ export interface WartenBedingung {
   quelle: 'owner' | 'cc' | 'bestand';
   /** Kalendereintrag (Häkchen), falls angelegt */
   kalender?: { id: string; angelegt: string };
+  /** Angekündigte Zahlung (Owner-Freigabe 14.12.2026 „go Lastschrift-Wartelogik“): geweckt wird nur durch den
+      Zahlungsabgleich (Umsatz am Vorgang); überfällig erst `nachfristTage` nach dem Termin. */
+  art?: 'lastschrift' | 'zahlung';
+  nachfristTage?: number;
 }
 
 export class WartenFehler extends Error {
@@ -80,12 +84,14 @@ export function beendeWarten(v: Vorgang, grund: string, zeit: string, ueberfaell
   if (ueberfaellig && w) {
     /* Eine Frist am Termintag bringt den Vorgang in „⚡ Jetzt handeln“ (Briefing liest fristen[]). */
     const schon = (v.fristen ?? []).some((f: any) => f.termin === w.termin && !f.erledigt);
-    if (!schon) v.fristen = [...(v.fristen ?? []), { termin: w.termin, was: `Überfällig: ${w.worauf} ist nicht eingetroffen`, angelegt: zeit } as any];
+    const was = w.art ? `${NICHT_EINGEGANGEN[w.art]}: ${w.worauf}` : `Überfällig: ${w.worauf} ist nicht eingetroffen`;
+    if (!schon) v.fristen = [...(v.fristen ?? []), { termin: w.termin, was, angelegt: zeit } as any];
     if (!v.frist || v.frist > w.termin) v.frist = w.termin;
   }
   delete v.warten;
   delete v.wartetAuf;
-  v.kurzfassung = kurzfassungKuerzen(`${ueberfaellig ? 'Überfällig' : 'Eingetroffen'} – ${grund}. ${v.kurzfassung ?? ''}`);
+  const kopf = ueberfaellig ? (w?.art ? NICHT_EINGEGANGEN[w.art] : 'Überfällig') : 'Eingetroffen';
+  v.kurzfassung = kurzfassungKuerzen(`${kopf} – ${grund}. ${v.kurzfassung ?? ''}`);
   v.aktualisiert = zeit;
 }
 
@@ -126,11 +132,14 @@ export async function wartendePruefen(o: { zustand: string; jetzt?: Date; log?: 
        (Probe 11.12.2026). Post, die dem Vorgang zugeordnet wird, weckt ohnehin (lauf.ts). */
     const post = daten.e.map((x) => ({ ...x, von: '' }));
     const umsaetze = richtung ? daten.u.filter((x) => (Number(x.amount) > 0) === (richtung === 'ein')) : daten.u;
-    const anlass = anlassSeit(w, { u: umsaetze, e: post });
+    /* Angekündigte Zahlung: Wecken nur über den Zahlungsabgleich (der setzt Umsatz und Gegenkonto und beendet das
+       Warten, zahlungsabgleich.ts anwenden) — ein bloßer Betragstreffer hier brächte den Vorgang ohne Gegenkonto vor. */
+    const anlass = w.art ? null : anlassSeit(w, { u: umsaetze, e: post });
     let grund: string | null = null;
     let ueberfaellig = false;
     if (anlass) grund = `${anlass} (erwartet: ${w.worauf})`;
-    else if (w.termin <= heute) { grund = `Termin ${w.termin} erreicht: ${w.worauf} ist nicht eingetroffen`; ueberfaellig = true; }
+    else if (w.art && plusTage(w.termin, w.nachfristTage ?? 0) <= heute) { grund = `${NICHT_EINGEGANGEN[w.art]} (${w.worauf}, Nachfrist ${w.nachfristTage ?? 0} Tage)`; ueberfaellig = true; }
+    else if (!w.art && w.termin <= heute) { grund = `Termin ${w.termin} erreicht: ${w.worauf} ist nicht eingetroffen`; ueberfaellig = true; }
     if (!grund) continue;
     await aendereVorgang(o.zustand, v.kennung, (x) => {
       if (x.status !== 'wartet' || !x.warten) return false;
@@ -163,4 +172,75 @@ export function wartetZeile(vorgaenge: Array<Pick<Vorgang, 'status' | 'warten'>>
   const ende = new Date(Date.parse(`${heute}T12:00:00Z`) + 6 * 86_400_000).toISOString().slice(0, 10);
   const woche = w.filter((v) => v.warten!.termin <= ende).length;
   return `⏳ wartet: ${w.length}${woche ? ` (davon ${woche} Termin diese Woche)` : ''} → https://app.bikobickel.de/dashboard/?tab=sekretariat&ansicht=wartet`;
+}
+
+/* ── Angekündigte Lastschrift/Zahlung (Owner-Freigabe 14.12.2026 „go Lastschrift-Wartelogik“) ─────────────────────
+   Anlass: Getränkerechnung Zisch-Frisch (Lastschrift 17.12.) lag als „Wartet auf Ihre Freigabe“ mit der Warnung
+   „Gegenkonto/Quelle fehlt“ vor — der Bankumsatz kann vor dem Lastschrifttermin nicht existieren.
+   Regel: Zahlungsplan Lastschrift (Gläubiger zieht ein) oder Erstattung (Eingang) mit Datum nach heute, kein Umsatz
+   am Vorgang → „wartet“, Termin = Fälligkeit. Der Zahlungsabgleich weckt mit Umsatz und Gegenkonto; ohne Umsatz
+   3 Tage nach dem Termin → offen mit „Lastschrift nicht eingegangen“ / „Zahlung nicht erfolgt“, erst dann gilt die
+   Pflichtdaten-Warnung. Eine eigene Überweisung bleibt Owner-Aufgabe und wartet nie (Owner 13.12.2026). Je
+   Zahlungsplan genau einmal (`lastschriftWarten.hash`): Holt der Owner den Vorgang zurück, bleibt er offen. */
+export const NACHFRIST_TAGE = 3;
+const NICHT_EINGEGANGEN = { lastschrift: 'Lastschrift nicht eingegangen', zahlung: 'Zahlung nicht erfolgt' } as const;
+
+export function plusTage(tag: string, n: number): string {
+  return new Date(Date.parse(`${tag}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+}
+const tagDe = (t: string) => `${t.slice(8, 10)}.${t.slice(5, 7)}.${t.slice(0, 4)}`;
+
+/** Erwartete Zahlung (Erstattung) nur mit nahem Termin: ein Datum Jahre voraus ist eine Antragsfrist, keine Ankündigung
+    (Probe Bestand 14.12.2026: CH-Quellensteuer „fällig 31.12.2029“ = Rückforderungsfrist, der Owner muss entscheiden). */
+export const ERSTATTUNG_HOECHSTENS_TAGE = 45;
+/** Verlangt der Schritt eine Handlung des Owners, wird nicht gewartet. */
+const OWNER_HANDLUNG = /(entscheid|einreich|beantrag|antrag stellen|zurückforder|zurueckforder|widerspruch|einspruch|kündig|kuendig)/i;
+type LastschriftVorgang = Pick<Vorgang, 'status' | 'zahlungsplan' | 'zahlung'> & { naechsterSchritt?: string; lastschriftWarten?: { hash: string; zeit: string } };
+/** Rein: Bedingung für das Warten auf eine angekündigte Zahlung, oder null. */
+export function lastschriftWarten(v: LastschriftVorgang, zeit: string): WartenBedingung | null {
+  const p = v.zahlungsplan;
+  if (v.status !== 'offen' || !p || v.zahlung) return null;
+  if (p.art !== 'lastschrift' && p.art !== 'erstattung') return null;
+  const termin = String(p.faellig ?? '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(termin) || termin <= zeit.slice(0, 10)) return null;
+  if (v.lastschriftWarten?.hash === p.hash) return null;
+  if (p.art === 'erstattung' && termin > plusTage(zeit.slice(0, 10), ERSTATTUNG_HOECHSTENS_TAGE)) return null;
+  if (OWNER_HANDLUNG.test(String(v.naechsterSchritt ?? ''))) return null;
+  const wer = String(p.empfaenger ?? '').trim();
+  const worauf = p.art === 'lastschrift' ? `Lastschrift ${wer || 'Gläubiger'} ${tagDe(termin)}` : `Zahlung fällig ${tagDe(termin)}${wer ? ` (${wer})` : ''}`;
+  return { worauf, termin, seit: zeit, betrag: p.betrag ?? null, worte: worteAus(wer).filter((w) => !WARTEN_FUELL.has(w)), quelle: 'cc',
+    art: p.art === 'lastschrift' ? 'lastschrift' : 'zahlung', nachfristTage: NACHFRIST_TAGE };
+}
+
+/** Stundenlauf (nach dem Zahlungslauf): offene Vorgänge mit angekündigter Zahlung auf „wartet“. `trocken`: nur melden. */
+export async function lastschriftenWarten(o: { zustand: string; jetzt?: Date; log?: (s: string) => void; trocken?: boolean }):
+  Promise<{ gesetzt: { kennung: string; kurz: string | null; worauf: string; termin: string }[] }> {
+  const zeit = (o.jetzt ?? new Date()).toISOString();
+  const { rows } = await query<{ daten: Vorgang & LastschriftVorgang }>(
+    `SELECT daten FROM sek_vorgaenge WHERE status = 'offen' AND daten->'zahlungsplan'->>'art' IN ('lastschrift','erstattung')`);
+  const gesetzt: { kennung: string; kurz: string | null; worauf: string; termin: string }[] = [];
+  for (const { daten: v } of rows) {
+    const w = lastschriftWarten(v, zeit);
+    if (!w) continue;
+    gesetzt.push({ kennung: v.kennung, kurz: v.kurz ?? null, worauf: w.worauf, termin: w.termin });
+    if (o.trocken) continue;
+    const hash = v.zahlungsplan!.hash;
+    const ok = await aendereVorgang(o.zustand, v.kennung, (x) => {
+      const neu = lastschriftWarten(x as any, zeit);
+      if (!neu) return false;
+      setzeWarten(x, neu);
+      (x as any).lastschriftWarten = { hash, zeit };
+      x.aktualisiert = zeit;
+    }, { abbild: false });
+    if (!ok) { gesetzt.pop(); continue; }
+    /* Nichts freizugeben, solange gewartet wird (wie „wartet“ im Dashboard, akte.ts). */
+    await query(`UPDATE sek_schritte SET status = 'erloschen', updated_at = now() WHERE vorgang = $1 AND status = 'offen'`, [v.kennung]);
+    await query(`INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ($1,'statuswechsel','system','zustandsregel',$2,$3::jsonb,$4)`,
+      [v.kennung, `Wartet: ${w.worauf} (Termin ${tagDe(w.termin)}, danach ${NACHFRIST_TAGE} Tage Nachfrist)`, JSON.stringify({ von: 'offen', nach: 'wartet', worauf: w.worauf, termin: w.termin, regel: 'lastschrift' }), zeit]);
+    await auditLog({ actor: 'system', module: 'sekretariat', action: 'vorgang.warten-lastschrift', entityType: 'vorgang', entityId: v.kennung,
+      before: { status: 'offen' }, after: { status: 'wartet', worauf: w.worauf, termin: w.termin }, source: 'zustandsregel' });
+    o.log?.(`[sekretariat] ${v.kurz ?? v.kennung} wartet: ${w.worauf}`);
+  }
+  if (gesetzt.length && !o.trocken) await schreibeAbbild(o.zustand);
+  return { gesetzt };
 }
