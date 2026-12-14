@@ -4,6 +4,14 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 14.12.2026 — Sekretariat: eigene Yahoo-Antworten ohne Verlauf erkannt
+
+- **Befund des Owners:** Antwort aus Yahoo an ads-tec (case 2985, 14.12.2026 16:36) wurde gesehen, aber keinem Vorgang zugeordnet; der Vorgang blieb „freigegeben“.
+  - Ursache: Yahoo entfernt In-Reply-To, References zeigt nur auf die eigene „.ref“-Kennung; der zweite Weg (exakter Betreff eines cc-Entwurfs) greift bei direkter Owner-Antwort nicht.
+- **Freigabe:** Owner am Terminal 14.12.2026 „Freigabe Fix Yahoo-Antworten“.
+- `gesendet.ts`: dritter Weg nur für IMAP-Mails ohne Verlauf — Betreff ohne Re/AW/WG-Präfixe gleich einer eingegangenen Mail, ein Empfänger ist deren Absender, genau ein offener Vorgang. Mails mit Verlauf (M365, IMAP mit In-Reply-To) nie.
+- Tests: zwei Regressionsfälle in `gesendet.test.ts` (ads-tec-Fall mit vier Gegenbeispielen; zwei Vorgänge → nichts).
+
 ## 14.12.2026 — Sekretariat: Objekt = Leistungsort, Vertrag vor KI; Owner-Objektwechsel zieht alles mit
 
 - **Befund des Owners:** Telekom Festnetz (Buchungskonto …0708) stand als „ZZ5 … Zelterweg 5“; der Anschluss ist im abc-raum. Die Owner-Zuordnung abc-raum änderte weder Objektfeld noch Titel, Kurzname, Schritt oder Freigabe.

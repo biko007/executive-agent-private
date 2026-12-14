@@ -44,6 +44,8 @@ export interface EigeneMail {
   zeit: string;
   /** Internet-Message-IDs der übrigen Mails desselben Gesprächs */
   gespraech: string[];
+  /** IMAP-Mail ohne Verweis auf eine andere Mail (Yahoo entfernt In-Reply-To, References zeigt nur auf sich selbst). */
+  ohneVerlauf?: boolean;
 }
 
 export interface Zuordnung { vorgang: string; element: string; wartet: boolean; zeit: string; an: string[]; postfach: string }
@@ -72,6 +74,13 @@ export function antwortetGegenseite(m: Pick<EigeneMail, 'betreff' | 'an'>, einga
 /** Ein cc-Entwurf, dessen Ergebnis noch geprüft wird (Schritt `pruefen`): Betreff aus dem Report-Kopf. */
 export interface OffenerEntwurf { vorgang: string; betreff: string }
 const betreffNorm = (b: string) => String(b || '').replace(/\s+/g, ' ').trim().toLowerCase();
+/** Betreff ohne führende Antwort-/Weiterleitungs-Präfixe: „Re: AW: case 2985: AW: App-Zugang“ → „case 2985: aw: app-zugang“. */
+export function betreffKern(b: string): string {
+  let t = betreffNorm(b);
+  for (let alt = ''; alt !== t;) { alt = t; t = t.replace(/^(re|aw|antw|wg|fw|fwd)\s*:\s*/i, ''); }
+  return t;
+}
+const OFFENE_STATUS = new Set(['offen', 'wartet', 'freigegeben']);
 
 /**
  * Reine Zuordnung im Speicherstand; ändert `s` und liefert, was geschah.
@@ -100,6 +109,24 @@ export function ordneEigeneZu(s: Stand, mails: EigeneMail[], zeit: string, entwu
       const kv = kandidaten.length === 1 ? s.vorgaenge.find((x) => x.kennung === kandidaten[0]) : undefined;
       const von = kv ? kv.elemente.map((k) => s.elemente[k] as ElementStand | undefined).filter((e): e is ElementStand => !!e && e.typ === 'mail' && e.richtung !== 'gesendet').map((e) => e.von) : [];
       if (kv && antwortetGegenseite(m, von)) treffer = kv.kennung;
+    }
+    /* Dritter Weg (Owner 14.12.2026, ads-tec case 2985): eigene Yahoo-Antwort ohne Verlauf und ohne cc-Entwurf.
+       Zugeordnet wird nur, wenn der Betreff ohne Re/AW-Präfixe gleich dem einer eingegangenen Mail ist UND ein
+       Empfänger genau deren Absender ist UND das genau einen offenen Vorgang trifft. Mails mit Verlauf (M365,
+       IMAP mit In-Reply-To) gehen diesen Weg nie: Passt ihr Verlauf zu keinem Vorgang, gehören sie woandershin. */
+    if (!treffer && m.ohneVerlauf && !WEITERLEITUNG.test(m.betreff)) {
+      const kern = betreffKern(m.betreff);
+      const an = new Set(m.an.map((a) => a.toLowerCase()));
+      const kandidaten = new Set<string>();
+      if (kern) {
+        for (const e of Object.values(s.elemente) as ElementStand[]) {
+          if (!e?.vorgang || e.typ !== 'mail' || e.richtung === 'gesendet') continue;
+          if (!an.has(String(e.von ?? '').toLowerCase()) || betreffKern(e.titel) !== kern) continue;
+          const kv = s.vorgaenge.find((x) => x.kennung === e.vorgang);
+          if (kv && OFFENE_STATUS.has(kv.status)) kandidaten.add(kv.kennung);
+        }
+      }
+      if (kandidaten.size === 1) treffer = [...kandidaten][0];
     }
     const v = treffer ? s.vorgaenge.find((x) => x.kennung === treffer) : undefined;
     if (!v) continue;
@@ -168,9 +195,11 @@ export async function eigeneAntworten(d: EigeneAntwortenDeps): Promise<{ gepruef
       const da = s.elemente[k] as ElementStand | undefined;
       if (schon.has(k) || da?.vorgang || da?.richtung) continue;
       /* IMAP liefert das Gespräch selbst (In-Reply-To/References), Graph über die conversationId. */
+      const eigen = norm(m.mailId);
+      const ohneVerlauf = m.gespraech !== undefined && m.gespraech.every((id) => norm(id).replace('.ref@', '@') === eigen);
       const gespraech = (m.gespraech ?? (m.konversation ? await d.holeGespraech(p, m.konversation) : []))
         .filter((id) => norm(id) !== norm(m.mailId));
-      neu.push({ postfach: m.postfach, id: m.id, mailId: m.mailId, betreff: m.betreff, an: m.an, zeit: m.zeit, gespraech });
+      neu.push({ postfach: m.postfach, id: m.id, mailId: m.mailId, betreff: m.betreff, an: m.an, zeit: m.zeit, gespraech, ohneVerlauf });
       geprueft.push(k);
       schon.add(k);
     }

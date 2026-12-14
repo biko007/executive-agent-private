@@ -134,6 +134,46 @@ describe('Eigene Antworten → Vorgang', () => {
     expect(ladeSpeicher(z).vorgaenge[0].status).toBe('offen');
   });
 
+  test('eigene Yahoo-Antwort ohne Verlauf und ohne cc-Entwurf: Betreff-Kern + Absender als Empfänger (ads-tec 14.12.2026)', async () => {
+    const z = tmp();
+    await verarbeite([eingang({ quelle: 'yahoo', titel: 'AW: case 2985: AW: App-Zugang', von: 'k.sulejmani@ads-tec-energy.com', messageId: '<ads-1@x>', threadIds: [] })],
+      deps(z, ki([bew()])));
+    const datei = path.join(z, 'vorgaenge.json');
+    const roh = JSON.parse(fs.readFileSync(datei, 'utf-8'));
+    roh.vorgaenge[0].status = 'freigegeben';
+    fs.writeFileSync(datei, JSON.stringify(roh));
+    const YAHOO = 'jbickel2@yahoo.de';
+    /* Wie in Produktion: kein In-Reply-To, References zeigt nur auf die eigene „.ref“-Kennung. */
+    const mail = (id: string, betreff: string, an: string[], gespraech = [`<${id}.ref@mail.yahoo.com>`]) => ({ postfach: YAHOO, id, mailId: `<${id}@mail.yahoo.com>`,
+      betreff, an, zeit: '2026-12-14T15:36:24Z', konversation: null, gespraech });
+    const r = await eigeneAntworten({ zustand: z, postfaecher: [YAHOO], holeGespraech: async () => [],
+      holeGesendet: async () => [
+        mail('a', 'Re: AW: case 2985: AW: App-Zugang', ['info@ads-tec-energy.com']),            // anderer Empfänger: nein
+        mail('b', 'Re: AW: case 2985: App-Zugang', ['k.sulejmani@ads-tec-energy.com']),         // anderer Betreff-Kern: nein
+        mail('c', 'WG: AW: case 2985: AW: App-Zugang', ['k.sulejmani@ads-tec-energy.com']),     // Weiterleitung: nein
+        mail('d', 'Re: AW: case 2985: AW: App-Zugang', ['k.sulejmani@ads-tec-energy.com'], ['<fremd@x>']),  // hat Verlauf: nein
+        mail('e', 'Re: AW: case 2985: AW: App-Zugang', ['K.Sulejmani@ads-tec-energy.com']),     // ja
+      ] });
+    expect(r.zugeordnet).toHaveLength(1);
+    expect(r.zugeordnet[0]).toMatchObject({ wartet: true, postfach: YAHOO });
+    const v = ladeSpeicher(z).vorgaenge[0];
+    expect(v.status).toBe('wartet');
+    expect(v.naechsterSchritt).toContain('selbst geantwortet');
+  });
+
+  test('Betreff-Kern trifft zwei offene Vorgänge: nichts zugeordnet', async () => {
+    const z = tmp();
+    await verarbeite([eingang({ quelle: 'yahoo', titel: 'AW: Termin', von: 'a@firma.de', messageId: '<t-1@x>', threadIds: [] })], deps(z, ki([bew()])));
+    await verarbeite([eingang({ kennung: 'm-t0000002', quelle: 'yahoo', titel: 'Termin', von: 'a@firma.de', messageId: '<t-2@x>', threadIds: [] })],
+      deps(z, ki([bew({ vorgang: { bestehend: null, titel: 'Anderer Vorgang Termin' } })])));
+    expect(ladeSpeicher(z).vorgaenge).toHaveLength(2);
+    const YAHOO = 'jbickel2@yahoo.de';
+    const r = await eigeneAntworten({ zustand: z, postfaecher: [YAHOO], holeGespraech: async () => [],
+      holeGesendet: async () => [{ postfach: YAHOO, id: 'x', mailId: '<x@mail.yahoo.com>', betreff: 'Re: Termin', an: ['a@firma.de'],
+        zeit: '2026-12-14T15:00:00Z', konversation: null, gespraech: ['<x.ref@mail.yahoo.com>'] }] });
+    expect(r.zugeordnet).toHaveLength(0);
+  });
+
   test('ohne Verlauf-Treffer: nichts zugeordnet (kein Raten über den Betreff)', async () => {
     const z = tmp();
     await verarbeite([eingang()], deps(z, ki([bew()])));
