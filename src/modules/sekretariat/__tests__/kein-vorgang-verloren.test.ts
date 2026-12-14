@@ -13,9 +13,8 @@
  *   B  auffindbar: Ansicht „Alle“ und die Suche finden jeden Status.
  *   C  wieder zu öffnen: Server („aufwecken“ als Owner) und Dashboard-Knopf „Wieder öffnen“.
  *
- * `test.failing` = bekannte Lücke, Befund im Report report-abnahmekriterium-kein-vorgang-verloren-20261214T1135Z
- * (rot zulässig laut Auftrag; so bleibt das Deploy-Gate grün und der Test schlägt an, sobald die Lücke
- * geschlossen ist — dann `test.failing` zu `test` machen). Nichts davon ist gebaut: nur Befund.
+ * Die zwei Lücken aus report-abnahmekriterium-kein-vorgang-verloren-20261214T1135Z (Knopf fehlte bei abgelegt und
+ * wartet ohne Termin) sind seit 14.12.2026 geschlossen (Owner 12:28 „Ja“); die `test.failing` sind normale Tests.
  */
 import { describe, expect, test, beforeAll, afterAll } from 'bun:test';
 import fs from 'node:fs';
@@ -145,18 +144,16 @@ describe('C — vom Owner wieder zu öffnen', () => {
       expect(JSON.stringify(d!.zeitleiste)).toContain(`Notiz zu ${f.kurz}`);
     }
   });
-  test('Dashboard: Knopf „Wieder öffnen“ bei erledigt, automatisch geschlossen, ruhend und wartet mit Termin', () => {
+  /* Lücken 1 und 2 geschlossen (Owner 14.12.2026 12:28 „Ja“): auch abgelegt und wartet ohne Termin (Altbestand). */
+  test('Dashboard: Knopf „Wieder öffnen“ bei jedem geschlossenen Status — auch abgelegt und wartet ohne Termin', () => {
     const zeigt = knopfWiederOeffnen();
-    for (const f of FAELLE.filter((x) => geschlossen(x.status) && !['abgelegt'].includes(x.status) && x.kurz !== 'MG24-Verloren-AltWartet')) {
+    for (const f of FAELLE.filter((x) => geschlossen(x.status))) {
       expect(zeigt({ status: f.status, ...f.extra }), f.kurz).toBe(true);
     }
-  });
-  /* Lücke 1: Für „abgelegt“ zeigt die Detailansicht keinen Knopf — der Server könnte es (Tabelle abgelegt → offen, Owner). */
-  test.failing('LÜCKE: Dashboard zeigt „Wieder öffnen“ auch bei abgelegt', () => {
-    expect(knopfWiederOeffnen()({ status: 'abgelegt' })).toBe(true);
-  });
-  /* Lücke 2: Altbestand „wartet“ ohne Termin (vor 11.12.2026) — kein Knopf, nur „Erledigt“/„Wartet…“/„Ruhen lassen“. */
-  test.failing('LÜCKE: Dashboard zeigt „Wieder öffnen“ auch bei wartet ohne Termin (Altbestand)', () => {
-    expect(knopfWiederOeffnen()({ status: 'wartet' })).toBe(true);
+    expect(zeigt({ status: 'abgelegt' })).toBe(true);
+    expect(zeigt({ status: 'wartet' })).toBe(true);
+    /* Offen und freigegeben haben nichts zu öffnen. */
+    expect(zeigt({ status: 'offen' })).toBe(false);
+    expect(zeigt({ status: 'freigegeben' })).toBe(false);
   });
 });
