@@ -148,7 +148,7 @@ export const SCHEMA_TEXT = `{
   "relevant": true | false,
   "begruendung": "ein Satz, warum relevant oder nicht",
   "objekt": "Kürzel aus der Objektliste (z. B. MG24) | \\"privat\\" | null",
-  "vorgang": { "bestehend": "v-xxxxxxxx aus der Liste offener Vorgänge | null", "titel": "<Objekt> <Thema>, kurz; <Objekt> ist genau der Wert aus \"objekt\" — eine Rechnungs- oder Lieferadresse macht kein Objekt (Handy, Abos, private Versicherungen des Owners sind privat, auch mit Adresse Zelterweg 5; Festnetz/Internet am Zelterweg 5 gehört zu ZZ5)", "kurz": "nur bei neuem Vorgang: <Objekt>-<Thema>-<Gegenüber>, ohne Umlaute/Leerzeichen, max. 40 Zeichen, z. B. S28-Zaehlerstand-SWT, Privat-Abo-DAZN, Anker-51854-Klimek; keine Mieternamen (Wohnung W1 …) | null" },
+  "vorgang": { "bestehend": "v-xxxxxxxx aus der Liste offener Vorgänge | null", "titel": "<Objekt> <Thema>, kurz; <Objekt> ist genau der Wert aus \"objekt\" — Objekt ist die Anschluss-, Liefer- oder Verbrauchsstelle (Leistungsort) — die Rechnungs- oder Postanschrift (z. B. Zelterweg 5) bestimmt nie das Objekt (Handy, Abos, private Versicherungen des Owners sind privat, auch mit Adresse Zelterweg 5; Festnetz, Internet, Strom nach Anschluss- bzw. Lieferstelle)", "kurz": "nur bei neuem Vorgang: <Objekt>-<Thema>-<Gegenüber>, ohne Umlaute/Leerzeichen, max. 40 Zeichen, z. B. S28-Zaehlerstand-SWT, Privat-Abo-DAZN, Anker-51854-Klimek; keine Mieternamen (Wohnung W1 …) | null" },
   "art": "${ARTEN.join(' | ')}",
   "fakten": {
     "betraege": [ { "betrag": 123.45, "bezeichnung": "…" } ],

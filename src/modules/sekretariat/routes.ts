@@ -28,6 +28,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { ANSICHTEN, AkteFehler, liste, detail, ereignis, vorschau, freigeben, ablehnen, standardUmgebung, type Ansicht } from './akte.js';
 import { aktiverSpeicher } from './speicher.js';
 import { aktualisieren, laufStatus } from './aktualisieren.js';
+import { objektNachziehen } from './einzelpruefung.js';
 import { BezugFehler, bezugListe, bezugZuordnen, bezugEntfernen, bezugUmbenennen, bezugZusammenfuehren } from './bezug.js';
 import { chronik, chronikMarkdown } from './chronik.js';
 import { abschlussSetzen } from './abschluss.js';
@@ -172,6 +173,8 @@ export function registerSekretariatHttpRoutes(api: any) {
         if (vbm) {
           const body = await leseKoerper(req);
           const r = vbm[2] ? await bezugEntfernen(vbm[1], String(body?.bezug ?? ''), actor) : await bezugZuordnen(vbm[1], body ?? {}, actor);
+          /* Owner 14.12.2026 „a und b“ (b): Objektbezug geändert → Objektfeld, Titel, Kurzname mitziehen, Einzelprüfung. */
+          await objektNachziehen(u.zustand, vbm[1], actor);
           await auditLog({ actor, module: 'sekretariat', action: vbm[2] ? 'bezug.entfernen' : 'bezug.zuordnen', entityType: 'vorgang', entityId: vbm[1],
             after: { bezug: (r as any).bezug ?? body?.bezug ?? null }, source: 'dashboard' });
           json(res, 200, r);

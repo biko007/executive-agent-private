@@ -15,6 +15,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { ladeVertragsObjekte, vertragImText, vorgangZumVertrag, kurzMerkmal, type VertragObjekt } from './vertrag-objekt.js';
 import { query } from '../../shared/db/index.js';
 import { log as auditLog } from '../../shared/audit/index.js';
 import { aendereVorgang, schreibeAbbild } from './speicher.js';
@@ -92,7 +93,7 @@ export function leseMarken(zustand: string): Record<string, OhneVorgangMarke> {
 }
 
 /** Vermutung zur Bewegung (Owner 13.12.2026, Baustein 4): Beinahe-Treffer eines Vorgangs oder nur der Name passt. */
-export interface Vermutung { vorgang: string; kurz: string | null; merkmale: string[]; art: 'vorschlag' | 'name' }
+export interface Vermutung { vorgang: string; kurz: string | null; merkmale: string[]; art: 'vorschlag' | 'vertrag' | 'name'; objekt?: string }
 
 export interface BewegungsListe {
   stand: string; schwelle: number; tage: number;
@@ -166,6 +167,16 @@ export async function vermutungenZu(offen: Array<{ id: number; betrag: number; g
     `SELECT daten->>'vorgang' AS vorgang, daten->>'datum' AS datum, daten->>'von' AS von, daten->'bewertung'->'fakten'->'betraege' AS betraege
        FROM sek_elemente WHERE daten->>'vorgang' = ANY($1)`, [rows.map((r) => r.daten.kennung)]);
   const worte = rows.map(({ daten: v }) => ({ v, m: merkmaleVon(v, el.filter((e) => e.vorgang === v.kennung)) }));
+  /* Vertrag vor Name (Owner 14.12.2026 „a und b“, Punkt a3): Vertrags-/Kundennummer im Verwendungszweck → Vorgang dieses
+     Vertrags (offen, gleiches Objekt). „Telekom“ allein passt auf Festnetz und Handy; „Vertragskonto …0708“ nur auf einen. */
+  const vertraege = await ladeVertragsObjekte().catch(() => [] as VertragObjekt[]);
+  for (const b of offen) {
+    if (aus.has(b.id) || !vertraege.length) continue;
+    const vt = vertragImText(`${b.gegenueber} ${b.zweck}`, vertraege);
+    const kennung = vt ? vorgangZumVertrag(vt.vertrag) : null;
+    const v = kennung ? rows.find((r) => r.daten.kennung === kennung)?.daten : null;
+    if (vt && v) aus.set(b.id, { vorgang: v.kennung, kurz: v.kurz ?? null, merkmale: [`Vertrag ${kurzMerkmal(vt.merkmal)}`], art: 'vertrag', objekt: vt.vertrag.objekt });
+  }
   for (const b of offen) {
     if (aus.has(b.id)) continue;
     const text = norm(`${b.gegenueber} ${b.zweck}`);
@@ -180,7 +191,7 @@ export async function vermutungenZu(offen: Array<{ id: number; betrag: number; g
  * vorschlagen. Kein Vermerk bei „nein“ — der Verlauf soll nicht mit Prüfnotizen volllaufen (Owner 13.12.2026).
  */
 export async function vorschlagEntscheiden(zustand: string, vorgang: string, ja: boolean, actor: string, jetzt = new Date()) {
-  const { rows } = await query<{ daten: Vorgang }>(`SELECT daten FROM sek_vorgaenge WHERE id = $1 OR kurz = $1`, [vorgang]);
+  const { rows } = await query<{ daten: Vorgang }>(`SELECT daten FROM sek_vorgaenge WHERE id = $1 OR kurz = $1 OR daten->'kurzFrueher' ? $1 ORDER BY (id = $1 OR kurz = $1) DESC LIMIT 1`, [vorgang]);
   const v = rows[0]?.daten;
   if (!v) throw new BewegungFehler(404, 'VORGANG_UNBEKANNT', 'Vorgang unbekannt');
   const zv = v.zahlungVorschlag;
@@ -207,7 +218,7 @@ export async function bewegungZuordnen(zustand: string, id: number, eingabe: { v
   if (!rows[0]) throw new BewegungFehler(404, 'BEWEGUNG_UNBEKANNT', 'Bewegung unbekannt');
   const zeit = jetzt.toISOString();
   if (eingabe.vorgang) {
-    const { rows: v } = await query<{ id: string }>(`SELECT id FROM sek_vorgaenge WHERE id = $1 OR kurz = $1`, [String(eingabe.vorgang).trim()]);
+    const { rows: v } = await query<{ id: string }>(`SELECT id FROM sek_vorgaenge WHERE id = $1 OR kurz = $1 OR daten->'kurzFrueher' ? $1 ORDER BY (id = $1 OR kurz = $1) DESC LIMIT 1`, [String(eingabe.vorgang).trim()]);
     if (!v[0]) throw new BewegungFehler(404, 'VORGANG_UNBEKANNT', 'Vorgang unbekannt');
     const r = rows[0];
     const zahlung = { umsatz: id, datum: new Date(r.booking_date).toISOString().slice(0, 10), betrag: Number(r.amount), gegenueber: r.g, konto: r.konto ?? 'Konto', gesehen: zeit };

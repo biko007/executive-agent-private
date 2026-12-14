@@ -151,6 +151,8 @@ export function loeseFreigabe(text: string, vorgaenge: MitKurz[]): FreigabeErgeb
     return ohne.split(/[\s,;]+/).map((w) => w.replace(/^[„"'(]+|[“"'.):]+$/g, '')).filter(Boolean);
   });
   const nachKurz = new Map<string, MitKurz>();
+  /* Frühere Kurznamen (Objektwechsel, einzelpruefung.ts) zuerst, damit ein aktueller Kurzname sie überschreibt. */
+  for (const v of vorgaenge) for (const k of (v as { kurzFrueher?: string[] }).kurzFrueher ?? []) nachKurz.set(vergleichsSchluessel(k), v);
   for (const v of vorgaenge) if (v.kurz) nachKurz.set(vergleichsSchluessel(v.kurz), v);
   const ergebnis: FreigabeErgebnis = { treffer: [], unbekannt: [] };
   const gesehen = new Set<string>();

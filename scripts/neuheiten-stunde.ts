@@ -62,7 +62,9 @@ import { anthropicBildLeser } from '../src/modules/sekretariat/belegdaten.js';
 import { bankOrdnerLauf } from '../src/modules/banking/quellen.js';
 import { paypalAbgleich } from '../src/modules/banking/paypal-abgleich.js';
 import { berichtsDateien } from '../src/modules/sekretariat/eigene-artefakte.js';
+import { ladeVertragsObjekte } from '../src/modules/sekretariat/vertrag-objekt.js';
 import { aktenpruefung, pruefReport } from '../src/modules/sekretariat/aktenpruefung.js';
+import { einzelpruefungenAusfuehren } from '../src/modules/sekretariat/einzelpruefung.js';
 import { fremdbuchungenAbgleichen, termineAbgleichen } from '../src/modules/sekretariat/rueckkanaele.js';
 import { graphKalenderApi, graphZugangAusEnv } from '../src/modules/reise-import/kalender-graph.js';
 import { stammAbgleich, bezuegeAbgleichen } from '../src/modules/sekretariat/bezug.js';
@@ -658,6 +660,18 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
     log('Nachlauf-Report aus dem Speicher neu geschrieben');
     return 0;
   }
+  /* Einzelprüfung (Owner 14.12.2026 „a und b“, Punkt b): Owner hat Objekt geändert oder kommentiert → Titel und Schritt
+     neu, bevor neue Post kommt. Am Ende noch einmal (Merker, die während des Laufs entstanden). */
+  const einzeln = async (wann: string) => {
+    if (probe) return;
+    try {
+      const kiAn = sekEinstellungen().modus === 'ki' && env('ANTHROPIC_API_KEY');
+      const r = await einzelpruefungenAusfuehren({ zustand: SEK_ZUSTAND, jetzt, log,
+        ki: kiAn ? anthropicClient(env('ANTHROPIC_API_KEY')) : undefined, schrittKi: kiAn ? anthropicClient(env('ANTHROPIC_API_KEY')) : undefined });
+      if (r.geprueft) log(`sekretariat-einzelpruefung (${wann}): ${r.geprueft} Vorgang/Vorgänge ≈ ${r.kostenUsd.toFixed(3)} $`);
+    } catch (e: any) { warn(`neuheiten: Einzelprüfung nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }
+  };
+  await einzeln('Anfang');
 
   // 1 Erfassen: Mails (juergen.bickel@, Yahoo), data@, Dokumente
   const mail = await mailLauf({ zustand: MAIL_ZUSTAND, regeln, env, probe: nachlaufModus, nachlauf: nachlaufModus, jetzt,
@@ -734,6 +748,9 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
       eigeneAblagen: ladeEigeneAblagen(DOK_ZUSTAND),
       /* Punkt 5 (Owner 10.12.2026): Dateinamen aus cc-Reports = eigene Artefakte. */
       berichtsDateien: berichtsDateien(SPEC, jetzt),
+      /* Vertrag vor KI (Owner 14.12.2026 „a und b“): Leistungsort statt Postanschrift. Fehler → wie bisher nur KI. */
+      vertraege: await ladeVertragsObjekte(query as any).catch((err: any) => { log(`vertraege: ${String(err?.message ?? err).slice(0, 120)}`); return []; }),
+      vermerk: async (vorgang, text) => { await query(`INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten) VALUES ($1,'vermerk','system','sekretariat',$2,'{"regel":"vertrag-objekt"}'::jsonb)`, [vorgang, text]); },
       ...(vb ? { kostenDeckelUsd: VORBRIEFING_DECKEL_USD } : {}),
       bankVersicherer: /@([a-z0-9.-]*\.)?(ksk-tut\.de|vbsdn\.de|volksbank[a-z-]*\.de|vr-?bank[a-z-]*\.de|dzprivatbank\.com|comdirect\.de|revolut\.com|ubs\.com|gothaer\.(de|info)|allianz\.de|alte-leipziger\.de|standardlife\.de|ruv\.de|helvetia\.(de|ch)|pantaenius\.(de|com)|vohrer\.de|swisslife\.de|nuernberger\.de|debeka\.de|ergo\.de|axa\.de|hdi\.de)$/i,
     });
@@ -895,6 +912,7 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
           }
         }
       } catch (e: any) { warn(`neuheiten: Aktenprüfung nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }
+      await einzeln('Ende');
       if (sekEinstellungen().modus === 'ki' && env('ANTHROPIC_API_KEY')) {
         try {
           const ab = await erzeugeAbschluesse({ ki: anthropicClient(env('ANTHROPIC_API_KEY')), zustand: SEK_ZUSTAND, jetzt, log });

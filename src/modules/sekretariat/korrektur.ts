@@ -74,7 +74,9 @@ export function wendeAn(vorgaenge: Array<Record<string, any>>, k: Korrektur, zei
   /* Vorgang per Kennung oder Kurzbezeichnung (tolerant wie die Freigabe). */
   const ziel = k.aenderung.vorgang;
   const v = vorgaenge.find((x) => x.kennung === ziel)
-    ?? vorgaenge.find((x) => x.kurz && vergleichsSchluessel(x.kurz) === vergleichsSchluessel(ziel));
+    ?? vorgaenge.find((x) => x.kurz && vergleichsSchluessel(x.kurz) === vergleichsSchluessel(ziel))
+    /* Früherer Kurzname nach Objektwechsel (einzelpruefung.ts) bleibt Suchalias. */
+    ?? vorgaenge.find((x) => (x.kurzFrueher ?? []).some((k: string) => vergleichsSchluessel(k) === vergleichsSchluessel(ziel)));
   if (!v) return false;
   const { vorgang: _v, ...felder } = k.aenderung;
   if (felder.kurz !== undefined) {

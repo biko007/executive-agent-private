@@ -101,7 +101,7 @@ export async function erzeugeAbschluesse(o: { ki: KiClient; zustand: string; gre
 export async function abschlussSetzen(schluessel: string, text: string, akteur: string, zustand: string) {
   const t = String(text ?? '').trim().slice(0, 2000);
   if (!t) throw Object.assign(new Error('Text fehlt'), { status: 400, code: 'TEXT_FEHLT' });
-  const { rows } = await query<{ id: string }>('SELECT id FROM sek_vorgaenge WHERE id = $1 OR kurz = $1', [schluessel]);
+  const { rows } = await query<{ id: string }>(`SELECT id FROM sek_vorgaenge WHERE id = $1 OR kurz = $1 OR daten->'kurzFrueher' ? $1 ORDER BY (id = $1 OR kurz = $1) DESC LIMIT 1`, [schluessel]);
   if (!rows[0]) throw Object.assign(new Error('Vorgang unbekannt'), { status: 404, code: 'VORGANG_UNBEKANNT' });
   const zeit = new Date().toISOString();
   await aendereVorgang(zustand, rows[0].id, (v) => { v.abschluss = { text: t, zeit, quelle: 'owner', stand: v.aktualisiert }; }, { akteur: 'owner', quelle: 'abschluss.owner' });

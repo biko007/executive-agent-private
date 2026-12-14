@@ -458,7 +458,7 @@ export async function bezugZuordnen(vorgang: string, e: { bezug?: string; art?: 
     }
     const { rows } = await c.query(`SELECT coalesce(ziel, id) id, titel FROM sek_bezuege WHERE id = $1`, [id]);
     if (!rows[0]) throw new BezugFehler(404, 'BEZUG_UNBEKANNT', 'Bezug unbekannt');
-    const { rows: vr } = await c.query('SELECT id FROM sek_vorgaenge WHERE id = $1 OR kurz = $1', [vorgang]);
+    const { rows: vr } = await c.query(`SELECT id FROM sek_vorgaenge WHERE id = $1 OR kurz = $1 OR daten->'kurzFrueher' ? $1 ORDER BY (id = $1 OR kurz = $1) DESC LIMIT 1`, [vorgang]);
     if (!vr[0]) throw new BezugFehler(404, 'VORGANG_UNBEKANNT', 'Vorgang unbekannt');
     await c.query(`INSERT INTO sek_vorgang_bezuege (vorgang, bezug, quelle, grund) VALUES ($1,$2,'owner','Owner')
                    ON CONFLICT (vorgang, bezug) DO UPDATE SET entfernt_at = NULL, quelle = 'owner', grund = 'Owner'`, [vr[0].id, rows[0].id]);
@@ -473,7 +473,7 @@ export async function bezugEntfernen(vorgang: string, bezug: string, akteur: str
   const c = await getClient();
   try {
     await c.query('BEGIN');
-    const { rows: vr } = await c.query('SELECT id FROM sek_vorgaenge WHERE id = $1 OR kurz = $1', [vorgang]);
+    const { rows: vr } = await c.query(`SELECT id FROM sek_vorgaenge WHERE id = $1 OR kurz = $1 OR daten->'kurzFrueher' ? $1 ORDER BY (id = $1 OR kurz = $1) DESC LIMIT 1`, [vorgang]);
     if (!vr[0]) throw new BezugFehler(404, 'VORGANG_UNBEKANNT', 'Vorgang unbekannt');
     const r = await c.query(`UPDATE sek_vorgang_bezuege SET entfernt_at = now() WHERE vorgang = $1 AND bezug = $2 AND entfernt_at IS NULL`, [vr[0].id, bezug]);
     if (!r.rowCount) throw new BezugFehler(404, 'ZUORDNUNG_UNBEKANNT', 'Zuordnung besteht nicht');

@@ -76,12 +76,49 @@ export function doppelte(vorgaenge: Vorgang[], belege: Map<string, BelegKurz[]>)
   return raus;
 }
 
-/** objekt: Kürzel am Titelanfang widerspricht dem Objektfeld. */
-export function objektWiderspruch(v: Vorgang): Befund | null {
-  const k = v.titel.match(KUERZEL)?.[1];
-  if (!k || !v.objekt || k === v.objekt) return null;
-  return { vorgang: v.kennung, kurz: v.kurz ?? null, titel: v.titel, regel: 'objekt', korrigiert: false,
-    text: `Titel nennt ${k}, Objektfeld ist ${v.objekt}` };
+/**
+ * objekt: Kürzel am Titelanfang widerspricht dem Objektfeld — oder (Owner 14.12.2026 „a und b“, Punkt b4) dem
+ * Objektbezug: Hat der Vorgang Objektbezüge und nennen Feld oder Titelanfang ein anderes Objekt, ist eins falsch.
+ * `objekte` = alle Objektnamen (für Titel wie „abc-raum …“, die das Kürzelmuster nicht trifft).
+ */
+export function objektWiderspruch(v: Vorgang, objektBezuege: string[] = [], objekte: string[] = []): Befund | null {
+  const befund = (text: string): Befund => ({ vorgang: v.kennung, kurz: v.kurz ?? null, titel: v.titel, regel: 'objekt', korrigiert: false, text });
+  const klein = v.titel.toLowerCase();
+  const imTitel = v.titel.match(KUERZEL)?.[1]
+    ?? objekte.find((o) => klein.startsWith(o.toLowerCase() + ' ') || klein === o.toLowerCase()) ?? null;
+  if (objektBezuege.length) {
+    if (v.objekt && !objektBezuege.includes(v.objekt)) return befund(`Objektfeld ist ${v.objekt}, Objektbezug ${objektBezuege.join(', ')}`);
+    if (imTitel && !objektBezuege.includes(imTitel)) return befund(`Titel nennt ${imTitel}, Objektbezug ${objektBezuege.join(', ')}`);
+  }
+  if (!imTitel || !v.objekt || imTitel === v.objekt) return null;
+  return befund(`Titel nennt ${imTitel}, Objektfeld ist ${v.objekt}`);
+}
+
+/**
+ * doppel gegen erledigte (Owner 14.12.2026 „a und b“, Punkt a4): Ein offener Vorgang mit derselben Rechnungsnummer
+ * wie ein erledigter, oder mit demselben Vertrag, aber anderem Objekt, ist wahrscheinlich derselbe Vorgang
+ * (Befund Telekom: November-Rechnung als Mail in „ZZ5 …“ und als PDF in „abc-raum …“). Nur Befund, nie zusammenführen.
+ */
+export function doppelteGegenErledigt(offen: Vorgang[], erledigt: Vorgang[], belege: Map<string, BelegKurz[]>,
+  vertraegeVon: Map<string, Set<string>> = new Map()): Befund[] {
+  const raus: Befund[] = [];
+  for (const a of offen) {
+    const nrA = new Set((belege.get(a.kennung) ?? []).map((x) => rechnungsnummerAus(x.nummern, x.titel)).filter(Boolean));
+    const vtA = vertraegeVon.get(a.kennung) ?? new Set<string>();
+    for (const e of erledigt) {
+      if (e.kennung === a.kennung) continue;
+      let grund = '';
+      const nr = (belege.get(e.kennung) ?? []).map((x) => rechnungsnummerAus(x.nummern, x.titel)).find((n) => n && nrA.has(n));
+      if (nr) grund = `gleiche Rechnungsnummer ${nr}`;
+      if (!grund && (a.objekt ?? null) !== (e.objekt ?? null)) {
+        const gemeinsam = [...(vertraegeVon.get(e.kennung) ?? [])].find((b) => vtA.has(b));
+        if (gemeinsam) grund = `derselbe Vertrag (${gemeinsam.replace(/^vertrag:/, '')}), aber Objekt ${a.objekt ?? 'leer'} statt ${e.objekt ?? 'leer'}`;
+      }
+      if (grund) raus.push({ vorgang: a.kennung, kurz: a.kurz ?? null, titel: a.titel, regel: 'doppel', korrigiert: false,
+        text: `Zusammenführen prüfen mit erledigtem ${e.kurz ?? e.kennung} („${e.titel}“): ${grund}` });
+    }
+  }
+  return raus;
 }
 
 const BUCHEN = /\b(buchen|ablegen|verbuchen)\b/i;
@@ -176,9 +213,33 @@ export async function aktenpruefung(o: PruefOptionen): Promise<{ geprueft: numbe
   }
   for (const l of belege.values()) l.sort((a, b) => a.datum.localeCompare(b.datum));
 
-  const befunde: Befund[] = [...doppelte(vorgaenge, belege)];
+  /* Erledigte der letzten 400 Tage mit ihren Belegen, Objekt- und Vertragsbezüge (Owner 14.12.2026 „a und b“). */
+  const { rows: er } = await query<{ daten: Vorgang }>(
+    `SELECT daten FROM sek_vorgaenge WHERE status IN ('erledigt','ruhend') AND updated_at > now() - interval '400 days'`);
+  const erledigt = er.map((r) => r.daten);
+  const { rows: el2 } = await query<{ vorgang: string; d: any }>(
+    `SELECT daten->>'vorgang' vorgang, daten d FROM sek_elemente WHERE daten->>'vorgang' = ANY($1)`, [erledigt.map((v) => v.kennung)]);
+  for (const { vorgang, d } of el2) {
+    const f = d?.bewertung?.fakten ?? {};
+    (belege.get(vorgang) ?? belege.set(vorgang, []).get(vorgang)!).push({
+      kennung: d.kennung, typ: d.typ ?? 'datei', titel: String(d.titel ?? ''), von: String(d.von ?? ''), datum: String(d.datum ?? ''),
+      nummern: Array.isArray(f.nummern) ? f.nummern.map(String) : [], betraege: [], erwartet: '' });
+  }
+  const { rows: bz } = await query<{ vorgang: string; bezug: string; art: string; titel: string }>(
+    `SELECT vb.vorgang, vb.bezug, b.art, b.titel FROM sek_vorgang_bezuege vb JOIN sek_bezuege b ON b.id = vb.bezug
+      WHERE vb.entfernt_at IS NULL AND b.art IN ('objekt','vertrag') AND vb.vorgang = ANY($1)`, [[...vorgaenge, ...erledigt].map((v) => v.kennung)]);
+  const objektBezuege = new Map<string, string[]>();
+  const vertraegeVon = new Map<string, Set<string>>();
+  for (const r of bz) {
+    if (r.art === 'objekt') (objektBezuege.get(r.vorgang) ?? objektBezuege.set(r.vorgang, []).get(r.vorgang)!).push(r.titel);
+    else (vertraegeVon.get(r.vorgang) ?? vertraegeVon.set(r.vorgang, new Set()).get(r.vorgang)!).add(r.bezug);
+  }
+  const { rows: ob } = await query<{ titel: string }>(`SELECT titel FROM sek_bezuege WHERE art = 'objekt' AND status = 'aktiv'`);
+  const objekte = ob.map((r) => r.titel);
+
+  const befunde: Befund[] = [...doppelte(vorgaenge, belege), ...doppelteGegenErledigt(vorgaenge, erledigt, belege, vertraegeVon)];
   for (const v of vorgaenge) {
-    const ob = objektWiderspruch(v); if (ob) befunde.push(ob);
+    const ob = objektWiderspruch(v, objektBezuege.get(v.kennung) ?? [], objekte); if (ob) befunde.push(ob);
     befunde.push(...schrittWiderspruch(v));
     const lb = liegtBrach(v, heute); if (lb) befunde.push(lb);
   }

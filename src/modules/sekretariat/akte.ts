@@ -32,6 +32,7 @@ import { VORSCHLAG_TEXT } from './schema.js';
 import { aendereVorgang, schreibeAbbild } from './speicher.js';
 import { auftragAbsender, auftragDateiname, auftragText, ENTWURF_ARTEN, FREIGABE_ARTEN } from './auftrag.js';
 import { bezuegeVon } from './bezug.js';
+import { kommentarMerker, anstossen } from './einzelpruefung.js';
 import { vorgeschichte } from './chronik.js';
 import { bezugsschreiben } from './original.js';
 import { DELEGATION_PERSONEN, type Delegation } from './delegation.js';
@@ -81,7 +82,7 @@ export function freigabeInhalt(v: Vorgang) {
 
 async function findeVorgang(schluessel: string): Promise<{ v: Vorgang; updatedAt: string } | null> {
   const { rows } = await query<{ daten: Vorgang; updated_at: Date }>(
-    'SELECT daten, updated_at FROM sek_vorgaenge WHERE id = $1 OR kurz = $1 LIMIT 1', [schluessel]);
+    `SELECT daten, updated_at FROM sek_vorgaenge WHERE id = $1 OR kurz = $1 OR daten->'kurzFrueher' ? $1 ORDER BY (id = $1 OR kurz = $1) DESC LIMIT 1`, [schluessel]);
   return rows[0] ? { v: rows[0].daten, updatedAt: new Date(rows[0].updated_at).toISOString() } : null;
 }
 
@@ -377,6 +378,9 @@ export async function ereignis(schluessel: string, e: EreignisEingabe, akteur: s
     if (neuerStatus && neuerStatus !== 'wartet') { delete v.warten; if (vorher === 'wartet') delete v.wartetAuf; }
     if (neuerStatus) v.status = neuerStatus;
     if (e.art !== 'kommentar') v.aktualisiert = zeit;
+    /* Owner 14.12.2026 „a und b“ (b3): Ein Owner-Kommentar löst die Einzelprüfung aus — als Kontext, nie als cc-Auftrag. */
+    const ownerKommentar = e.art === 'kommentar' && kanal !== 'agent' && akteur !== 'cc';
+    if (ownerKommentar) kommentarMerker(v, text, zeit);
     await c.query(
       `UPDATE sek_vorgaenge SET status = $2, frist = $3, daten = $4::jsonb, updated_at = now() WHERE id = $1`,
       [v.kennung, v.status, v.frist && /^\d{4}-\d{2}-\d{2}/.test(v.frist) ? v.frist.slice(0, 10) : null, JSON.stringify(v)]);
@@ -418,6 +422,7 @@ export async function ereignis(schluessel: string, e: EreignisEingabe, akteur: s
     ? await kalenderNachtragen(nachher, { datum: e.datum!, text: e.art === 'ruhend' ? `ruht – ${text}` : e.art === 'wartet' ? `wartet auf: ${text}` : (text || 'Wiedervorlage'), art: 'Wiedervorlage' }, akteur, u)
     : null;
   if (e.art !== 'kommentar') await schreibeAbbild(u.zustand);
+  if (nachher.einzelpruefung?.anlass === 'kommentar' && nachher.einzelpruefung.zeit === zeit) await anstossen(akteur);
   return { ok: true, status: nachher.status, ...(kalender ? { kalender } : {}) };
 }
 

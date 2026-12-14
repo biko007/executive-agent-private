@@ -4,7 +4,14 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 14.12.2026 — Sekretariat: Objekt = Leistungsort, Vertrag vor KI; Owner-Objektwechsel zieht alles mit
 
+- **Befund des Owners:** Telekom Festnetz (Buchungskonto …0708) stand als „ZZ5 … Zelterweg 5“; der Anschluss ist im abc-raum. Die Owner-Zuordnung abc-raum änderte weder Objektfeld noch Titel, Kurzname, Schritt oder Freigabe.
+  - Ursache: Regel in `schema.ts` (09.12.) „Festnetz am Zelterweg 5 gehört zu ZZ5“ las die Postanschrift; der Vertragsbezug hatte nur ein gekürztes Merkmal; Bezug-Zuordnung schrieb nur die Bezugstabelle.
+- **Freigabe:** Owner 14.12.2026 14:38 „a und b“.
+- (a) Regel „Objekt = Anschluss-/Liefer-/Verbrauchsstelle, Postanschrift nie“; `vertrag-objekt.ts` (Vertrag vor KI im Lauf und bei Bankbewegungen), `scripts/vertraege-objekt-anlegen.ts` (10 Versorgerverträge), Aktenprüfung Doppel gegen erledigte und Objekt gegen Bezug.
+- (b) `einzelpruefung.ts`: Objektwechsel setzt Objekt, Titel, Kurzname (Alias `kurzFrueher`), Freigabe erlischt, Einzelprüfung im Stundenlauf; Owner-Kommentar löst sie aus (kein Auftrag).
+- Messlatte `objekt-leistungsort.test.ts` (A, B, C).
 
 ## 09.12.2026 — Sekretariat: Rechnungsnummer als harter Vorgangsschlüssel; große Themen (Heizung je Objekt)
 

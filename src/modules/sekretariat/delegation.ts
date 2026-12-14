@@ -120,7 +120,7 @@ export async function delegieren(schluessel: string, eingabe: { an: string | nul
   akteur: string, zustand: string, d: DelegationAbhaengigkeiten = {}): Promise<{ ok: true; delegiert: Delegation | null; hinweis?: string }> {
   const an = eingabe.an ? String(eingabe.an).toLowerCase() : null;
   if (an && !DELEGATION_SCHLUESSEL.includes(an as DelegationPerson)) throw new DelegationFehler(400, 'PERSON_UNBEKANNT', `Unbekannt: ${an}`);
-  const { rows } = await query<{ daten: Vorgang }>('SELECT daten FROM sek_vorgaenge WHERE id = $1 OR kurz = $1 LIMIT 1', [schluessel]);
+  const { rows } = await query<{ daten: Vorgang }>(`SELECT daten FROM sek_vorgaenge WHERE id = $1 OR kurz = $1 OR daten->'kurzFrueher' ? $1 ORDER BY (id = $1 OR kurz = $1) DESC LIMIT 1`, [schluessel]);
   if (!rows[0]) throw new DelegationFehler(404, 'VORGANG_UNBEKANNT', 'Vorgang unbekannt');
   const v0 = rows[0].daten;
   const zeit = new Date().toISOString();

@@ -31,6 +31,7 @@ import type { Regelwerk } from '../mail-register/relevanz.js';
 import type { DokRegeln } from '../doc-register/relevanz.js';
 import { findeEigeneAblage, type EigeneAblage } from '../doc-register/eigene-ablage.js';
 import { eigenesArtefakt } from './eigene-artefakte.js';
+import { vertragImText, vorgangZumVertrag, kurzMerkmal, titelMitObjekt, strasseVon, kurzMitObjekt, type VertragObjekt } from './vertrag-objekt.js';
 
 export type Status = 'erfasst' | 'abgelegt' | 'wartet' | 'fehler' | 'vorschlag' | 'netz';
 
@@ -67,6 +68,10 @@ export interface Vorgang {
   kennung: string;
   /** Sprechende Kurzbezeichnung (kurz.ts), stabil ab Anlage; fehlt nur bei alten, erledigten Vorgängen. */
   kurz?: string;
+  /** Frühere Kurznamen nach einem Objektwechsel (einzelpruefung.ts) — Suchalias, z. B. „Freigabe Vorgang ZZ5-…“. */
+  kurzFrueher?: string[];
+  /** Merker: Vorgang im nächsten Stundenlauf einzeln prüfen (Owner-Objektwechsel oder -Kommentar, Owner 14.12.2026). */
+  einzelpruefung?: import('./einzelpruefung.js').Einzelpruefung;
   titel: string;
   objekt: string | null;
   /**
@@ -182,6 +187,13 @@ export interface SekretariatDeps {
   eigeneAblagen?: EigeneAblage[];
   /** Punkt 5 (Owner 10.12.2026): Dateinamen aus cc-Reports der letzten 14 Tage (eigene-artefakte.ts). */
   berichtsDateien?: Map<string, string>;
+  /**
+   * Verträge mit Objekt (vertrag-objekt.ts, Owner 14.12.2026 „a und b“): Ein Vertragsmerkmal im Beleg bestimmt das
+   * Objekt vor der KI (Leistungsort statt Postanschrift). Fehlt die Liste, entscheidet wie bisher die KI.
+   */
+  vertraege?: VertragObjekt[];
+  /** Vermerk am Vorgang schreiben (Stundenlauf: sek_ereignisse); ohne: nur Log. */
+  vermerk?: (vorgang: string, text: string) => Promise<void>;
 }
 
 export interface Zaehler {
@@ -323,6 +335,8 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
   const z: Zaehler = { erfasst: 0, vorgefiltert: 0, bewertet: 0, abgelegtKi: 0, vorschlag: 0, netzEinzeln: 0, wartet: 0, fehler: 0 };
   const ergebnis: LaufErgebnis = { zaehler: z, vorgaenge: [], einzeln: [], tokensEin: 0, tokensAus: 0, cacheLesen: 0, cacheSchreiben: 0, kostenUsd: 0, alarm: [], elemente: [] };
   const beruehrt = new Set<string>();
+  /* Vertrag vor KI: je Element ein Vermerk, geschrieben nach dem Sichern (der Vorgang kann neu sein). */
+  const vertragVermerke: Array<{ element: string; text: string; vorgang?: string }> = [];
   const laufKosten = () => kostenUsd(ergebnis.tokensEin, ergebnis.tokensAus, ergebnis.cacheLesen, ergebnis.cacheSchreiben);
   /* Vorgänge vom Laufbeginn bleiben im Prompt gleich (Cache); Geändertes kommt als kleiner Nachtrag. */
   const vorgaengeStart = vorgangsListe(s, jetzt);
@@ -516,6 +530,19 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
       continue;
     }
 
+    /* Vertrag vor KI (Owner 14.12.2026 „a und b“, Punkt a3): Steht ein Vertragsmerkmal im Beleg, gilt das Objekt des
+       Vertrags — die KI liest sonst die Postanschrift (Befund Telekom …0708: Zelterweg 5 → ZZ5 statt abc-raum). */
+    const vt = d.vertraege?.length
+      ? vertragImText([e.titel, e.pfad ?? '', (b.fakten?.nummern ?? []).join(' '), String(e.text ?? '').slice(0, 20_000)].join('\n'), d.vertraege)
+      : null;
+    if (vt && b.objekt !== vt.vertrag.objekt) {
+      const kiObjekt = b.objekt;
+      const alteStrasse = strasseVon(d.kontext.objekte?.find((o) => o.kuerzel === kiObjekt)?.adresse);
+      b.objekt = vt.vertrag.objekt;
+      b.vorgang = { ...b.vorgang, titel: titelMitObjekt(b.vorgang.titel, kiObjekt, vt.vertrag.objekt, alteStrasse),
+        ...(b.vorgang.kurz ? { kurz: kurzMitObjekt(b.vorgang.kurz, kiObjekt, vt.vertrag.objekt) } : {}) };
+      vertragVermerke.push({ element: e.kennung, text: `Objekt laut Vertrag ${vt.vertrag.titel} (${kurzMerkmal(vt.merkmal)}): ${vt.vertrag.objekt} statt ${kiObjekt ?? 'leer'} (KI)` });
+    }
     /* Vorgang: Thread-ID hart, dann Rechnungsnummer hart (Owner 09.12.2026: dieselbe Rechnung ist derselbe
        Vorgang — Befund Maurer RE 26115817 als PDF-Scan und als Mail in zwei Vorgängen), sonst KI (nur
        bestehende Kennung), sonst gleicher Titel und Objekt, sonst neu. */
@@ -523,7 +550,15 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
     const perNummer = perThread ? null : vorgangPerNummer({ titel: e.titel, nummern: b.fakten?.nummern },
       Object.values(s.elemente).map((x) => ({ vorgang: x.vorgang, titel: x.titel, nummern: x.bewertung?.fakten?.nummern, datum: x.datum })),
       (k) => vStatus.get(k));
-    const perKi = b.vorgang.bestehend && s.vorgaenge.some((v) => v.kennung === b.vorgang.bestehend) ? b.vorgang.bestehend : null;
+    let perKi = b.vorgang.bestehend && s.vorgaenge.some((v) => v.kennung === b.vorgang.bestehend) ? b.vorgang.bestehend : null;
+    /* Mit Vertrag: Ein KI-Vorgang mit anderem Objekt ist falsch; dann der offene Vorgang dieses Vertrags (oder neu). */
+    if (vt) {
+      const kiV = perKi ? s.vorgaenge.find((x) => x.kennung === perKi) : null;
+      if (!kiV || (kiV.objekt ?? null) !== vt.vertrag.objekt) {
+        const perVertrag = vorgangZumVertrag(vt.vertrag);
+        perKi = perVertrag && s.vorgaenge.some((x) => x.kennung === perVertrag) ? perVertrag : null;
+      }
+    }
     const perTitel = s.vorgaenge.find((v) => v.titel.toLowerCase() === b.vorgang.titel.toLowerCase()
       && (v.objekt ?? '') === (b.objekt ?? ''))?.kennung ?? null;
     let v = s.vorgaenge.find((x) => x.kennung === (perThread ?? perNummer ?? perKi ?? perTitel));
@@ -584,6 +619,7 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
     z.vorschlag++;
     beruehrt.add(v.kennung);
     await sichere(d, s);
+    for (const x of vertragVermerke) if (x.element === e.kennung) { x.vorgang = v.kennung; log(`[sekretariat] ${e.kennung}: ${x.text}`); }
     log(`[sekretariat] ${e.kennung} → ${v.kennung} ${v.titel} (${b.vorschlag})${perThread ? ' [Thread]' : ''}`);
   }
 
@@ -601,6 +637,10 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
 
   if (!d.probe) {
     await sichere(d, s);
+    for (const x of vertragVermerke) {
+      if (!x.vorgang || !d.vermerk) continue;
+      try { await d.vermerk(x.vorgang, x.text); } catch (err: any) { log(`[sekretariat] Vermerk ${x.vorgang}: ${String(err?.message ?? err).slice(0, 120)}`); }
+    }
     fs.appendFileSync(P(d.zustand).laeufe, JSON.stringify({ zeit, ...z, aufrufe, tokensEin: ergebnis.tokensEin,
       tokensAus: ergebnis.tokensAus, cacheLesen: ergebnis.cacheLesen, kostenUsd: ergebnis.kostenUsd, alarm: ergebnis.alarm }) + '\n');
   }
