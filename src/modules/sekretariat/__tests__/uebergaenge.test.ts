@@ -1,0 +1,148 @@
+/**
+ * Übergangstabelle, Umbauplan Stufe 1 (Owner-Freigabe 14.12.2026 „go Umbauplan Stufe 0–2“).
+ *
+ * Rein: Tabelle, Akteur, Pflichtangaben, Vorrang, Schaubild.
+ * Mit Test-Datenbank (C1): Der Beobachtungsmodus vermerkt echte Wechsel aus Dashboard, Speicher und
+ * Rückmeldung, ändert nichts, wirft nie und bleibt im Verlauf des Owners unsichtbar.
+ */
+import { describe, expect, test, beforeAll, afterAll } from 'bun:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import pg from 'pg';
+import { setupTestDb } from './test-db-setup.js';
+import { UEBERGAENGE, pruefeUebergang, beobachteUebergang, uebergaengeMermaid } from '../uebergaenge.js';
+
+const mitTermin = { warten: { worauf: 'Lastschrift Zisch-Frisch', termin: '2026-12-17' } } as any;
+const mitBedingung = { ruhen: { bedingung: 'bis die Kartenabrechnung da ist', wiedervorlage: '2027-01-10' } } as any;
+
+describe('Tabelle (rein)', () => {
+  test('jede Zeile ist für ihre Akteure erlaubt', () => {
+    for (const u of UEBERGAENGE) for (const a of u.akteure) {
+      const v = u.nach === 'wartet' ? mitTermin : u.nach === 'ruhend' ? mitBedingung : {};
+      expect(pruefeUebergang({ von: u.von, nach: u.nach, akteur: a, v }).verstoesse).toEqual([]);
+    }
+  });
+  test('keine doppelte Zeile, kein Wechsel auf denselben Status', () => {
+    const schluessel = UEBERGAENGE.map((u) => `${u.von}>${u.nach}`);
+    expect(new Set(schluessel).size).toBe(schluessel.length);
+    expect(UEBERGAENGE.some((u) => u.von === u.nach)).toBe(false);
+  });
+  test('falscher Akteur: Aktenprüfung darf nicht schließen (Abweichung Handbuch 5)', () => {
+    const r = pruefeUebergang({ von: 'offen', nach: 'erledigt', akteur: 'aktenpruefung' });
+    expect(r.erlaubt).toBe(false);
+    expect(r.verstoesse[0]).toMatch(/aktenpruefung darf offen → erledigt nicht/);
+  });
+  test('neue Post öffnet einen laufenden Auftrag nicht (Ziel: Auftrag läuft weiter)', () => {
+    expect(pruefeUebergang({ von: 'freigegeben', nach: 'offen', akteur: 'stundenlauf' }).erlaubt).toBe(false);
+  });
+  test('Wechsel, den es nicht gibt: erledigt → ruhend', () => {
+    expect(pruefeUebergang({ von: 'erledigt', nach: 'ruhend', akteur: 'owner', v: mitBedingung }).verstoesse[0]).toMatch(/nicht in der Tabelle/);
+  });
+  test('Pflichtangaben: wartet ohne Termin, ruhend ohne Bedingung haben keinen Ausgang — auch bei Korrektur', () => {
+    expect(pruefeUebergang({ von: 'offen', nach: 'wartet', akteur: 'stundenlauf', v: { eigeneAntwort: {} } as any }).verstoesse).toEqual(['wartet ohne Termin (kein Ausgang)']);
+    expect(pruefeUebergang({ von: 'offen', nach: 'ruhend', akteur: 'owner', v: {} }).verstoesse[0]).toMatch(/ruhend ohne Bedingung/);
+    expect(pruefeUebergang({ von: 'erledigt', nach: 'wartet', akteur: 'korrektur', v: {} }).verstoesse).toEqual(['wartet ohne Termin (kein Ausgang)']);
+    expect(pruefeUebergang({ von: 'erledigt', nach: 'abgelegt', akteur: 'korrektur' }).erlaubt).toBe(true);
+  });
+  test('unbekannter Akteur: nur der Wechsel selbst wird geprüft', () => {
+    expect(pruefeUebergang({ von: 'offen', nach: 'erledigt', akteur: 'unbekannt' }).erlaubt).toBe(true);
+    expect(pruefeUebergang({ von: 'erledigt', nach: 'freigegeben', akteur: 'unbekannt' }).erlaubt).toBe(false);
+  });
+  test('Vorrang: Owner-Entscheidung der letzten 24 h sperrt Automatik, nicht aber eine echte Zahlung', () => {
+    const jetzt = '2026-12-14T12:00:00.000Z';
+    const ownerZuletzt = '2026-12-14T09:58:00.000Z';
+    expect(pruefeUebergang({ von: 'wartet', nach: 'offen', akteur: 'stundenlauf', v: {}, jetzt, ownerZuletzt }).verstoesse[0]).toMatch(/^Vorrang/);
+    expect(pruefeUebergang({ von: 'wartet', nach: 'offen', akteur: 'zahlungsabgleich', v: {}, jetzt, ownerZuletzt }).erlaubt).toBe(true);
+    expect(pruefeUebergang({ von: 'wartet', nach: 'offen', akteur: 'stundenlauf', v: {}, jetzt, ownerZuletzt: '2026-12-13T09:00:00.000Z' }).erlaubt).toBe(true);
+  });
+  test('Schaubild aus der Tabelle: eine Zeile je Übergang', () => {
+    const m = uebergaengeMermaid();
+    expect(m.split('\n').filter((z) => z.includes('-->')).length).toBe(UEBERGAENGE.length);
+    expect(m).toContain('[*] --> offen: stundenlauf');
+  });
+});
+
+describe('Beobachtung wirft nie', () => {
+  test('Datenbankfehler: null, kein Wurf, SAVEPOINT zurückgerollt', async () => {
+    const sql: string[] = [];
+    const kaputt = { query: async (s: string) => { sql.push(s); if (s.startsWith('SELECT')) throw new Error('weg'); return { rows: [] }; } };
+    const fehler = console.error; console.error = () => {};
+    try {
+      expect(await beobachteUebergang(kaputt, { kennung: 'v-1', von: 'offen', nach: 'erledigt', akteur: 'owner', quelle: 'test', inTransaktion: true })).toBeNull();
+    } finally { console.error = fehler; }
+    expect(sql[0]).toMatch(/^SAVEPOINT/);
+    expect(sql.at(-1)).toMatch(/^ROLLBACK TO SAVEPOINT/);
+  });
+  test('gleicher Status: nichts zu beobachten, keine Abfrage', async () => {
+    let n = 0;
+    expect(await beobachteUebergang({ query: async () => { n++; return { rows: [] }; } }, { kennung: 'v-1', von: 'offen', nach: 'offen', akteur: 'owner', quelle: 'test' })).toBeNull();
+    expect(n).toBe(0);
+  });
+});
+
+// ── Mit Test-Datenbank ─────────────────────────────────────────────────────────
+
+let cleanup: () => Promise<void>;
+let akte: typeof import('../akte.js');
+let sp: typeof import('../speicher.js');
+let db: typeof import('../../../shared/db/index.js');
+const wurzel = fs.mkdtempSync(path.join(os.tmpdir(), 'sek-uebergang-'));
+const u = { zustand: path.join(wurzel, 'zustand'), inboxDir: path.join(wurzel, 'inbox'), jetzt: new Date('2026-12-14T10:00:00Z'), kalender: null };
+const repo = path.join(import.meta.dir, '../../../..');
+const migration = (rel: string) => fs.readFileSync(path.join(repo, 'src', rel), 'utf-8');
+const vorgang = (kennung: string, kurz: string, extra: Record<string, unknown> = {}): any => ({
+  kennung, kurz, titel: `Titel ${kurz}`, objekt: null, mandant: 'privat', status: 'offen',
+  erstellt: '2026-11-30T08:00:00.000Z', aktualisiert: '2026-12-09T08:00:00.000Z', frist: '2026-12-22',
+  vorschlag: 'd', naechsterSchritt: 'Frist 22.12. anlegen', begruendung: 'Test', elemente: [], ...extra,
+});
+const protokoll = async (kennung: string) =>
+  (await db.query(`SELECT daten FROM sek_ereignisse WHERE vorgang = $1 AND akteur = 'uebergaenge' ORDER BY id`, [kennung])).rows.map((r: any) => r.daten);
+
+beforeAll(async () => {
+  const setup = await setupTestDb();
+  cleanup = setup.cleanup;
+  const p = new pg.Pool({ connectionString: process.env.POSTGRES_URL });
+  await p.query(migration('shared/migrations/001_core_tables.sql'));
+  await p.query(migration('modules/assets/migrations/V023__assets_foundation.sql').match(/CREATE TABLE IF NOT EXISTS approval_tokens \([\s\S]*?\);/)![0]);
+  await p.end();
+  process.env.SEKRETARIAT_SPEICHER = 'db';
+  akte = await import('../akte.js');
+  sp = await import('../speicher.js');
+  db = await import('../../../shared/db/index.js');
+  await sp.schreibeAlles(db as any, { vorgaenge: [vorgang('v-0000001a', 'Privat-Beobachtet'), vorgang('v-0000001b', 'Privat-Aktenpruefung')], elemente: {} } as any);
+}, 60000);
+afterAll(async () => { delete process.env.SEKRETARIAT_SPEICHER; await db?.closePool?.(); await cleanup?.(); fs.rmSync(wurzel, { recursive: true, force: true }); });
+
+describe('Beobachtung im Betrieb (Test-DB)', () => {
+  test('Owner: Wartet… und Wieder öffnen werden als erlaubte Übergänge vermerkt', async () => {
+    await akte.ereignis('Privat-Beobachtet', { art: 'wartet', text: 'Antwort Hausverwaltung zur Kaution', datum: '2027-01-10' }, 'dashboard:biko', u);
+    await akte.ereignis('Privat-Beobachtet', { art: 'aufwecken' }, 'dashboard:biko', u);
+    const p = await protokoll('v-0000001a');
+    expect(p.map((x: any) => `${x.von}>${x.nach}:${x.akteur}:${x.erlaubt}`)).toEqual(['offen>wartet:owner:true', 'wartet>offen:owner:true']);
+    expect(p[0].quelle).toBe('akte.ereignis:wartet');
+  });
+
+  test('aendereVorgang mit Akteur aktenpruefung → erledigt: Regelverstoß vermerkt, Änderung trotzdem geschrieben (nur Beobachtung)', async () => {
+    await sp.aendereVorgang(u.zustand, 'v-0000001b', (x) => { x.status = 'erledigt'; }, { akteur: 'aktenpruefung', quelle: 'test' });
+    const p = await protokoll('v-0000001b');
+    expect(p).toHaveLength(1);
+    expect(p[0].erlaubt).toBe(false);
+    expect(p[0].verstoesse[0]).toMatch(/aktenpruefung darf offen → erledigt nicht/);
+    const { rows } = await db.query(`SELECT status FROM sek_vorgaenge WHERE id = 'v-0000001b'`);
+    expect(rows[0].status).toBe('erledigt');
+  });
+
+  test('sichereStand: Neuanlage durch den Stundenlauf ist neu → offen', async () => {
+    const s = await sp.ladeStand(u.zustand);
+    s.vorgaenge.push(vorgang('v-0000001c', 'Privat-Neu'));
+    await sp.sichereStand(u.zustand, s, { akteur: 'stundenlauf', quelle: 'test' });
+    expect((await protokoll('v-0000001c')).map((x: any) => `${x.von}>${x.nach}:${x.erlaubt}`)).toEqual(['neu>offen:true']);
+  });
+
+  test('Verlauf des Owners zeigt das Prüfprotokoll nicht', async () => {
+    const d: any = await akte.detail('Privat-Beobachtet');
+    expect(d.zeitleiste.some((z: any) => z.akteur === 'uebergaenge')).toBe(false);
+    expect(d.zeitleiste.some((z: any) => z.art === 'statuswechsel')).toBe(true);
+  });
+});

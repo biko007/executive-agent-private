@@ -103,7 +103,7 @@ async function wecken(zustand: string, v: Vorgang, grund: string, zeit: string) 
     delete x.ruhen;
     x.kurzfassung = kurzfassungKuerzen(`Wieder offen – ${grund}. ${x.kurzfassung ?? ''}`);
     x.aktualisiert = zeit;
-  }, { abbild: false });
+  }, { abbild: false, akteur: 'stundenlauf', quelle: 'ruhen.wecken' });
   await query(`INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ($1,'statuswechsel','system','zustandsregel',$2,$3::jsonb,$4)`,
     [v.kennung, `Ruhen beendet: ${grund}`, JSON.stringify({ von: 'ruhend', nach: 'offen', bedingung: v.ruhen?.bedingung ?? null }), zeit]);
   await auditLog({ actor: 'system', module: 'sekretariat', action: 'vorgang.geweckt', entityType: 'vorgang', entityId: v.kennung,

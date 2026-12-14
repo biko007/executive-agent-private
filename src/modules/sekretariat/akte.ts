@@ -19,6 +19,7 @@
 import { pruefePflichtdaten, bestaetigungPasst, type Pflichtfeld, type PflichtElement } from './pflichtdaten.js';
 import { ruhenBedingung, RuhenFehler, type RuhenBedingung } from './ruhen.js';
 import { wartenBedingung, WartenFehler, setzeWarten, type WartenBedingung } from './warten.js';
+import { beobachteUebergang, PROTOKOLL_AKTEUR } from './uebergaenge.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -254,13 +255,16 @@ export function dringlichkeit(a: ListenZeile, b: ListenZeile): number {
 
 /**
  * Verlauf für die Anzeige (Owner 13.12.2026: „KEIN EINTRAG!“). sek_ereignisse ist nur anhängbar (Trigger) und bleibt
- * vollständig; ausgeblendet werden nur (a) Statuswechsel ohne Änderung (von = nach) und (b) Einträge, die ein späterer
- * Vermerk mit `daten.widerruft: [id, …]` zurücknimmt, samt diesem Widerrufsvermerk selbst.
+ * vollständig; ausgeblendet werden nur (a) Statuswechsel ohne Änderung (von = nach), (b) Einträge, die ein späterer
+ * Vermerk mit `daten.widerruft: [id, …]` zurücknimmt, samt diesem Widerrufsvermerk selbst, und (c) das Prüfprotokoll
+ * der Übergangstabelle (Akteur `uebergaenge`, uebergaenge.ts).
  */
-export function sichtbareEreignisse<T extends { id: unknown; art: string; daten: any }>(rows: T[]): T[] {
+export function sichtbareEreignisse<T extends { id: unknown; art: string; daten: any; akteur?: string | null }>(rows: T[]): T[] {
   const widerrufen = new Set<number>();
   for (const r of rows) for (const id of (Array.isArray(r.daten?.widerruft) ? r.daten.widerruft : [])) widerrufen.add(Number(id));
   return rows.filter((r) => {
+    /* Übergangsbeobachtung (Umbauplan Stufe 1) ist Prüfprotokoll, kein Verlauf für den Owner. */
+    if ((r as any).akteur === PROTOKOLL_AKTEUR) return false;
     if (Array.isArray(r.daten?.widerruft)) return false;
     if (widerrufen.has(Number(r.id))) return false;
     if (r.art === 'statuswechsel' && r.daten?.von && r.daten.von === r.daten.nach) return false;
@@ -376,6 +380,9 @@ export async function ereignis(schluessel: string, e: EreignisEingabe, akteur: s
     await c.query(
       `UPDATE sek_vorgaenge SET status = $2, frist = $3, daten = $4::jsonb, updated_at = now() WHERE id = $1`,
       [v.kennung, v.status, v.frist && /^\d{4}-\d{2}-\d{2}/.test(v.frist) ? v.frist.slice(0, 10) : null, JSON.stringify(v)]);
+    /* Umbauplan Stufe 1: Wechsel nur beobachten. Kanal „agent“ ist cc, alles andere der Owner (Dashboard, Telegram). */
+    await beobachteUebergang(c as any, { kennung: v.kennung, von: vorher, nach: v.status, akteur: kanal === 'agent' || akteur === 'cc' ? 'cc' : 'owner',
+      quelle: `akte.ereignis:${e.art}`, v, jetzt: zeit, inTransaktion: true });
     await c.query(
       `INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7)`,
       [v.kennung, dbArt, kanal, akteur, text || null,
@@ -434,7 +441,7 @@ export async function kalenderNachtragen(
       if (f) (f as any).kalender = { id: r.id, angelegt: zeit };
       if ((x as any).ruhen?.wiedervorlage === datum) (x as any).ruhen.kalender = { id: r.id, angelegt: zeit };
       if (x.warten?.termin === datum) x.warten.kalender = { id: r.id, angelegt: zeit };
-    }, { abbild: false });
+    }, { abbild: false, akteur: 'owner', quelle: 'akte.kalender' });
     ergebnis = { ok: true, neu: r.neu };
   } catch (err: any) {
     ergebnis = { ok: false, fehler: String(err?.message ?? err).slice(0, 200) };
@@ -590,9 +597,11 @@ export async function freigeben(schluessel: string, schrittId: number, token: st
     if (alt.rowCount) await c.query(
       `INSERT INTO sek_ereignisse (vorgang, schritt, art, kanal, akteur, text, daten, zeit) VALUES ($1,$2,'vermerk','dashboard',$3,$4,'{}'::jsonb,$5)`,
       [kennung, alt.rows[0].id, s.actor, 'Ergebnis geprüft (mit Freigabe des Folgeschritts)', zeit]);
+    const vorFreigabe = v.status;
     v.status = 'freigegeben';
     v.aktualisiert = zeit;
     await c.query(`UPDATE sek_vorgaenge SET status = 'freigegeben', daten = $2::jsonb, updated_at = now() WHERE id = $1`, [kennung, JSON.stringify(v)]);
+    await beobachteUebergang(c as any, { kennung, von: vorFreigabe, nach: 'freigegeben', akteur: 'owner', quelle: 'akte.freigeben', v, jetzt: zeit, inTransaktion: true });
 
     /* Datei zuletzt, atomar (tmp → .txt): Der Prompt-Eingang greift nur .txt. */
     fs.mkdirSync(u.inboxDir, { recursive: true });

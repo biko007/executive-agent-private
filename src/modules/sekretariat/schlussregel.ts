@@ -79,7 +79,7 @@ export async function schlussAbgleich(o: AbgleichOptionen): Promise<{ geprueft: 
     const grund = schlussGrund(v);
     if (!grund) continue;
     if (o.trocken) { log(`[trocken] Schluss ${v.kurz ?? v.kennung}: ${grund}`); erledigt.push(v.kennung); continue; }
-    await anwenden(o.zustand, v, schlussText(v), true, `Abschluss nach fester Regel: ${grund}`, () => {}, zeit);
+    await anwenden(o.zustand, v, schlussText(v), true, `Abschluss nach fester Regel: ${grund}`, () => {}, zeit, 'schlussregel');
     await auditLog({ actor: 'system', module: 'sekretariat', action: 'vorgang.schlussregel', entityType: 'vorgang', entityId: v.kennung,
       after: { zahlung: v.zahlung?.umsatz, buchung: v.buchung?.buchungId, grund }, source: 'schlussregel' });
     erledigt.push(v.kennung);

@@ -120,7 +120,7 @@ export async function zahlungsplaeneAktualisieren(o: PlanOptionen): Promise<{ ge
         plan = pruefePlan(JSON.parse(jsonAus(r.text)), text, belegBetraege, hash, zeit);
       } catch (e: any) { log(`[sekretariat] Zahlungsangabe ${v.kurz ?? v.kennung}: ${String(e?.message ?? e).slice(0, 120)}`); continue; }
     }
-    await aendereVorgang(o.zustand, v.kennung, (x) => { x.zahlungsplan = plan; }, { abbild: false });
+    await aendereVorgang(o.zustand, v.kennung, (x) => { x.zahlungsplan = plan; }, { abbild: false, akteur: 'stundenlauf', quelle: 'zahlungslauf' });
     gelesen++;
   }
   if (gelesen) await schreibeAbbild(o.zustand);

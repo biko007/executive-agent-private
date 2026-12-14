@@ -24,6 +24,7 @@ import { beendeWarten } from './warten.js';
 import { query } from '../../shared/db/index.js';
 import { log as auditLog } from '../../shared/audit/index.js';
 import { aendereVorgang, schreibeAbbild } from './speicher.js';
+import type { Akteur } from './uebergaenge.js';
 import { jsonAus } from './belegautomatik.js';
 import { KURZFASSUNG_REGEL, kurzfassungKuerzen } from './schema.js';
 import { kostenUsd, type KiClient } from './ki.js';
@@ -354,7 +355,9 @@ export function schrittNachBuchungOhneKi(v: Pick<Vorgang, 'naechsterSchritt' | '
 
 /** Gemeinsamer Abschluss einer Neubewertung: Felder setzen, Warten beenden, alten Freigabeschritt löschen, Vermerk. */
 export async function anwenden(zustand: string, v: Vorgang, neu: { naechsterSchritt: string; kurzfassung: string }, erledigt: boolean,
-  vermerk: string, setze: (x: Vorgang) => void, zeit: string) {
+  vermerk: string, setze: (x: Vorgang) => void, zeit: string,
+  /** wer abschließt (Übergangsbeobachtung, Umbauplan Stufe 1): Zahlungsabgleich, Schlussregel, Aktenprüfung, Kalender, Owner */
+  akteur: Akteur = 'zahlungsabgleich') {
   await aendereVorgang(zustand, v.kennung, (x) => {
     setze(x);
     x.naechsterSchritt = neu.naechsterSchritt;
@@ -366,7 +369,7 @@ export async function anwenden(zustand: string, v: Vorgang, neu: { naechsterSchr
     /* Punkt 1 (Owner 10.12.2026): neue Zahlung oder Buchung zu einem freigegebenen Vorgang → wieder offen. */
     else if (x.status === 'freigegeben') { x.status = 'offen'; x.geweckt = { zeit, grund: vermerk, bedingung: null }; }
     x.aktualisiert = zeit;
-  }, { abbild: false });
+  }, { abbild: false, akteur: akteur, quelle: 'zahlungsabgleich.anwenden' });
   /* Ein offener Freigabeschritt bezog sich auf den alten Schritt; stelleSchritteSicher legt bei Bedarf einen neuen an. */
   await query(`UPDATE sek_schritte SET status = 'erloschen', updated_at = now() WHERE vorgang = $1 AND status = 'offen'`, [v.kennung]);
   await query(
@@ -441,7 +444,7 @@ export async function zahlungsabgleich(o: AbgleichOptionen): Promise<{ geprueft:
         await aendereVorgang(o.zustand, v.kennung, (x) => {
           if (b) x.zahlungVorschlag = { umsatz: b.u.id, datum: b.u.datum, betrag: b.u.betrag, gegenueber: b.u.gegenueber, konto: b.u.konto, merkmale: b.merkmale, gesehen: jetzt.toISOString() };
           else delete x.zahlungVorschlag;
-        }, { abbild: false });
+        }, { abbild: false, akteur: 'zahlungsabgleich', quelle: 'zahlungsabgleich.vorschlag' });
         vorschlaegeGeaendert = true;
         if (b) log(`[sekretariat] Beinahe-Treffer ${v.kurz ?? v.kennung}: ${b.u.betrag} € ${b.u.datum} ${b.u.gegenueber} (${b.merkmale.join(', ')})`);
       }

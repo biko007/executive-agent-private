@@ -146,7 +146,7 @@ try {
   await Promise.all(Array.from({ length: GLEICHZEITIG }, arbeiter));
 
   if (!trocken) {
-    const r = await sichereStand(ZUSTAND, s);
+    const r = await sichereStand(ZUSTAND, s, { akteur: 'skript', quelle: 'sekretariat-nachbewertung' });
     await schreibeAbbild(ZUSTAND);
     console.error(`geschrieben: ${r.geschrieben}; zusammengeführt: ${r.zusammengefuehrt.join(', ') || '–'}`);
   }

@@ -258,7 +258,7 @@ async function anwenden(planDatei: string) {
     if (alt !== p.status) { ereignisse.push([v.kennung, `Bereinigung: ${alt} → ${p.status} — ${p.grund}`, { alt, neu: p.status }]); geaendert++; }
   }
   /* Ziele, die die KI als „erledigt/wartet“ bewertet hat, wurden oben schon gesetzt (eigener Eintrag). */
-  await sichereStand(ZUSTAND, s);
+  await sichereStand(ZUSTAND, s, { akteur: 'skript', quelle: 'vorgaenge-bereinigen' });
   for (const [vorgang, text, daten] of ereignisse) {
     await query(`INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ($1,'statuswechsel','system','bereinigung',$2,$3::jsonb,$4)`,
       [vorgang, text.slice(0, 900), JSON.stringify({ ...daten, plan: path.basename(planDatei) }), zeit]);

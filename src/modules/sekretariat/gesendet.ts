@@ -177,7 +177,7 @@ export async function eigeneAntworten(d: EigeneAntwortenDeps): Promise<{ gepruef
   }
   const zugeordnet = ordneEigeneZu(s, neu, zeit, d.offeneEntwuerfe ? await d.offeneEntwuerfe() : []);
   if (zugeordnet.length) {
-    await sichereStand(d.zustand, s);
+    await sichereStand(d.zustand, s, { akteur: 'stundenlauf', quelle: 'gesendet' });
     if (d.query && (await aktiverSpeicher()) === 'db') {
       for (const z of zugeordnet.filter((x) => x.wartet)) {
         const v = s.vorgaenge.find((x) => x.kennung === z.vorgang) as Vorgang;

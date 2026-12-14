@@ -304,7 +304,7 @@ async function sichere(d: SekretariatDeps, s: Stand): Promise<void> {
   if (d.probe) return;
   /* Datenbank-Akte (speicher.ts) oder, vor der Übernahme bzw. mit
      SEKRETARIAT_SPEICHER=json, die bisherigen Dateien. */
-  const r = await sichereStand(d.zustand, s);
+  const r = await sichereStand(d.zustand, s, { akteur: 'stundenlauf', quelle: 'lauf' });
   if (r.zusammengefuehrt.length) d.log?.(`[sekretariat] zusammengeführt mit Dashboard-Änderung: ${r.zusammengefuehrt.join(', ')}`);
 }
 function haenge(d: SekretariatDeps, datei: 'nichtRelevant' | 'kosten', zeile: unknown): void {

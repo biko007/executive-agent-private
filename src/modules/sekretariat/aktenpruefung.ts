@@ -221,7 +221,7 @@ export async function aktenpruefung(o: PruefOptionen): Promise<{ geprueft: numbe
       await aendereVorgang(o.zustand, v.kennung, (x: any) => {
         if (neu) { x.titel = neu; x.aktualisiert = zeit; }
         x.pruefung = { zeit, elemente: bl.length };
-      }, { abbild: false });
+      }, { abbild: false, akteur: 'aktenpruefung', quelle: 'aktenpruefung.pruefung' });
       if (neu) {
         korrigiert++;
         befunde.push({ vorgang: v.kennung, kurz: v.kurz ?? null, titel: neu, regel: 'titel', korrigiert: true,
@@ -245,7 +245,7 @@ export async function aktenpruefung(o: PruefOptionen): Promise<{ geprueft: numbe
       const r = await neuerSchritt(v, tatsachenVon(v), v.buchung ? schrittNachBuchungOhneKi(v) : { naechsterSchritt: v.naechsterSchritt, kurzfassung: v.kurzfassung ?? '' }, o.schrittKi ?? undefined, log);
       kosten += r.kosten;
       if (r.neu.naechsterSchritt === v.naechsterSchritt) continue;
-      await anwenden(o.zustand, v, r.neu, r.erledigt, `Aktenprüfung: nächster Schritt passte nicht zu den Tatsachen (${b.text})`, () => {}, zeit);
+      await anwenden(o.zustand, v, r.neu, r.erledigt, `Aktenprüfung: nächster Schritt passte nicht zu den Tatsachen (${b.text})`, () => {}, zeit, 'aktenpruefung');
       b.korrigiert = true; korrigiert++;
       b.text = `${b.text} → Schritt neu: ${r.neu.naechsterSchritt.slice(0, 160)}${r.erledigt ? ' (erledigt)' : ''}`;
     }

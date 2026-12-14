@@ -22,6 +22,7 @@ import { entwurfZiel, hansDampfPostfach } from '../absender/index.js';
 import { schreibeAbbild } from './speicher.js';
 import { ENTWURF_ARTEN } from './auftrag.js';
 import type { Vorgang } from './lauf.js';
+import { beobachteUebergang } from './uebergaenge.js';
 import { setzeWarten, wartenBedingung, wartenTermin, type WartenBedingung } from './warten.js';
 
 /** `owner_aufgabe: nein` + `wartet_auf:` → Text, sonst null. Fehlt `owner_aufgabe`, gilt „ja“ (bisheriges Verhalten). */
@@ -131,8 +132,10 @@ export async function rueckmeldungen(o: RueckmeldungOptionen): Promise<{ ergebni
             [a.vorgang, a.schritt, kopf.titel || `Report ${name}`, JSON.stringify(kopf), zeit]);
           /* cc ist fertig: „freigegeben“ endet, der Vorgang ist wieder offen. Sonst bekam ein Folgeschritt nie eine
              Freigabe (stelleSchritteSicher nimmt nur offene) — Owner 09.12.2026: „nur Ruhen lassen und Erledigt“. */
-          await c.query(`UPDATE sek_vorgaenge SET status = 'offen', daten = jsonb_set(daten, '{status}', '"offen"'), updated_at = now()
-                          WHERE id = $1 AND status = 'freigegeben'`, [a.vorgang]);
+          const geoeffnet = await c.query(`UPDATE sek_vorgaenge SET status = 'offen', daten = jsonb_set(daten, '{status}', '"offen"'), updated_at = now()
+                          WHERE id = $1 AND status = 'freigegeben' RETURNING daten`, [a.vorgang]);
+          if (geoeffnet.rows[0]) await beobachteUebergang(c as any, { kennung: a.vorgang, von: 'freigegeben', nach: 'offen', akteur: 'cc',
+            quelle: 'rueckmeldung.report', v: geoeffnet.rows[0].daten, jetzt: zeit, inTransaktion: true });
           /* „wartet“ mit Termin (Owner 11.12.2026): keine Owner-Aufgabe, nur Warten auf Dritte → „wartet“ statt „Ergebnis prüfen“.
              Der Schritt bleibt „pruefen“ und zeigt sich wieder, wenn das Warten endet (warten.ts). */
           const w = wartenAusKopf(kopf);
@@ -143,9 +146,11 @@ export async function rueckmeldungen(o: RueckmeldungOptionen): Promise<{ ergebni
             let bedingung: WartenBedingung | null = null;
             try { bedingung = termin ? wartenBedingung(w, termin, zeit, 'cc') : null; } catch { bedingung = null; }
             if (bedingung && ['offen', 'wartet'].includes(v.status)) {
+              const vorWarten = v.status;
               setzeWarten(v, bedingung);
               v.aktualisiert = zeit;
               await c.query(`UPDATE sek_vorgaenge SET status = 'wartet', daten = $2::jsonb, updated_at = now() WHERE id = $1`, [a.vorgang, JSON.stringify(v)]);
+              await beobachteUebergang(c as any, { kennung: a.vorgang, von: vorWarten, nach: 'wartet', akteur: 'cc', quelle: 'rueckmeldung.wartet', v, jetzt: zeit, inTransaktion: true });
               await c.query(`UPDATE sek_schritte SET status = 'erloschen', updated_at = now() WHERE vorgang = $1 AND status = 'offen'`, [a.vorgang]);
               await c.query(
                 `INSERT INTO sek_ereignisse (vorgang, schritt, art, kanal, akteur, text, daten, zeit) VALUES ($1,$2,'statuswechsel','agent','cc',$3,$4::jsonb,$5)`,
@@ -186,10 +191,12 @@ export async function rueckmeldungen(o: RueckmeldungOptionen): Promise<{ ergebni
         if (upd.rowCount === 1) {
           const { rows } = await c.query('SELECT daten FROM sek_vorgaenge WHERE id = $1 FOR UPDATE', [p.vorgang]);
           const v: Vorgang = rows[0].daten;
+          const vorAbschluss = v.status;
           v.status = 'erledigt';
           v.verweis = verweis;
           v.aktualisiert = zeit;
           await c.query(`UPDATE sek_vorgaenge SET status = 'erledigt', daten = $2::jsonb, updated_at = now() WHERE id = $1`, [p.vorgang, JSON.stringify(v)]);
+          await beobachteUebergang(c as any, { kennung: p.vorgang, von: vorAbschluss, nach: 'erledigt', akteur: 'cc', quelle: 'rueckmeldung.entwurf', v, jetzt: zeit, inTransaktion: true });
           await c.query(
             `INSERT INTO sek_ereignisse (vorgang, schritt, art, kanal, akteur, text, daten, zeit) VALUES ($1,$2,'abschluss','system','sekretariat',$3,$4::jsonb,$5)`,
             [p.vorgang, p.schritt, verweis, JSON.stringify({ postfach, betreff: k.betreff, mailId: treffer.id, erstellt: treffer.erstellt ?? null, report: k.datei }), zeit]);
@@ -221,10 +228,12 @@ export async function rueckmeldungen(o: RueckmeldungOptionen): Promise<{ ergebni
         if (upd.rowCount === 1) {
           const { rows } = await c.query('SELECT daten FROM sek_vorgaenge WHERE id = $1 FOR UPDATE', [p.vorgang]);
           const v: Vorgang = rows[0].daten;
+          const vorAbschluss = v.status;
           v.status = 'erledigt';
           v.verweis = verweis;
           v.aktualisiert = zeit;
           await c.query(`UPDATE sek_vorgaenge SET status = 'erledigt', daten = $2::jsonb, updated_at = now() WHERE id = $1`, [p.vorgang, JSON.stringify(v)]);
+          await beobachteUebergang(c as any, { kennung: p.vorgang, von: vorAbschluss, nach: 'erledigt', akteur: 'cc', quelle: 'rueckmeldung.report-ok', v, jetzt: zeit, inTransaktion: true });
           await c.query(
             `INSERT INTO sek_ereignisse (vorgang, schritt, art, kanal, akteur, text, daten, zeit) VALUES ($1,$2,'abschluss','system','sekretariat',$3,$4::jsonb,$5)`,
             [p.vorgang, p.schritt, verweis, JSON.stringify({ report: k.datei ?? null, status: k.status }), zeit]);

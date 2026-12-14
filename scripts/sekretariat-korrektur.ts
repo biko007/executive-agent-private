@@ -46,6 +46,6 @@ for (const kennung of roh.nachbewerten ?? []) {
   delete stand.elemente[kennung];
   zurueck.push(kennung);
 }
-await sichereStand(ZUSTAND, stand);
+await sichereStand(ZUSTAND, stand, { akteur: 'korrektur', quelle: 'sekretariat-korrektur' });
 await closePool();
 console.log(JSON.stringify({ korrekturen: roh.korrekturen.length, fehlend, nachbewerten: zurueck, sicherung: stempel }));

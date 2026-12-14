@@ -59,8 +59,10 @@ describe('Doku-Gate SYSTEMHANDBUCH.md', () => {
     expect(collectDocFiles({ ...ea, root: WURZEL }).map((d) => d.relPath)).toContain('docs/SYSTEMHANDBUCH.md');
   });
 
-  test('drei Mermaid-Diagramme, keine Secrets/IBAN/Mailadressen Dritter', () => {
-    expect((HANDBUCH.match(/```mermaid/g) ?? []).length).toBe(3);
+  /* Vier seit 14.12.2026: Das vierte ist das Statusschaubild aus der Übergangstabelle (Umbauplan Stufe 1),
+     erzeugt aus sekretariat/uebergaenge.ts und dort per uebergaenge-gate.test.ts gegen den Code geprüft. */
+  test('vier Mermaid-Diagramme, keine Secrets/IBAN/Mailadressen Dritter', () => {
+    expect((HANDBUCH.match(/```mermaid/g) ?? []).length).toBe(4);
     expect(HANDBUCH).not.toMatch(/\bDE\d{2}\s?\d{4}\s?\d{4}/);
     expect(HANDBUCH).not.toMatch(/sk-[A-Za-z0-9]{10}|ghp_[A-Za-z0-9]{10}/);
     const adressen = [...HANDBUCH.matchAll(/[\w.+-]+@[\w-]+\.[\w.]+/g)].map((m) => m[0].toLowerCase());

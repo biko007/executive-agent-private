@@ -144,7 +144,7 @@ export async function wartendePruefen(o: { zustand: string; jetzt?: Date; log?: 
     await aendereVorgang(o.zustand, v.kennung, (x) => {
       if (x.status !== 'wartet' || !x.warten) return false;
       beendeWarten(x, grund!, zeit, ueberfaellig);
-    }, { abbild: false });
+    }, { abbild: false, akteur: ueberfaellig ? 'terminueberwachung' : 'stundenlauf', quelle: 'warten.wecken' });
     await query(`INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ($1,'statuswechsel','system','zustandsregel',$2,$3::jsonb,$4)`,
       [v.kennung, `Warten beendet: ${grund}`, JSON.stringify({ von: 'wartet', nach: 'offen', worauf: w.worauf, termin: w.termin, ueberfaellig }), zeit]);
     await auditLog({ actor: 'system', module: 'sekretariat', action: 'vorgang.warten-beendet', entityType: 'vorgang', entityId: v.kennung,
@@ -231,7 +231,7 @@ export async function lastschriftenWarten(o: { zustand: string; jetzt?: Date; lo
       setzeWarten(x, neu);
       (x as any).lastschriftWarten = { hash, zeit };
       x.aktualisiert = zeit;
-    }, { abbild: false });
+    }, { abbild: false, akteur: 'stundenlauf', quelle: 'warten.lastschrift' });
     if (!ok) { gesetzt.pop(); continue; }
     /* Nichts freizugeben, solange gewartet wird (wie „wartet“ im Dashboard, akte.ts). */
     await query(`UPDATE sek_schritte SET status = 'erloschen', updated_at = now() WHERE vorgang = $1 AND status = 'offen'`, [v.kennung]);

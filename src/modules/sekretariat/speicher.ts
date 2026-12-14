@@ -31,6 +31,7 @@ import path from 'node:path';
 import { query, getClient } from '../../shared/db/index.js';
 import { ladeJson, schreibeJson } from '../neuheiten/bericht.js';
 import type { ElementStand, Vorgang } from './lauf.js';
+import { beobachteUebergang, type Akteur, type VonStatus } from './uebergaenge.js';
 
 export interface Stand {
   elemente: Record<string, ElementStand>;
@@ -160,7 +161,10 @@ export function fuehreZusammen<T extends object>(alt: T, neu: T, db: T): T {
  * Geänderte Zeilen schreiben. Gibt die Kennungen zurück, bei denen
  * zusammengeführt werden musste (zur Protokollierung).
  */
-export async function sichereStand(zustand: string, s: Stand): Promise<{ geschrieben: number; zusammengefuehrt: string[] }> {
+export async function sichereStand(zustand: string, s: Stand,
+  /** Wer schreibt (Übergangsbeobachtung, Umbauplan Stufe 1); fehlt er, wird nur der Wechsel selbst geprüft. */
+  opt: { akteur?: Akteur; quelle?: string } = {},
+): Promise<{ geschrieben: number; zusammengefuehrt: string[] }> {
   if (s.quelle === 'json') {
     const p = datei(zustand);
     fs.mkdirSync(zustand, { recursive: true });
@@ -179,9 +183,12 @@ export async function sichereStand(zustand: string, s: Stand): Promise<{ geschri
       const jetzt = JSON.stringify(v);
       const alt = geladen.v.get(v.kennung);
       if (alt === jetzt) continue;
+      /* Status vor dem Schreiben: aus der Datenbank, wenn die Zeile dort steht — sonst ist der Vorgang neu. */
+      let vorher: VonStatus = 'neu';
       if (alt !== undefined) {
         const { rows } = await c.query('SELECT daten FROM sek_vorgaenge WHERE id = $1 FOR UPDATE', [v.kennung]);
         const db = rows[0]?.daten as Vorgang | undefined;
+        if (db) vorher = db.status;
         if (db && JSON.stringify(db) !== alt) {
           const ziel = fuehreZusammen(JSON.parse(alt) as Vorgang, v, db);
           /* Im selben Objekt zusammenführen, nicht ersetzen: Der Lauf hält
@@ -192,6 +199,8 @@ export async function sichereStand(zustand: string, s: Stand): Promise<{ geschri
         }
       }
       await schreibeVorgangZeile(c as any, v);
+      await beobachteUebergang(c as any, { kennung: v.kennung, von: vorher, nach: v.status, akteur: opt.akteur ?? 'unbekannt',
+        quelle: opt.quelle ?? 'sichereStand', v, inTransaktion: true });
       geladen.v.set(v.kennung, JSON.stringify(v));
       geschrieben++;
     }
@@ -231,8 +240,9 @@ export async function sichereStand(zustand: string, s: Stand): Promise<{ geschri
  */
 export async function aendereVorgang(
   zustand: string, kennung: string, fn: (v: Vorgang) => boolean | void,
-  /** abbild=false: Abbild nicht je Vorgang neu schreiben — der Aufrufer schreibt es einmal am Ende (Sammelläufe). */
-  opt: { abbild?: boolean } = {},
+  /** abbild=false: Abbild nicht je Vorgang neu schreiben — der Aufrufer schreibt es einmal am Ende (Sammelläufe).
+      akteur/quelle: für die Übergangsbeobachtung (Umbauplan Stufe 1). */
+  opt: { abbild?: boolean; akteur?: Akteur; quelle?: string } = {},
 ): Promise<Vorgang | null> {
   if ((await aktiverSpeicher()) === 'json') {
     const p = datei(zustand);
@@ -248,8 +258,11 @@ export async function aendereVorgang(
     await c.query('BEGIN');
     const { rows } = await c.query('SELECT daten FROM sek_vorgaenge WHERE id = $1 FOR UPDATE', [kennung]);
     const v = rows[0]?.daten as Vorgang | undefined;
+    const vorher = v?.status;
     if (v && fn(v) !== false) {
       await schreibeVorgangZeile(c as any, v);
+      await beobachteUebergang(c as any, { kennung, von: vorher!, nach: v.status, akteur: opt.akteur ?? 'unbekannt',
+        quelle: opt.quelle ?? 'aendereVorgang', v, inTransaktion: true });
       ergebnis = v;
     }
     await c.query('COMMIT');

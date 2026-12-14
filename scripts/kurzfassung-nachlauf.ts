@@ -59,7 +59,7 @@ try {
       console.log(`${v.kurz ?? id}\t${k}`);
       if (trocken) continue;
       /* Nur das Feld; `aktualisiert` bleibt, sonst zählte die Wartezeit neu. */
-      await aendereVorgang(zustand, id, (x) => { x.kurzfassung = k; }, { abbild: false });
+      await aendereVorgang(zustand, id, (x) => { x.kurzfassung = k; }, { abbild: false, akteur: 'skript', quelle: 'kurzfassung-nachlauf' });
       geschrieben++;
     }
   }

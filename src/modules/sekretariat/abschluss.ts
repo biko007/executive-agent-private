@@ -82,7 +82,7 @@ export async function erzeugeAbschluesse(o: { ki: KiClient; zustand: string; gre
       const neu = await aendereVorgang(o.zustand, v.kennung, (x) => {
         if (x.abschluss?.quelle === 'owner' || x.status !== 'erledigt') return false;   // inzwischen Owner-Text oder wieder offen
         x.abschluss = { text, zeit, quelle: 'ki', stand: x.aktualisiert };
-      }, { abbild: false });
+      }, { abbild: false, akteur: 'stundenlauf', quelle: 'abschluss.vermerk' });
       if (neu) {
         await query(`INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten) VALUES ($1,'vermerk','system','sekretariat',$2,$3::jsonb)`,
           [v.kennung, text, JSON.stringify({ quelle: 'ki', grundlage: { elemente: el.rows.length, ereignisse: er.rows.length } })]);
@@ -104,7 +104,7 @@ export async function abschlussSetzen(schluessel: string, text: string, akteur: 
   const { rows } = await query<{ id: string }>('SELECT id FROM sek_vorgaenge WHERE id = $1 OR kurz = $1', [schluessel]);
   if (!rows[0]) throw Object.assign(new Error('Vorgang unbekannt'), { status: 404, code: 'VORGANG_UNBEKANNT' });
   const zeit = new Date().toISOString();
-  await aendereVorgang(zustand, rows[0].id, (v) => { v.abschluss = { text: t, zeit, quelle: 'owner', stand: v.aktualisiert }; });
+  await aendereVorgang(zustand, rows[0].id, (v) => { v.abschluss = { text: t, zeit, quelle: 'owner', stand: v.aktualisiert }; }, { akteur: 'owner', quelle: 'abschluss.owner' });
   const c = await getClient();
   try {
     await c.query(`INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten) VALUES ($1,'vermerk','dashboard',$2,$3,'{"quelle":"owner"}'::jsonb)`,

@@ -787,7 +787,7 @@ export async function rueckgaengig(zustand: string, buchungId: number, akteur = 
   for (const v of vg) {
     await aendereVorgang(zustand, v.id, (x) => {
       x.buchung = { ...x.buchung!, status: 'zurueckgenommen', text: `Buchung #${buchungId} zurückgenommen — bitte selbst buchen`, zeit: new Date().toISOString() };
-    });
+    }, { akteur: 'belegautomatik', quelle: 'belegautomatik.zuruecknehmen' });
     await query(`INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten) VALUES ($1,'entscheidung','dashboard',$2,$3,$4::jsonb)`,
       [v.id, akteur, `Automatische Buchung #${buchungId} zurückgenommen`, JSON.stringify({ buchungId })]);
   }
@@ -928,7 +928,7 @@ export async function belegautomatik(o: {
           if (v.buchung?.status === 'zurueckgenommen') return false;
           if (v.buchung?.text === marke.text) return false;
           v.buchung = marke;
-        }, { abbild: false });
+        }, { abbild: false, akteur: 'belegautomatik', quelle: 'belegautomatik.buchung' });
       }
     } catch (err: any) {
       erg.fehler++;

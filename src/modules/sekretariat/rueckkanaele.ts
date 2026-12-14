@@ -137,7 +137,7 @@ export async function fremdbuchungenAbgleichen(o: AbgleichOptionen): Promise<{ z
     await aendereVorgang(o.zustand, v.kennung, (x) => {
       x.buchung = { status: 'gebucht', text, zeit, ...(eigen ? { buchungId: eigen.id } : {}),
         betrag: treffer.reduce((a, b) => a + b.betrag, 0), quelle: 'bikosoc' };
-    }, { abbild: false });
+    }, { abbild: false, akteur: 'zahlungsabgleich', quelle: 'rueckkanaele.fremdbuchung' });
     await auditLog({ actor: 'system', module: 'sekretariat', action: 'vorgang.buchung-bikosoc', entityType: 'vorgang', entityId: v.kennung,
       after: { buchungen: treffer.map((b) => b.id) }, source: 'rueckkanaele' });
     zugeordnet++;
@@ -225,7 +225,7 @@ export async function termineAbgleichen(o: AbgleichOptionen & { kalender: Kalend
     if (o.trocken) { log(`[trocken] Termin ${v.kurz ?? v.kennung}: „${termin.betreff}“ ${anzeige}`); gefunden++; continue; }
     const r = await neuerSchritt(v, tatsachenVon({ ...v, termin }), schrittNachTerminOhneKi(v, anzeige), o.ki, log);
     kosten += r.kosten;
-    await anwenden(o.zustand, v, r.neu, r.erledigt, `Termin im Kalender: ${termin.betreff} am ${anzeige}`, (x) => { x.termin = termin; }, jetzt.toISOString());
+    await anwenden(o.zustand, v, r.neu, r.erledigt, `Termin im Kalender: ${termin.betreff} am ${anzeige}`, (x) => { x.termin = termin; }, jetzt.toISOString(), 'kalender');
     await auditLog({ actor: 'system', module: 'sekretariat', action: 'vorgang.termin', entityType: 'vorgang', entityId: v.kennung,
       after: { datum, erledigt: r.erledigt }, source: 'rueckkanaele' });
     gefunden++;

@@ -164,7 +164,7 @@ export async function vorschlagEntscheiden(zustand: string, vorgang: string, ja:
   await aendereVorgang(zustand, v.kennung, (x) => {
     x.zahlungAbgelehnt = [...new Set([...(x.zahlungAbgelehnt ?? []), zv.umsatz])].slice(-50);
     delete x.zahlungVorschlag;
-  });
+  }, { akteur: 'owner', quelle: 'bewegungen.zuordnen' });
   await auditLog({ actor, module: 'sekretariat', action: 'zahlungsvorschlag.abgelehnt', entityType: 'vorgang', entityId: v.kennung, after: { umsatz: zv.umsatz }, source: 'dashboard' });
   return { ok: true, abgelehnt: zv.umsatz };
 }
@@ -194,7 +194,7 @@ export async function bewegungZuordnen(zustand: string, id: number, eingabe: { v
     const mit = { ...vorher, zahlung } as Vorgang;
     const grund = schlussGrund(mit);
     await anwenden(zustand, vorher, grund ? schlussText(mit) : schrittOhneKi(vorher, zahlung as Zahlung), !!grund,
-      `Zahlung zugeordnet (${actor}): ${zahlungText(zahlung as Zahlung)}`, (x) => { x.zahlung = zahlung; delete x.zahlungVorschlag; }, zeit);
+      `Zahlung zugeordnet (${actor}): ${zahlungText(zahlung as Zahlung)}`, (x) => { x.zahlung = zahlung; delete x.zahlungVorschlag; }, zeit, 'owner');
     await schreibeAbbild(zustand);
     await auditLog({ actor, module: 'sekretariat', action: 'bewegung.vorgang', entityType: 'banking_transaction', entityId: String(id), after: { vorgang: v[0].id }, source: 'dashboard' });
     return { ok: true, vorgang: v[0].id };

@@ -31,7 +31,7 @@ for (const v of vj.vorgaenge) {
 if (!probe && neu.length) {
   const stempel = new Date().toISOString().replace(/[-:]/g, '').slice(0, 13);
   fs.copyFileSync(pv, `${pv}.vor-kurz-${stempel}`);
-  await sichereStand(ZUSTAND, vj);
+  await sichereStand(ZUSTAND, vj, { akteur: 'skript', quelle: 'sekretariat-kurz-nachziehen' });
   console.error(`Sicherung vorgaenge.json.vor-kurz-${stempel}`);
 }
 console.log(JSON.stringify({ probe, gesetzt: neu.length, neu }, null, 1));

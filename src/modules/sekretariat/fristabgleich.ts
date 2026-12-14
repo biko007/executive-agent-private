@@ -270,7 +270,7 @@ export async function fristAbgleich(z: AbgleichZugriff): Promise<{ geprueft: num
         if (!f || f.erledigt || f.was !== e.frist.text || f.angelegt !== e.frist.seit) return false;
         Object.assign(f, { erledigt: e.erledigtAm, beleg: e.mail, vorschlagFolge: e.vorschlag });
         v.aktualisiert = jetzt.toISOString();
-      });
+      }, { akteur: 'terminueberwachung', quelle: 'fristabgleich' });
       if (geaendert) await auditZeile(z, 'sekretariat_frist', e);
     }
   }
