@@ -472,9 +472,10 @@ async function gesendeteMails(seitIso: string): Promise<GesendeteMail[]> {
 
 /** Gesendete Elemente eines Postfachs mit Gesprächskennung (eigene Antworten → Vorgang, Owner 03.12.2026). */
 async function gesendetMitGespraech(postfach: string, seitIso: string) {
-  const out: Array<{ postfach: string; id: string; mailId: string; betreff: string; an: string[]; zeit: string; konversation: string | null }> = [];
+  const out: Array<{ postfach: string; id: string; mailId: string; betreff: string; an: string[]; zeit: string; konversation: string | null;
+    text?: string; anhaenge?: string[]; mitAnhang?: boolean }> = [];
   let url: string | null = `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(postfach)}/mailFolders/sentitems/messages`
-    + `?$select=id,internetMessageId,subject,toRecipients,ccRecipients,sentDateTime,conversationId&$top=100&$orderby=sentDateTime desc`
+    + `?$select=id,internetMessageId,subject,toRecipients,ccRecipients,sentDateTime,conversationId,hasAttachments,bodyPreview&$top=100&$orderby=sentDateTime desc`
     + `&$filter=${encodeURIComponent(`sentDateTime ge ${seitIso}`)}`;
   for (let seite = 0; url && seite < 10; seite++) {
     const j: any = await graphGet(env('M365_TENANT_ID'), env('M365_CLIENT_ID'), env('M365_CLIENT_SECRET'), url);
@@ -482,8 +483,20 @@ async function gesendetMitGespraech(postfach: string, seitIso: string) {
       postfach, id: m.id, mailId: String(m.internetMessageId), betreff: String(m.subject || ''),
       an: [...(m.toRecipients ?? []), ...(m.ccRecipients ?? [])].map((r: any) => String(r?.emailAddress?.address || '').toLowerCase()).filter(Boolean),
       zeit: String(m.sentDateTime || ''), konversation: m.conversationId ? String(m.conversationId) : null,
+      text: String(m.bodyPreview || '').slice(0, 500), mitAnhang: !!m.hasAttachments,
     });
     url = j?.['@odata.nextLink'] ?? null;
+  }
+  /* Anhangsnamen (Owner 14.12.2026, Anhang-Regel): nur für Mails mit Anhang und nur die Namen, ohne eingebettete
+     Bilder (Signaturen). Ein Abruffehler lässt `anhaenge` weg — die Zuordnung über den Verlauf läuft trotzdem. */
+  for (const m of out) {
+    if (!m.mitAnhang) continue;
+    try {
+      const j: any = await graphGet(env('M365_TENANT_ID'), env('M365_CLIENT_ID'), env('M365_CLIENT_SECRET'),
+        `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(postfach)}/messages/${encodeURIComponent(m.id)}/attachments?$select=name,isInline`);
+      m.anhaenge = (j?.value ?? []).filter((a: any) => !a?.isInline && a?.name).map((a: any) => String(a.name));
+    } catch { /* ohne Anhangsnamen weiter */ }
+    delete m.mitAnhang;
   }
   return out;
 }

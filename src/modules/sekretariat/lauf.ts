@@ -17,6 +17,8 @@
 
 import { beendeWarten } from './warten.js';
 import { kandidatenNachNummer, vorgangPerNummer } from './nummern.js';
+import { kandidatenNachGegenueber } from './kandidaten.js';
+import { vorgangPerAnhang } from './gesendet.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -62,6 +64,8 @@ export interface ElementStand {
   wartend?: Element;
   /** Eigene Mail aus Gesendete Elemente (gesendet.ts, Owner 03.12.2026); sonst eingegangen. */
   richtung?: 'gesendet';
+  /** Eigene Mail: Dateinamen der Anhänge ohne eingebettete Bilder (Owner 14.12.2026) — für die Anhang-Regel. */
+  anhaenge?: string[];
 }
 
 export interface Vorgang {
@@ -274,9 +278,19 @@ export function vorgangKennung(titel: string, erstellt: string): string {
 }
 
 /** Vorgänge der letzten 90 Tage für den Prompt. */
+/** Status, die noch eine Sache tragen — sie gehen in der KI-Liste vor erledigten. */
+const LISTE_VORRANG = new Set(['offen', 'wartet', 'freigegeben', 'ruhend']);
+
 export function vorgangsListe(s: Speicher, jetzt: Date): string[] {
   const grenze = new Date(jetzt.getTime() - 90 * 86_400_000).toISOString();
-  return s.vorgaenge.filter((v) => v.aktualisiert >= grenze && v.status !== 'abgelegt').map((v) => {
+  /* Reihenfolge (Owner-Befund 14.12.2026, N24-Stromliefervertrag): Die KI liest höchstens 120 Zeilen (ki.ts).
+     Bis dahin kam die Liste in Anlagereihenfolge, die älteste zuerst — seit 17.11.2026 (über 120 Einträge)
+     waren alle jüngeren Vorgänge für die Zuordnung unsichtbar und neue Post wurde ein Doppel. Jetzt:
+     offene, wartende, freigegebene und ruhende zuerst, darin der zuletzt bearbeitete oben. */
+  const vorrang = (v: Vorgang) => (LISTE_VORRANG.has(v.status) ? 1 : 0);
+  return s.vorgaenge.filter((v) => v.aktualisiert >= grenze && v.status !== 'abgelegt')
+    .sort((a, b) => vorrang(b) - vorrang(a) || String(b.aktualisiert).localeCompare(String(a.aktualisiert)))
+    .map((v) => {
     const el = v.elemente.slice(-4).map((k) => s.elemente[k]).filter(Boolean)
       .map((e) => `${e.datum.slice(0, 10)} ${e.typ === 'mail' ? 'Mail' : 'Dok'} „${e.titel.slice(0, 60)}"`).join('; ');
     return `${v.kennung} | ${v.kurz ?? '–'} | ${v.titel} | ${v.objekt ?? (v.mandant ? `Mandant ${v.mandant}` : '–')} | ${el}`;
@@ -485,7 +499,8 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
     }
     let antwort;
     try {
-      antwort = await bewerteMitKi(e, kontext, d.ki, kandidatenNachNummer(e, s.vorgaenge, s.elemente));
+      antwort = await bewerteMitKi(e, kontext, d.ki, kandidatenNachNummer(e, s.vorgaenge, s.elemente),
+        kandidatenNachGegenueber(e, s.vorgaenge, s.elemente as any, (d.kontext.objekte ?? []).map((o) => o.kuerzel)));
     } catch (x: any) {
       antwort = { bewertung: null, fehler: String(x?.message ?? x).slice(0, 200), tokensEin: 0, tokensAus: 0, aufrufe: 1 };
     }
@@ -577,8 +592,12 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
     }
     const perTitel = s.vorgaenge.find((v) => v.titel.toLowerCase() === b.vorgang.titel.toLowerCase()
       && (v.objekt ?? '') === (b.objekt ?? ''))?.kennung ?? null;
-    let v = s.vorgaenge.find((x) => x.kennung === (perThread ?? perNummer ?? perKi ?? perTitel));
-    if (perNummer && !perThread && perNummer !== perKi) d.log?.(`[sekretariat] ${e.kennung} über die Rechnungsnummer zu ${perNummer}`);
+    /* Anhang hart (Owner 14.12.2026, N24-Stromliefervertrag): Ein Dokument mit genau dem Dateinamen eines Anhangs
+       einer eigenen gesendeten Mail (±48 h) gehört zu deren Vorgang — es ist dieselbe Datei. */
+    const perAnhang = perThread ? null : vorgangPerAnhang(e, s.elemente);
+    let v = s.vorgaenge.find((x) => x.kennung === (perThread ?? perAnhang ?? perNummer ?? perKi ?? perTitel));
+    if (perAnhang && perAnhang !== perKi) d.log?.(`[sekretariat] ${e.kennung} über den Anhang einer eigenen Mail zu ${perAnhang}`);
+    if (perNummer && !perThread && !perAnhang && perNummer !== perKi) d.log?.(`[sekretariat] ${e.kennung} über die Rechnungsnummer zu ${perNummer}`);
     if (!v) {
       v = { kennung: vorgangKennung(b.vorgang.titel, `${zeit}|${e.kennung}`),
         kurz: vergibKurz({ titel: b.vorgang.titel, objekt: b.objekt }, b.vorgang.kurz, s.vorgaenge), titel: b.vorgang.titel, objekt: b.objekt,

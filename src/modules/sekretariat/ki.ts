@@ -154,14 +154,19 @@ export function nutzerPrompt(e: Element): string {
 }
 
 /** Eine Neuheit bewerten. Ungültiges JSON → ein zweiter Versuch mit Hinweis. */
-export async function bewerteMitKi(e: Element, k: Kontext, client: KiClient, kandidaten: string[] = []): Promise<KiAntwort> {
+export async function bewerteMitKi(e: Element, k: Kontext, client: KiClient, kandidaten: string[] = [], passende: string[] = []): Promise<KiAntwort> {
   if (gesundheitImText(e)) throw new Error('Gesundheitspost darf nicht an das Modell');
   const system = systemBloecke(k);
   /* Erledigte/ruhende Vorgänge mit gleicher Nummer (nummern.ts) — in der Nutzernachricht, der Systemteil bleibt im Cache. */
   const zusatz = kandidaten.length
     ? `\n\n## Erledigte oder ruhende Vorgänge mit gleicher Nummer wie in dieser Post — Kennung | Kurzbezeichnung | Titel | Objekt | Status | Nummer\nGeht es um dieselbe Sache, diese Kennung als „bestehend“ wählen (der Vorgang wird dann wieder geöffnet); sonst ignorieren.\n${kandidaten.join('\n')}`
     : '';
-  let nutzer = nutzerPrompt(e) + zusatz;
+  /* Offene Vorgänge mit gleichem Gegenüber oder Objekt (kandidaten.ts, Owner 14.12.2026): auch die, die in der
+     auf 120 Zeilen gekürzten Liste im Systemteil fehlen. */
+  const zusatzPassend = passende.length
+    ? `\n\n## Offene Vorgänge, die zu dieser Post passen könnten (gleicher Absender oder gleiches Objekt) — Kennung | Kurzbezeichnung | Titel | Objekt | Status | Grund\nGeht es um dieselbe Sache, diese Kennung als „bestehend“ wählen; sonst ignorieren.\n${passende.join('\n')}`
+    : '';
+  let nutzer = nutzerPrompt(e) + zusatz + zusatzPassend;
   let ein = 0; let aus = 0; let lesen = 0; let schreiben = 0; let letzterFehler = ''; let aufrufe = 0;
   for (let versuch = 0; versuch < 2; versuch++) {
     aufrufe++;

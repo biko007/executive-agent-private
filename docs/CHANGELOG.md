@@ -4,6 +4,14 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 14.12.2026 — Vorgangsliste für die KI, Anhang-Regel, unterschriebener Vertrag („Freigabe Fix Vorgangsliste“)
+
+- Befund N24-Stromliefervertrag: Scan des unterschriebenen SWT-Vertrags wurde ein Doppel; die KI sah nur die ältesten 120 von 353 Vorgängen (richtiger auf Platz 320), seit 17.11.2026 für alle jüngeren Vorgänge.
+- `lauf.ts` `vorgangsListe`: offene/wartende/freigegebene/ruhende zuerst, darin neueste. Neu `kandidaten.ts` (gleicher Absender oder Objekt + gemeinsames Wort, ≤ 8) als eigener Abschnitt der Nutzernachricht (`ki.ts`).
+- `gesendet.ts`: Anhangsnamen und Textvorschau der gesendeten Mail (Graph, `neuheiten-stunde.ts`); `vorgangPerAnhang` (harte Zuordnung in `lauf.ts`), Anhang-Nachzug mit Abschluss der leeren Quelle (Akteur `schlussregel`); „unterschriebener Vertrag anbei“ → wartet auf Bestätigung.
+- Nicht umgesetzt: Betreff+Empfänger-Weg auch für M365 (Teil 4) – widerspricht der Owner-Regel 03.12.2026 „nie über Betreff“ und deren Tests; braucht eigene Owner-Entscheidung.
+- Tests `vorgangsliste-anhang.test.ts` (10, Messlatte N24-Fall).
+
 ## 14.12.2026 — Umbau Stufe 3b/4b (rote Zone): Migration 003, „ruht“, „fehlgeschlagen“, Auftragsablauf
 
 - Migration `sekretariat/003_schritt_zustaende.sql` (CHECK erweitert, Spalte `ruht_von`); `stelleSchritteSicher` weckt ruhende Schritte; `auftraegeAblaufen` (24 h); Tabellenzeile freigegeben → offen auch Terminüberwachung. Test `umbau-rot.test.ts`.

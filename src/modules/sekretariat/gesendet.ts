@@ -29,7 +29,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { kurzId } from '../mail-register/relevanz.js';
-import { ladeStand, sichereStand, aktiverSpeicher, type Stand } from './speicher.js';
+import { ladeStand, sichereStand, aktiverSpeicher, aendereVorgang, type Stand } from './speicher.js';
 import type { ElementStand, Vorgang } from './lauf.js';
 
 export interface EigeneMail {
@@ -46,9 +46,15 @@ export interface EigeneMail {
   gespraech: string[];
   /** IMAP-Mail ohne Verweis auf eine andere Mail (Yahoo entfernt In-Reply-To, References zeigt nur auf sich selbst). */
   ohneVerlauf?: boolean;
+  /** Dateinamen der Anhänge ohne eingebettete Bilder (Owner 14.12.2026); fehlt, wenn die Quelle sie nicht liefert. */
+  anhaenge?: string[];
+  /** Textvorschau (Graph bodyPreview) — nur für die Erkennung „unterschriebener Vertrag anbei“. */
+  text?: string;
 }
 
-export interface Zuordnung { vorgang: string; element: string; wartet: boolean; zeit: string; an: string[]; postfach: string }
+/** Ein Dokument, das über den Anhang dieser Mail in deren Vorgang geholt wurde; `leer` = Quelle hat nichts mehr. */
+export interface Nachzug { element: string; von: string; leer: boolean }
+export interface Zuordnung { vorgang: string; element: string; wartet: boolean; zeit: string; an: string[]; postfach: string; nachgezogen?: Nachzug[] }
 
 const norm = (id: string) => String(id || '').trim().toLowerCase();
 /** Terminantworten aus dem Kalender: keine Mail im Sinne des Vorgangs — nicht übernehmen. */
@@ -58,6 +64,33 @@ const WEITERLEITUNG = /^\s*(wg|fw|fwd)\s*:/i;
 /** Eigene und Allerwelts-Domains zählen nicht als „Firma der Gegenseite“. */
 const OHNE_DOMAIN = /^(bikolino\.com|gmail\.com|googlemail\.com|yahoo\.[a-z.]+|gmx\.[a-z.]+|web\.de|t-online\.de|outlook\.[a-z.]+|hotmail\.[a-z.]+|icloud\.com|me\.com|proton(mail)?\.[a-z]+|pm\.me)$/i;
 const domain = (a: string) => a.slice(a.lastIndexOf('@') + 1).toLowerCase();
+/** Fenster, in dem ein abgelegtes Dokument und ein Mailanhang als dieselbe Datei gelten. */
+const ANHANG_FENSTER_MS = 48 * 3_600_000;
+const dateiname = (n: string) => String(n || '').trim().toLowerCase();
+/** „anbei der unterschriebene Vertrag“, „unterzeichnet zurück“, „signed contract“ … */
+const UNTERSCHRIEBEN = /\b(unterschrieben\w*|unterzeichnet\w*|signiert\w*|gegengezeichnet\w*|signed)\b/i;
+
+/**
+ * Anhang-Regel (Owner 14.12.2026, N24-Stromliefervertrag): Der Owner scannt einen unterschriebenen Vertrag
+ * nach /Scans und schickt dieselbe Datei als Anhang. Ein Dokument, dessen Dateiname genau einem Anhang einer
+ * eigenen gesendeten Mail eines Vorgangs entspricht (±48 h), gehört zu diesem Vorgang. Mehrere Vorgänge → keiner.
+ */
+export function vorgangPerAnhang(
+  e: { typ: string; titel: string; datum: string },
+  elemente: Record<string, Pick<ElementStand, 'richtung' | 'anhaenge' | 'vorgang' | 'datum'> | undefined>,
+): string | null {
+  if (e.typ !== 'dokument') return null;
+  const name = dateiname(e.titel);
+  const t = Date.parse(e.datum);
+  if (!name || !Number.isFinite(t)) return null;
+  const treffer = new Set<string>();
+  for (const x of Object.values(elemente)) {
+    if (!x?.vorgang || x.richtung !== 'gesendet' || !x.anhaenge?.length) continue;
+    if (Math.abs(Date.parse(x.datum) - t) > ANHANG_FENSTER_MS) continue;
+    if (x.anhaenge.some((a) => dateiname(a) === name)) treffer.add(x.vorgang);
+  }
+  return treffer.size === 1 ? [...treffer][0] : null;
+}
 
 /**
  * Echte Antwort an die Gegenseite (Owner 03.12.2026, nach Probelauf): keine Weiterleitung, und
@@ -137,11 +170,15 @@ export function ordneEigeneZu(s: Stand, mails: EigeneMail[], zeit: string, entwu
       vorgang: v.kennung, richtung: 'gesendet',
       begruendung: `Eigene Mail aus ${m.postfach} an ${m.an.join(', ') || '—'} — über den Mailverlauf zugeordnet`,
       beleg: m.mailId,
+      ...(m.anhaenge?.length ? { anhaenge: m.anhaenge } : {}),
     };
     s.elemente[kennung] = el;
     if (!v.elemente.includes(kennung)) v.elemente.push(kennung);
     vorgangPerId.set(norm(m.mailId), v.kennung);
-    const eingang = v.elemente.map((k) => s.elemente[k] as ElementStand | undefined).filter((e): e is ElementStand => !!e && e.richtung !== 'gesendet');
+    const nachgezogen = holeAnhangDokumente(s, v, m);
+    /* Nachgezogene Dokumente sind die eigene Datei, keine Post der Gegenseite — sie zählen nicht als „letzter Eingang“. */
+    const geholt = new Set(nachgezogen.map((n) => n.element));
+    const eingang = v.elemente.map((k) => s.elemente[k] as ElementStand | undefined).filter((e): e is ElementStand => !!e && e.richtung !== 'gesendet' && !geholt.has(e.kennung));
     const letzteEingang = eingang.map((e) => e.datum).sort().slice(-1)[0] ?? '';
     const wartet = (v.status === 'offen' || v.status === 'wartet' || v.status === 'freigegeben') && m.zeit >= letzteEingang
       && antwortetGegenseite(m, eingang.filter((e) => e.typ === 'mail').map((e) => e.von));
@@ -152,11 +189,49 @@ export function ordneEigeneZu(s: Stand, mails: EigeneMail[], zeit: string, entwu
       v.wartetAuf = `Antwort auf Ihre Mail vom ${tag} an ${m.an.join(', ') || 'die Gegenseite'}`;
       /* Stufe 2 (Übergangstabelle): „wartet“ braucht einen Termin. Die Frist, wenn sie noch kommt, sonst 14 Tage nach
          der eigenen Mail, frühestens morgen. Geweckt wird durch die Antwort (lauf.ts, eigeneAntwort) oder den Termin. */
+      /* Unterschriebenes Dokument anbei (Owner 14.12.2026, N24-Stromliefervertrag): Gewartet wird nicht auf
+         „eine Antwort“, sondern auf die Bestätigung bzw. Gegenzeichnung — das steht dann auch so im Vorgang. */
+      const pdf = (m.anhaenge ?? []).find((a) => /\.pdf$/i.test(a));
+      if (pdf && UNTERSCHRIEBEN.test(`${m.betreff}\n${m.text ?? ''}`)) {
+        const was = /vertrag|vereinbarung|auftrag/i.test(`${m.betreff} ${m.text ?? ''} ${pdf}`) ? 'Vertrags' : 'Dokuments';
+        v.wartetAuf = `Bestätigung des unterschriebenen ${was} durch ${m.an.join(', ') || 'die Gegenseite'}`;
+        v.naechsterSchritt = `Sie haben am ${tag} den unterschriebenen ${was === 'Vertrags' ? 'Vertrag' : 'Dokument'} gesendet (${m.postfach}: „${m.betreff}“, Anhang „${pdf}“). Bestätigung bzw. Gegenzeichnung abwarten, danach ablegen und die Daten übernehmen.`;
+      } else {
+        v.naechsterSchritt = `Sie haben am ${tag} selbst geantwortet (${m.postfach}: „${m.betreff}“). Warten auf Antwort.`;
+      }
       v.warten = { worauf: v.wartetAuf, termin: antwortTermin(m.zeit, v.frist, zeit), seit: m.zeit, betrag: null, worte: [], quelle: 'owner' };
-      v.naechsterSchritt = `Sie haben am ${tag} selbst geantwortet (${m.postfach}: „${m.betreff}“). Warten auf Antwort.`;
     }
     v.aktualisiert = zeit;
-    raus.push({ vorgang: v.kennung, element: kennung, wartet, zeit: m.zeit, an: m.an, postfach: m.postfach });
+    raus.push({ vorgang: v.kennung, element: kennung, wartet, zeit: m.zeit, an: m.an, postfach: m.postfach, ...(nachgezogen.length ? { nachgezogen } : {}) });
+  }
+  return raus;
+}
+
+/**
+ * Anhang-Nachzug (Owner 14.12.2026): Lag die Datei schon VOR der Mail als Dokument in einem eigenen, frisch
+ * angelegten Vorgang (Scan um 20:17, Mail um 20:22, beide im selben Stundenlauf), wird das Dokument in den
+ * Vorgang der Mail geholt. Nur wenn der Quellvorgang offen ist, höchstens 48 h vor der Mail angelegt wurde und
+ * aus nichts anderem besteht als solchen Dokumenten — einen gewachsenen Vorgang zerlegt die Regel nie.
+ * Den Status der leeren Quelle setzt eigeneAntworten (Akteur schlussregel), nicht diese reine Funktion.
+ */
+function holeAnhangDokumente(s: Stand, v: Vorgang, m: EigeneMail): Nachzug[] {
+  const namen = new Set((m.anhaenge ?? []).map(dateiname).filter(Boolean));
+  if (!namen.size) return [];
+  const t = Date.parse(m.zeit);
+  const passt = (e: ElementStand | undefined): e is ElementStand => !!e && e.typ === 'dokument'
+    && namen.has(dateiname(e.titel)) && Math.abs(Date.parse(e.datum) - t) <= ANHANG_FENSTER_MS;
+  const raus: Nachzug[] = [];
+  for (const q of s.vorgaenge as Vorgang[]) {
+    if (q.kennung === v.kennung || q.status !== 'offen' || !q.elemente.length) continue;
+    if (!(Date.parse(q.erstellt) >= t - ANHANG_FENSTER_MS)) continue;
+    const els = q.elemente.map((k) => s.elemente[k] as ElementStand | undefined);
+    if (!els.every(passt)) continue;
+    for (const e of els as ElementStand[]) {
+      e.vorgang = v.kennung;
+      if (!v.elemente.includes(e.kennung)) v.elemente.push(e.kennung);
+      raus.push({ element: e.kennung, von: q.kennung, leer: true });
+    }
+    q.elemente = [];
   }
   return raus;
 }
@@ -210,7 +285,8 @@ export async function eigeneAntworten(d: EigeneAntwortenDeps): Promise<{ gepruef
       const ohneVerlauf = m.gespraech !== undefined && m.gespraech.every((id) => norm(id).replace('.ref@', '@') === eigen);
       const gespraech = (m.gespraech ?? (m.konversation ? await d.holeGespraech(p, m.konversation) : []))
         .filter((id) => norm(id) !== norm(m.mailId));
-      neu.push({ postfach: m.postfach, id: m.id, mailId: m.mailId, betreff: m.betreff, an: m.an, zeit: m.zeit, gespraech, ohneVerlauf });
+      neu.push({ postfach: m.postfach, id: m.id, mailId: m.mailId, betreff: m.betreff, an: m.an, zeit: m.zeit, gespraech, ohneVerlauf,
+        ...(m.anhaenge ? { anhaenge: m.anhaenge } : {}), ...(m.text ? { text: m.text } : {}) });
       geprueft.push(k);
       schon.add(k);
     }
@@ -218,6 +294,32 @@ export async function eigeneAntworten(d: EigeneAntwortenDeps): Promise<{ gepruef
   const zugeordnet = ordneEigeneZu(s, neu, zeit, d.offeneEntwuerfe ? await d.offeneEntwuerfe() : []);
   if (zugeordnet.length) {
     await sichereStand(d.zustand, s, { akteur: 'stundenlauf', quelle: 'gesendet' });
+    /* Anhang-Nachzug: die leer gewordene Quelle ist ein Doppel derselben Sache — erledigt mit Verweis.
+       Akteur schlussregel (Übergangstabelle: regelbasierter Abschluss), mit Verlauf in beiden Vorgängen. */
+    for (const z of zugeordnet) {
+      for (const quelle of [...new Set((z.nachgezogen ?? []).filter((n) => n.leer).map((n) => n.von))]) {
+        const ziel = s.vorgaenge.find((x) => x.kennung === z.vorgang) as Vorgang;
+        const r = await aendereVorgang(d.zustand, quelle, (q) => {
+          if (q.status !== 'offen' || q.elemente.length) return false;
+          q.status = 'erledigt';
+          q.verweis = `Zusammengeführt in ${ziel.kurz ?? ziel.kennung} (gleiche Datei als Anhang Ihrer Mail „${z.element}“)`;
+          (q as any).zusammengefuehrtIn = ziel.kennung;
+          q.aktualisiert = zeit;
+        }, { akteur: 'schlussregel', quelle: 'gesendet.anhang' });
+        if (!r) continue;
+        d.log?.(`[sekretariat] ${quelle} über den Anhang der eigenen Mail ${z.element} in ${z.vorgang} zusammengeführt`);
+        if (d.query && (await aktiverSpeicher()) === 'db') {
+          await d.query(`UPDATE sek_schritte SET status = 'erloschen', updated_at = now() WHERE vorgang = $1 AND status IN ('offen','pruefen')`, [quelle]);
+          for (const [vg, text, daten] of [
+            [quelle, `Zusammengeführt in ${ziel.kurz ?? ziel.kennung}: dieselbe Datei ging als Anhang Ihrer Mail mit`, { ziel: z.vorgang, mail: z.element }],
+            [z.vorgang, `Dokument aus ${r.kurz ?? quelle} hierher geholt: dieselbe Datei als Anhang Ihrer Mail`, { quelle, mail: z.element }],
+          ] as const) {
+            await d.query(`INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ($1,'statuswechsel','system','schlussregel',$2,$3::jsonb,$4)`,
+              [vg, text, JSON.stringify(daten), zeit]);
+          }
+        }
+      }
+    }
     if (d.query && (await aktiverSpeicher()) === 'db') {
       for (const z of zugeordnet.filter((x) => x.wartet)) {
         const v = s.vorgaenge.find((x) => x.kennung === z.vorgang) as Vorgang;
