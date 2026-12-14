@@ -9,7 +9,7 @@
 import path from 'node:path';
 import { query, closePool } from '../src/shared/db/index.js';
 import { merkmaleVon, findeZahlung, beinaheTreffer, type ElementAuszug, type Umsatz } from '../src/modules/sekretariat/zahlungsabgleich.js';
-import { kontoMandant, ladeObjektTraeger } from '../src/modules/sekretariat/sperren.js';
+import { kontoMandant, ladeObjektTraeger, ladeGemischteKonten } from '../src/modules/sekretariat/sperren.js';
 import { abgleichStand, haengeRueckblick, rueckblickGate, ladeRueckblicke } from '../src/modules/sekretariat/rueckblick.js';
 import type { Vorgang } from '../src/modules/sekretariat/lauf.js';
 
@@ -20,13 +20,14 @@ const { rows: elemente } = await query<ElementAuszug>(
   `SELECT daten->>'vorgang' AS vorgang, daten->>'datum' AS datum, daten->>'von' AS von, daten->'bewertung'->'fakten'->'betraege' AS betraege
      FROM sek_elemente WHERE daten->>'vorgang' = ANY($1)`, [vorgaenge.map((r) => r.daten.kennung)]);
 const { rows: roh } = await query<any>(
-  `SELECT t.id, t.booking_date, t.amount, t.counterparty_name, t.counterparty_iban, t.reference, a.display_name AS konto, a.owner_name AS inhaber
+  `SELECT t.id, t.booking_date, t.amount, t.counterparty_name, t.counterparty_iban, t.reference, a.display_name AS konto, a.owner_name AS inhaber, a.id AS konto_id
      FROM banking_transactions t LEFT JOIN banking_accounts a ON a.id = t.account_id
     WHERE t.duplicate_of IS NULL AND t.booking_date >= now() - interval '400 days'`);
+const gemischt = await ladeGemischteKonten(query as any);
 const umsaetze: Umsatz[] = roh.map((r: any) => ({
   id: Number(r.id), datum: new Date(r.booking_date).toISOString().slice(0, 10), betrag: Number(r.amount),
   gegenueber: r.counterparty_name ?? '', ibanEnde: (r.counterparty_iban ?? '').replace(/\s/g, '').slice(-4), text: r.reference ?? '', konto: r.konto ?? 'Bankkonto',
-  mandant: kontoMandant(r.inhaber, r.konto),   // Stufe 6 (a): wie im Stundenlauf
+  mandant: kontoMandant(r.inhaber, r.konto, gemischt.has(Number(r.konto_id))),   // Stufe 6 (a): wie im Stundenlauf
 }));
 const objekte = await ladeObjektTraeger(query as any);
 const { rows: alle } = await query<{ u: string }>(`SELECT daten->'zahlung'->>'umsatz' AS u FROM sek_vorgaenge WHERE daten ? 'zahlung'`);

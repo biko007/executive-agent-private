@@ -30,7 +30,7 @@ import { KURZFASSUNG_REGEL, kurzfassungKuerzen } from './schema.js';
 import { kostenUsd, type KiClient } from './ki.js';
 import type { Vorgang } from './lauf.js';
 import { teilzahlungFinden, sammelzahlungenFinden, ruecklastschriftFinden } from './zahlungsfaelle.js';
-import { schlussVorbehalt, mandantPasst, vorgangMandant, kontoMandant, ladeObjektTraeger, centGleich, type KontoMandant, type VorgangMandant, type ObjektTraeger } from './sperren.js';
+import { schlussVorbehalt, mandantPasst, vorgangMandant, kontoMandant, ladeObjektTraeger, ladeGemischteKonten, centGleich, type KontoMandant, type VorgangMandant, type ObjektTraeger } from './sperren.js';
 
 export interface Umsatz {
   id: number; datum: string; betrag: number; gegenueber: string; ibanEnde: string; text: string; konto: string;
@@ -451,15 +451,16 @@ export async function zahlungsabgleich(o: AbgleichOptionen): Promise<{ geprueft:
   const { rows: elemente } = await query<ElementAuszug>(
     `SELECT daten->>'vorgang' AS vorgang, daten->>'datum' AS datum, daten->>'von' AS von, daten->'bewertung'->'fakten'->'betraege' AS betraege
        FROM sek_elemente WHERE daten->>'vorgang' IN (SELECT id FROM sek_vorgaenge WHERE status IN ('offen','wartet','freigegeben','ruhend'))`);
-  const { rows: roh } = await query<{ id: string; booking_date: Date; amount: string; counterparty_name: string | null; counterparty_iban: string | null; reference: string | null; konto: string | null; inhaber: string | null }>(
-    `SELECT t.id, t.booking_date, t.amount, t.counterparty_name, t.counterparty_iban, t.reference, a.display_name AS konto, a.owner_name AS inhaber
+  const { rows: roh } = await query<{ id: string; booking_date: Date; amount: string; counterparty_name: string | null; counterparty_iban: string | null; reference: string | null; konto: string | null; inhaber: string | null; konto_id: string | null }>(
+    `SELECT t.id, t.booking_date, t.amount, t.counterparty_name, t.counterparty_iban, t.reference, a.display_name AS konto, a.owner_name AS inhaber, a.id AS konto_id
        FROM banking_transactions t LEFT JOIN banking_accounts a ON a.id = t.account_id
       WHERE t.duplicate_of IS NULL AND t.booking_date >= now() - interval '200 days'`);
   const objekte = await ladeObjektTraeger(query as any);
+  const gemischt = await ladeGemischteKonten(query as any);
   const umsaetze: Umsatz[] = roh.map((r) => ({
     id: Number(r.id), datum: new Date(r.booking_date).toISOString().slice(0, 10), betrag: Number(r.amount),
     gegenueber: r.counterparty_name ?? '', ibanEnde: (r.counterparty_iban ?? '').replace(/\s/g, '').slice(-4), text: r.reference ?? '', konto: r.konto ?? 'Bankkonto',
-    mandant: kontoMandant(r.inhaber, r.konto),
+    mandant: kontoMandant(r.inhaber, r.konto, gemischt.has(Number(r.konto_id))),
   }));
 
   const vergeben = new Set<number>(vorgaenge.map((r) => r.daten.zahlung?.umsatz).filter((x): x is number => typeof x === 'number'));

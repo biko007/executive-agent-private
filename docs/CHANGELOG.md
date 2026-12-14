@@ -4,6 +4,11 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 14.12.2026 — Gemischtes Konto KSK …9268 (Korrektur Stufe 6)
+
+- Owner 19:27: Das Mietkonto …9268 dient auch Privatausgaben. Einstellung `banking_gemischte_konten` (system_settings), `sperren.ts` `ladeGemischteKonten`; Abgleich, Rückwärtsprüfung und Rückblick lesen sie. Andere Rechtsträger bleiben gesperrt; Stromkonten unverändert.
+- Tests `sperren.test.ts`, `lastschrift-warten.test.ts`. Rückblick wieder 18/30, 0 falsch.
+
 ## 14.12.2026 — Umbau Stufe 7: Variante A für Belegautomatik und Schlussregel
 
 - Belegautomatik bucht selbst nur maschinell belegte Beträge (ZUGFeRD/Text mit Rechenprüfung) mit Regel-Kostenart und ohne Owner-Ereignis in 24 h; sonst Vorschlag mit „Buchen“ (`alsVorschlag`, `vorschlagBuchen`, `buchungAusfuehren`, Route `…/buchung-bestaetigen`).

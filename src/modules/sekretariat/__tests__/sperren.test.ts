@@ -40,6 +40,27 @@ describe('(a) Mandant', () => {
     expect(mandantPasst(LAPERLA, n24)).toBe(true);
     expect(mandantPasst(kontoMandant('Fremde AG', ''), privat)).toBe(false);   // unbekannt → fail-closed
   });
+  test('Gemischtes Konto (Owner 14.12.2026 19:27, KSK …9268): privat und eigene Objekte ja, fremde Rechtsträger nie', () => {
+    const GEMISCHT = kontoMandant('Jürgen Bickel', 'Immobilien Bickel — Mietkonto', true);
+    const privat = vorgangMandant({ objekt: 'privat', mandant: undefined }, objekte);
+    expect(GEMISCHT).toEqual({ traeger: 'personal', immobilienKonto: false });
+    expect(mandantPasst(GEMISCHT, privat)).toBe(true);
+    expect(mandantPasst(GEMISCHT, vorgangMandant({ objekt: 'MG24', mandant: undefined }, objekte))).toBe(true);
+    expect(mandantPasst(GEMISCHT, vorgangMandant({ objekt: 'N24', mandant: undefined }, objekte))).toBe(false);       // La Perla
+    expect(mandantPasst(GEMISCHT, vorgangMandant({ objekt: null, mandant: 'bikolino' }, objekte))).toBe(false);
+    expect(mandantPasst(GEMISCHT, vorgangMandant({ objekt: null, mandant: 'familie' }, objekte))).toBe(false);
+    // Stromkonten bleiben reine Objektkonten (Befund 14.12.2026: nur Mieter-Strom und Gebühren)
+    expect(kontoMandant('Bickel / Jürgen', 'Stromkonto MG24 (…8621)').immobilienKonto).toBe(true);
+    // Abgleich: privater Vorgang, exakter Betrag vom gemischten Konto → Treffer; La-Perla-Vorgang → kein Treffer
+    const umsatz = u(7, '2026-12-11', -100.70, 'Zisch Frisch Getränke', 'Lastschrift', GEMISCHT);
+    const betraege = new Map([[10070, { frueh: '2026-12-01', spaet: '2026-12-01' }]]);
+    expect(findeZahlung(m({ betraege, worte: ['zisch'], mandant: privat }), [umsatz], new Set(), HEUTE)?.id).toBe(7);
+    const laPerla = m({ betraege, worte: ['zisch'], mandant: vorgangMandant({ objekt: 'N24', mandant: undefined }, objekte) });
+    expect(findeZahlung(laPerla, [umsatz], new Set(), HEUTE)).toBeNull();
+    expect(beinaheTreffer(laPerla, [umsatz], new Set(), HEUTE)).toBeNull();
+    // Name nie allein gilt unverändert
+    expect(findeZahlung(m({ worte: ['zisch'], mandant: privat }), [umsatz], new Set(), HEUTE)).toBeNull();
+  });
   test('Abgleich und Beinahe-Treffer: fremder Mandant → weder Treffer noch Vorschlag', () => {
     const mm = m({ betraege: new Map([[10070, { frueh: '2026-12-01', spaet: '2026-12-01' }]]), worte: ['zisch'], mandant: vorgangMandant({ objekt: 'privat', mandant: undefined }, objekte) });
     const mietUmsatz = u(1, '2026-12-11', -100.70, 'Zisch Frisch Getränke', 'Lastschrift', MIET);

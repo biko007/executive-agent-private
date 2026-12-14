@@ -8,6 +8,11 @@
  *  (a) MANDANT: Kontoinhaber des Umsatzes = Rechtsträger des Vorgangs (aus den Stammdaten: `properties.owner` je
  *      Objekt, `v.mandant`), sonst weder Treffer noch Vorschlag. Dazu: Ein Immobilienkonto (Mietkonto, Stromkonto)
  *      passt nur zu Vorgängen eines Objekts — nie zu „privat“. Unbekannter Rechtsträger → keine Zuordnung (fail-closed).
+ *      Ausnahme GEMISCHTES KONTO (Owner 14.12.2026 19:27, wörtlich: „Eine Einschränkung Konto Nr. 21429268 bei der KSK
+ *      ist sowohl für Mieteingänge als auch für Privatausgaben da, das ist ein gemischtes Konto.“): Konten in der
+ *      Einstellung `banking_gemischte_konten` (system_settings, Liste von { id, ende, grund }) passen zu Objektvorgängen
+ *      UND zu „privat“ — aber weiter nur zum Rechtsträger des Kontoinhabers (KSK …9268: Owner persönlich, also nie
+ *      La Perla/N24, bikolino oder Familie).
  *  (b) NAME NIE ALLEIN: Ein Namenstreffer braucht zusätzlich einen belegten Betrag oder eine Rechnungsnummer.
  *  (c) EINE TOLERANZREGEL für Abgleich, Beinahe-Treffer, Schlussregel und Wecken: exakter Betrag (auf den Cent);
  *      ±2 % (mindestens 2 Cent) nur zusammen mit einer Rechnungsnummer oder einer Owner-Bestätigung.
@@ -20,7 +25,7 @@ export interface VorgangMandant { traeger: Traeger; objektVorgang: boolean }
 
 /** Kontoinhaber → Rechtsträger. Ohne Inhaber (Revolut, PayPal) = Owner persönlich (Arbeitsannahme: beide Konten
  *  laufen auf Herrn Bickel, Stand banking_accounts 14.12.2026). */
-export function kontoMandant(inhaber: string | null | undefined, anzeige: string | null | undefined): KontoMandant {
+export function kontoMandant(inhaber: string | null | undefined, anzeige: string | null | undefined, gemischt = false): KontoMandant {
   const i = String(inhaber ?? '').trim();
   const traeger: Traeger = !i ? 'personal'
     : /la\s*perla/i.test(i) ? 'la_perla_gmbh'
@@ -28,7 +33,8 @@ export function kontoMandant(inhaber: string | null | undefined, anzeige: string
     : /s(ä|ae)ngerheim/i.test(i) ? 'saengerheim'
     : /bickel/i.test(i) ? 'personal'
     : 'unbekannt';
-  return { traeger, immobilienKonto: /mietkonto|stromkonto/i.test(String(anzeige ?? '')) };
+  /* Gemischtes Konto (Owner 14.12.2026): trotz „Mietkonto“ im Namen kein reines Immobilienkonto. */
+  return { traeger, immobilienKonto: !gemischt && /mietkonto|stromkonto/i.test(String(anzeige ?? '')) };
 }
 
 /** Objektkürzel (klein) → properties.owner ('personal', 'la_perla_gmbh'). */
@@ -85,6 +91,22 @@ export async function ladeObjektTraeger(q: (sql: string) => Promise<{ rows: Arra
     return new Map(rows.filter((r) => r.owner).map((r) => [r.code, String(r.owner)]));
   } catch (e: any) {
     if (e?.code === '42P01') return undefined;
+    throw e;
+  }
+}
+
+/** Einstellung mit den gemischten Konten (Owner 14.12.2026 19:27). */
+export const GEMISCHTE_KONTEN_SCHLUESSEL = 'banking_gemischte_konten';
+
+/** IDs der gemischten Konten (banking_accounts.id). Fehlt Tabelle oder Eintrag: keine (bisheriges Verhalten). */
+export async function ladeGemischteKonten(q: (sql: string, p?: unknown[]) => Promise<{ rows: Array<{ value: unknown }> }>): Promise<Set<number>> {
+  try {
+    const { rows } = await q(`SELECT value FROM system_settings WHERE key = $1`, [GEMISCHTE_KONTEN_SCHLUESSEL]);
+    const v = rows[0]?.value;
+    const liste = Array.isArray(v) ? v : typeof v === 'string' ? JSON.parse(v) : [];
+    return new Set(liste.map((x: any) => Number(x?.id)).filter((n: number) => Number.isInteger(n) && n > 0));
+  } catch (e: any) {
+    if (e?.code === '42P01') return new Set();
     throw e;
   }
 }

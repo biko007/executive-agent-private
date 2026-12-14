@@ -21,7 +21,7 @@ import { log as auditLog } from '../../shared/audit/index.js';
 import { aendereVorgang, schreibeAbbild } from './speicher.js';
 import { anwenden, schrittOhneKi, zahlungText, merkmaleVon, norm, type ElementAuszug, type Zahlung } from './zahlungsabgleich.js';
 import { schlussGrund, schlussText } from './schlussregel.js';
-import { kontoMandant, mandantPasst, ladeObjektTraeger } from './sperren.js';
+import { kontoMandant, mandantPasst, ladeObjektTraeger, ladeGemischteKonten } from './sperren.js';
 /** wie zahlungsabgleich.ts: Rechnungsnummern ohne Satzzeichen vergleichen */
 const nummerNorm = (t: string) => norm(t).replace(/[^a-z0-9]/g, '');
 import type { Vorgang } from './lauf.js';
@@ -58,6 +58,8 @@ export interface Bewegung {
   id: number; datum: string; betrag: number; konto: string; gegenueber: string; zweck: string; ibanGegen: string; code: string;
   /** Stufe 6 (a): Kontoinhaber (banking_accounts.owner_name) für die Mandantensperre der Rückwärtsprüfung. */
   inhaber?: string | null;
+  /** banking_accounts.id — für gemischte Konten (Owner 14.12.2026, sperren.ts ladeGemischteKonten). */
+  kontoId?: number;
 }
 export type Einordnung = 'offen' | 'vorgang' | 'gebucht' | 'miete' | 'markiert' | 'kartenausgleich' | 'eigene-konten' | 'wallet-ausgleich';
 /** Bankseitige Aufladung eines Wallets mit eigenem Guthaben (Punkt 3): Eigenübertrag, die Ausgabe steht dort mit Händler. */
@@ -110,7 +112,7 @@ export interface BewegungsListe {
 export async function bewegungenOhneVorgang(zustand: string, jetzt = new Date()): Promise<BewegungsListe> {
   const { rows } = await query<any>(
     `SELECT t.id, t.booking_date, t.amount, a.display_name AS konto, coalesce(t.counterparty_name, '') AS g, coalesce(t.reference, '') AS z,
-            upper(replace(coalesce(t.counterparty_iban, ''), ' ', '')) AS iban, coalesce(t.transaction_code, '') AS code, a.iban AS kennung, a.owner_name AS inhaber,
+            upper(replace(coalesce(t.counterparty_iban, ''), ' ', '')) AS iban, coalesce(t.transaction_code, '') AS code, a.iban AS kennung, a.owner_name AS inhaber, a.id AS konto_id,
             pp.name AS pp_name, pp.zweck AS pp_zweck, pp.code AS pp_code
        FROM banking_transactions t JOIN banking_accounts a ON a.id = t.account_id
        /* PayPal-Anreicherung (Kernregel 10.12.2026): Händler, Rechnung und Code aus der verknüpften PayPal-Zeile (banking/paypal-abgleich.ts). */
@@ -146,7 +148,7 @@ export async function bewegungenOhneVorgang(zustand: string, jetzt = new Date())
   const offen: BewegungsListe['offen'] = [];
   for (const r of rows) {
     const datum = new Date(r.booking_date).toISOString().slice(0, 10);
-    const b: Bewegung = { id: Number(r.id), datum, betrag: Number(r.amount), konto: r.konto ?? '', gegenueber: r.g, zweck: String(r.z).slice(0, 140), ibanGegen: r.iban, code: r.code, inhaber: r.inhaber ?? null };
+    const b: Bewegung = { id: Number(r.id), datum, betrag: Number(r.amount), konto: r.konto ?? '', gegenueber: r.g, zweck: String(r.z).slice(0, 140), ibanGegen: r.iban, code: r.code, inhaber: r.inhaber ?? null, kontoId: Number(r.konto_id) || undefined };
     if (r.pp_name || r.pp_code) {
       b.gegenueber = `PayPal: ${r.pp_name || 'unbekannt'}`;
       b.zweck = `${String(r.pp_zweck ?? '').replace(/ \| Ausgleich – keine Ausgabe$/, '')} | PayPal ${r.pp_code ?? ''}`.slice(0, 140);
@@ -164,7 +166,7 @@ export async function bewegungenOhneVorgang(zustand: string, jetzt = new Date())
 }
 
 /** Vermutungen für offene Bewegungen: Beinahe-Treffer am Vorgang, sonst genau ein offener Vorgang mit passendem Namen. */
-export async function vermutungenZu(offen: Array<{ id: number; betrag: number; gegenueber: string; zweck: string; konto?: string; inhaber?: string | null }>): Promise<Map<number, Vermutung>> {
+export async function vermutungenZu(offen: Array<{ id: number; betrag: number; gegenueber: string; zweck: string; konto?: string; inhaber?: string | null; kontoId?: number }>): Promise<Map<number, Vermutung>> {
   const aus = new Map<number, Vermutung>();
   if (!offen.length) return aus;
   const { rows } = await query<{ daten: Vorgang }>(`SELECT daten FROM sek_vorgaenge WHERE status IN ('offen','wartet','freigegeben','ruhend') AND NOT (daten ? 'zahlung')`);
@@ -176,6 +178,7 @@ export async function vermutungenZu(offen: Array<{ id: number; betrag: number; g
     `SELECT daten->>'vorgang' AS vorgang, daten->>'datum' AS datum, daten->>'von' AS von, daten->'bewertung'->'fakten'->'betraege' AS betraege
        FROM sek_elemente WHERE daten->>'vorgang' = ANY($1)`, [rows.map((r) => r.daten.kennung)]);
   const objekte = await ladeObjektTraeger(query as any);
+  const gemischt = await ladeGemischteKonten(query as any);
   const worte = rows.map(({ daten: v }) => ({ v, m: merkmaleVon(v, el.filter((e) => e.vorgang === v.kennung), objekte) }));
   /* Vertrag vor Name (Owner 14.12.2026 „a und b“, Punkt a3): Vertrags-/Kundennummer im Verwendungszweck → Vorgang dieses
      Vertrags (offen, gleiches Objekt). „Telekom“ allein passt auf Festnetz und Handy; „Vertragskonto …0708“ nur auf einen. */
@@ -192,7 +195,7 @@ export async function vermutungenZu(offen: Array<{ id: number; betrag: number; g
     const text = norm(`${b.gegenueber} ${b.zweck}`);
     /* Stufe 6 (Fehlerbild 4, Milkau ↔ Zisch-Frisch über „frisch“): (b) Name nie allein — dazu ein belegter Betrag
        (exakt) oder eine Rechnungsnummer im Text; (a) Mandant des Kontos = Mandant des Vorgangs. */
-    const km = kontoMandant(b.inhaber, b.konto);
+    const km = kontoMandant(b.inhaber, b.konto, b.kontoId != null && gemischt.has(b.kontoId));
     const nr = nummerNorm(`${b.gegenueber} ${b.zweck}`);
     const passend = worte.filter(({ m }) => (m.richtung === 'ein') === (b.betrag > 0) && m.worte.some((w) => w.length >= 5 && text.includes(w))
       && (m.betraege.has(Math.round(Math.abs(b.betrag) * 100)) || !!m.nummern?.some((n) => nr.includes(n)))
