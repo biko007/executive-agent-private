@@ -9,6 +9,7 @@
 import path from 'node:path';
 import { query, closePool } from '../src/shared/db/index.js';
 import { merkmaleVon, findeZahlung, beinaheTreffer, type ElementAuszug, type Umsatz } from '../src/modules/sekretariat/zahlungsabgleich.js';
+import { kontoMandant, ladeObjektTraeger } from '../src/modules/sekretariat/sperren.js';
 import { abgleichStand, haengeRueckblick, rueckblickGate, ladeRueckblicke } from '../src/modules/sekretariat/rueckblick.js';
 import type { Vorgang } from '../src/modules/sekretariat/lauf.js';
 
@@ -19,13 +20,15 @@ const { rows: elemente } = await query<ElementAuszug>(
   `SELECT daten->>'vorgang' AS vorgang, daten->>'datum' AS datum, daten->>'von' AS von, daten->'bewertung'->'fakten'->'betraege' AS betraege
      FROM sek_elemente WHERE daten->>'vorgang' = ANY($1)`, [vorgaenge.map((r) => r.daten.kennung)]);
 const { rows: roh } = await query<any>(
-  `SELECT t.id, t.booking_date, t.amount, t.counterparty_name, t.counterparty_iban, t.reference, a.display_name AS konto
+  `SELECT t.id, t.booking_date, t.amount, t.counterparty_name, t.counterparty_iban, t.reference, a.display_name AS konto, a.owner_name AS inhaber
      FROM banking_transactions t LEFT JOIN banking_accounts a ON a.id = t.account_id
     WHERE t.duplicate_of IS NULL AND t.booking_date >= now() - interval '400 days'`);
 const umsaetze: Umsatz[] = roh.map((r: any) => ({
   id: Number(r.id), datum: new Date(r.booking_date).toISOString().slice(0, 10), betrag: Number(r.amount),
   gegenueber: r.counterparty_name ?? '', ibanEnde: (r.counterparty_iban ?? '').replace(/\s/g, '').slice(-4), text: r.reference ?? '', konto: r.konto ?? 'Bankkonto',
+  mandant: kontoMandant(r.inhaber, r.konto),   // Stufe 6 (a): wie im Stundenlauf
 }));
+const objekte = await ladeObjektTraeger(query as any);
 const { rows: alle } = await query<{ u: string }>(`SELECT daten->'zahlung'->>'umsatz' AS u FROM sek_vorgaenge WHERE daten ? 'zahlung'`);
 const belegt = new Set(alle.map((r) => Number(r.u)).filter((n) => n > 0));
 
@@ -37,7 +40,7 @@ for (const { daten: v } of vorgaenge) {
   /* Stand wie damals: der eigene Umsatz ist frei, alle anderen zugeordneten sind vergeben. */
   const vergeben = new Set([...belegt].filter((x) => x !== soll));
   const heute = String(v.zahlung!.gesehen ?? v.zahlung!.datum).slice(0, 10);
-  const m = merkmaleVon(v, elemente.filter((e) => e.vorgang === v.kennung));
+  const m = merkmaleVon(v, elemente.filter((e) => e.vorgang === v.kennung), objekte);
   const u = findeZahlung(m, umsaetze, vergeben, heute < v.zahlung!.datum ? v.zahlung!.datum : heute);
   const name = `${v.kurz ?? v.kennung}: soll ${v.zahlung!.datum} ${v.zahlung!.betrag} € ${String(v.zahlung!.gegenueber).slice(0, 40)}`;
   if (u?.id === soll) { richtig++; continue; }

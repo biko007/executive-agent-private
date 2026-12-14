@@ -16,6 +16,8 @@
  * Die gleichen Funktionen soll später das Sprachgespräch nutzen (Kanal
  * „gespraech“); deshalb liegt die Logik hier und nicht in routes.ts.
  */
+import { geschaeftsfakten } from './fakten.js';
+import { ladeObjektTraeger } from './sperren.js';
 import { pruefePflichtdaten, bestaetigungPasst, type Pflichtfeld, type PflichtElement } from './pflichtdaten.js';
 import { ruhenBedingung, RuhenFehler, type RuhenBedingung } from './ruhen.js';
 import { wartenBedingung, WartenFehler, setzeWarten, type WartenBedingung } from './warten.js';
@@ -342,6 +344,9 @@ export async function detail(schluessel: string) {
     anzeige: anzeigeVon(v.status, [...sch.rows].reverse().find((x: any) => ['offen', 'uebergeben', 'pruefen'].includes(x.status)) ?? null, !!v.warten),
     /* Owner 11.12.2026: wo steht die Frist, wann wird erinnert, was passiert danach (fristinfo.ts). */
     fristInfo: vorgangFristInfo(v as any, new Date().toISOString().slice(0, 10)),
+    /* Stufe 6 (d): Geschäftsfakten mit Beleg-Quelle je Feld (fakten.ts). */
+    fakten: geschaeftsfakten(v, el.rows.map((r) => ({ kennung: r.daten.kennung, von: r.daten.von,
+      betraege: r.daten.bewertung?.fakten?.betraege ?? null, faellig: r.daten.bewertung?.bis ?? null })), await ladeObjektTraeger(query as any)),
     schreiben: schreiben ? { kennung: schreiben.kennung, typ: schreiben.typ, quelle: schreiben.quelle, titel: schreiben.titel, von: schreiben.von, datum: schreiben.datum } : null,
     personen: Object.entries(DELEGATION_PERSONEN).map(([k, p]) => ({ wert: k, text: p.name })),
     schritte: sch.rows.map((s: any) => ({ ...s, erstellt_at: new Date(s.erstellt_at).toISOString(), updated_at: new Date(s.updated_at).toISOString() })),

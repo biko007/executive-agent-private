@@ -140,8 +140,12 @@ export interface Vorgang {
   /** Eine Zeile für den Owner (09.12.2026); fehlt sie, zeigt das Dashboard den nächsten Schritt. */
   kurzfassung?: string | null;
   /** Zugeordneter Bankumsatz (zahlungsabgleich.ts, 09.12.2026). */
-  zahlung?: { umsatz: number; datum: string; betrag: number; gegenueber: string; konto: string; gesehen: string };
+  zahlung?: { umsatz: number; datum: string; betrag: number; gegenueber: string; konto: string; gesehen: string; zuordnung?: 'betrag' | 'nummer' | 'owner'; sammel?: number; teil?: boolean };
   /** Beinahe-Treffer (Baustein 3, 13.12.2026): ≥ 3 von 4 Merkmalen, wartet auf Ja/Nein des Owners. */
+  /** Stufe 6: Teilzahlungen (Rechnungsnummer im Zweck, weniger als der Betrag); Summe erreicht → `zahlung`. */
+  teilzahlungen?: Array<{ umsatz: number; datum: string; betrag: number; gegenueber: string; konto: string; gesehen: string }>;
+  /** Stufe 6: zurückgenommene Zahlungen (Rücklastschrift); die Umsätze bleiben vergeben. */
+  zahlungZurueck?: Array<{ umsatz: number; datum: string; betrag: number; gegenueber: string; konto: string; ruecklastschrift: number; zeit: string }>;
   zahlungVorschlag?: { umsatz: number; datum: string; betrag: number; gegenueber: string; konto: string; merkmale: string[]; gesehen: string };
   /** Vom Owner abgelehnte Vorschläge (Umsatz-IDs) — werden nicht wieder vorgeschlagen. */
   zahlungAbgelehnt?: number[];

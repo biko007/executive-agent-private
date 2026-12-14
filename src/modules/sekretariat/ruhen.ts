@@ -19,6 +19,7 @@
 import { query } from '../../shared/db/index.js';
 import { log as auditLog } from '../../shared/audit/index.js';
 import { aendereVorgang, schreibeAbbild } from './speicher.js';
+import { betragGleich, nummernIn } from './sperren.js';
 import { kurzfassungKuerzen } from './schema.js';
 import type { Vorgang } from './lauf.js';
 
@@ -71,14 +72,21 @@ export function ruhenBedingung(text: string | undefined, datum: string | undefin
 export interface NeuerUmsatz { id: number; betrag: number; text: string; datum: string; konto: string }
 export interface NeuePost { kennung: string; titel: string; von: string; betraege: number[] }
 
-const passtBetrag = (soll: number, ist: number) => Math.abs(Math.abs(ist) - soll) <= soll * 0.02;
+/* Stufe 6 (c): die eine Betragsregel auch beim Wecken — exakt; ±2 % nur, wenn eine Nummer aus der Bedingung
+   (≥ 4 Ziffern) im Text steht. Bis 14.12.2026 ±2 % immer; die Wiedervorlage fängt verfehlte Wecker auf.
+   Ein Betrag, den der Owner selbst in die Bedingung geschrieben hat („~7.561 €“), ist eine Owner-Angabe: dann ±2 %
+   (Owner-Toleranz der einen Regel). Von cc gesetzte Warte-Bedingungen (Lastschrift-Wartelogik: Betrag aus dem
+   Beleg) brauchen den exakten Betrag. */
+const passtBetrag = (soll: number, ist: number, worte: string[] = [], text = '', owner = true) =>
+  betragGleich(ist, soll, { owner, nummer: nummernIn(worte).some((n) => text.toLowerCase().includes(n)) });
 const hatWort = (worte: string[], text: string, minLaenge = 4) => worte.some((w) => w.length >= minLaenge && text.toLowerCase().includes(w));
 
 /** Ist die Bedingung durch einen neuen Umsatz oder neue Post erfüllt? Liefert den Anlass oder null. */
-export function bedingungErfuellt(r: RuhenBedingung, umsaetze: NeuerUmsatz[], post: NeuePost[]): string | null {
+export function bedingungErfuellt(r: RuhenBedingung & { quelle?: string }, umsaetze: NeuerUmsatz[], post: NeuePost[]): string | null {
+  const owner = r.quelle !== 'cc';   // Ruhen setzt immer der Owner; Warten: owner/bestand ja, cc nein
   for (const u of umsaetze) {
     if (r.betrag != null) {
-      if (passtBetrag(r.betrag, u.betrag) && (r.worte.length === 0 || hatWort(r.worte, u.text))) {
+      if (passtBetrag(r.betrag, u.betrag, r.worte, u.text, owner) && (r.worte.length === 0 || hatWort(r.worte, u.text))) {
         return `Umsatz ${u.datum} ${u.betrag.toFixed(2).replace('.', ',')} € (${u.konto}): ${u.text.slice(0, 80)}`;
       }
     } else if (hatWort(r.worte, u.text, 5)) {
@@ -89,7 +97,7 @@ export function bedingungErfuellt(r: RuhenBedingung, umsaetze: NeuerUmsatz[], po
     const text = `${p.titel} ${p.von}`;
     const wort = r.worte.length ? hatWort(r.worte, text, 5) : false;
     if (!wort) continue;
-    if (r.betrag == null || p.betraege.some((b) => passtBetrag(r.betrag!, b))) return `Neue Post: ${p.titel.slice(0, 100)}`;
+    if (r.betrag == null || p.betraege.some((b) => passtBetrag(r.betrag!, b, r.worte, text, owner))) return `Neue Post: ${p.titel.slice(0, 100)}`;
   }
   return null;
 }

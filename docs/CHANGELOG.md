@@ -4,6 +4,12 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 14.12.2026 — Umbau Stufe 6: Zahlungsabgleich mit harten Sperren
+
+- `sperren.ts` (Mandant aus Kontoinhaber/Stammdaten, Immobilienkonto nur für Objekte, eine Betragsregel), `zahlungsfaelle.ts` (Teil-, Sammelzahlung, Rücklastschrift), `fakten.ts` (belegte Geschäftsfakten, Aktenansicht).
+- Schlussregel und Wecken auf die eine Regel; Rückwärtsprüfung „Name nie allein“; Fehlerbild 4 als echter Test.
+- Tests `sperren.test.ts`, `lastschrift-warten.test.ts` (Rücklastschrift, Mandantensperre mit Stammdaten). Rückblick 17/30, 0 falsch.
+
 ## 14.12.2026 — Umbau Stufe 5: eine Terminüberwachung, Staffel, Dringend mit Überfälligem
 
 - `sekretariat/termine.ts` (`terminliste`, `termineFaelligPruefen`, `terminDringend`), im Stundenlauf statt drei Einzelaufrufen; Dringend über alle offenen/wartenden Vorgänge inkl. überfälliger KI-Fristen.

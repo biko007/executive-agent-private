@@ -16,7 +16,8 @@ import path from 'node:path';
 
 export const RUECKBLICK_ABLAGE = path.join(os.homedir(), '.openclaw/workspace/artifacts/personal/sekretariat/rueckblick');
 /** Dateien, deren Inhalt das Abgleichsergebnis bestimmt. */
-export const ABGLEICH_DATEIEN = ['zahlungsabgleich.ts'];
+/* Stufe 6: Die Sperren gehören zum Abgleich — ändern sie sich, braucht es einen neuen Rückblick. */
+export const ABGLEICH_DATEIEN = ['zahlungsabgleich.ts', 'sperren.ts'];
 /**
  * Schwellen: höchstens 2 % Fehlzuordnungen (eine falsche Zahlung schließt einen Vorgang zu Unrecht) und
  * mindestens die beim ersten Lauf am 13.12.2026 gemessene Trefferquote (15/25 = 60 %; die übrigen 10 sind von Hand

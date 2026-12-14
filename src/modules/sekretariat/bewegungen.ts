@@ -21,6 +21,9 @@ import { log as auditLog } from '../../shared/audit/index.js';
 import { aendereVorgang, schreibeAbbild } from './speicher.js';
 import { anwenden, schrittOhneKi, zahlungText, merkmaleVon, norm, type ElementAuszug, type Zahlung } from './zahlungsabgleich.js';
 import { schlussGrund, schlussText } from './schlussregel.js';
+import { kontoMandant, mandantPasst, ladeObjektTraeger } from './sperren.js';
+/** wie zahlungsabgleich.ts: Rechnungsnummern ohne Satzzeichen vergleichen */
+const nummerNorm = (t: string) => norm(t).replace(/[^a-z0-9]/g, '');
 import type { Vorgang } from './lauf.js';
 
 export const SCHWELLE_EUR = 100;
@@ -53,6 +56,8 @@ export function istKartenausgleich(b: Pick<Bewegung, 'zweck' | 'betrag'>): boole
 
 export interface Bewegung {
   id: number; datum: string; betrag: number; konto: string; gegenueber: string; zweck: string; ibanGegen: string; code: string;
+  /** Stufe 6 (a): Kontoinhaber (banking_accounts.owner_name) für die Mandantensperre der Rückwärtsprüfung. */
+  inhaber?: string | null;
 }
 export type Einordnung = 'offen' | 'vorgang' | 'gebucht' | 'miete' | 'markiert' | 'kartenausgleich' | 'eigene-konten' | 'wallet-ausgleich';
 /** Bankseitige Aufladung eines Wallets mit eigenem Guthaben (Punkt 3): Eigenübertrag, die Ausgabe steht dort mit Händler. */
@@ -105,7 +110,7 @@ export interface BewegungsListe {
 export async function bewegungenOhneVorgang(zustand: string, jetzt = new Date()): Promise<BewegungsListe> {
   const { rows } = await query<any>(
     `SELECT t.id, t.booking_date, t.amount, a.display_name AS konto, coalesce(t.counterparty_name, '') AS g, coalesce(t.reference, '') AS z,
-            upper(replace(coalesce(t.counterparty_iban, ''), ' ', '')) AS iban, coalesce(t.transaction_code, '') AS code, a.iban AS kennung,
+            upper(replace(coalesce(t.counterparty_iban, ''), ' ', '')) AS iban, coalesce(t.transaction_code, '') AS code, a.iban AS kennung, a.owner_name AS inhaber,
             pp.name AS pp_name, pp.zweck AS pp_zweck, pp.code AS pp_code
        FROM banking_transactions t JOIN banking_accounts a ON a.id = t.account_id
        /* PayPal-Anreicherung (Kernregel 10.12.2026): Händler, Rechnung und Code aus der verknüpften PayPal-Zeile (banking/paypal-abgleich.ts). */
@@ -124,7 +129,11 @@ export async function bewegungenOhneVorgang(zustand: string, jetzt = new Date())
     [SCHWELLE_EUR, jetzt.toISOString().slice(0, 10), FENSTER_TAGE]);
   const ids = async (sql: string) => new Set((await query<{ id: string | null }>(sql)).rows.map((r) => Number(r.id)).filter((n) => Number.isFinite(n) && n > 0));
   const z = {
-    vorgang: await ids(`SELECT daten->'zahlung'->>'umsatz' AS id FROM sek_vorgaenge WHERE daten ? 'zahlung'`),
+    /* Stufe 6: auch Teilzahlungen und zurückgenommene Zahlungen samt Rücklastschrift gehören zu einem Vorgang. */
+    vorgang: await ids(`SELECT daten->'zahlung'->>'umsatz' AS id FROM sek_vorgaenge WHERE daten ? 'zahlung'
+      UNION ALL SELECT x->>'umsatz' FROM sek_vorgaenge, jsonb_array_elements(coalesce(daten->'teilzahlungen','[]'::jsonb)) x
+      UNION ALL SELECT x->>'umsatz' FROM sek_vorgaenge, jsonb_array_elements(coalesce(daten->'zahlungZurueck','[]'::jsonb)) x
+      UNION ALL SELECT x->>'ruecklastschrift' FROM sek_vorgaenge, jsonb_array_elements(coalesce(daten->'zahlungZurueck','[]'::jsonb)) x`),
     gebucht: await ids(`SELECT transaction_id AS id FROM expense_booking_proposals WHERE status = 'bestaetigt' AND transaction_id IS NOT NULL`),
     miete: await ids(`SELECT transaction_id AS id FROM rent_payment_links`),
     markiert: new Set(Object.keys(leseMarken(zustand)).map(Number)),
@@ -137,7 +146,7 @@ export async function bewegungenOhneVorgang(zustand: string, jetzt = new Date())
   const offen: BewegungsListe['offen'] = [];
   for (const r of rows) {
     const datum = new Date(r.booking_date).toISOString().slice(0, 10);
-    const b: Bewegung = { id: Number(r.id), datum, betrag: Number(r.amount), konto: r.konto ?? '', gegenueber: r.g, zweck: String(r.z).slice(0, 140), ibanGegen: r.iban, code: r.code };
+    const b: Bewegung = { id: Number(r.id), datum, betrag: Number(r.amount), konto: r.konto ?? '', gegenueber: r.g, zweck: String(r.z).slice(0, 140), ibanGegen: r.iban, code: r.code, inhaber: r.inhaber ?? null };
     if (r.pp_name || r.pp_code) {
       b.gegenueber = `PayPal: ${r.pp_name || 'unbekannt'}`;
       b.zweck = `${String(r.pp_zweck ?? '').replace(/ \| Ausgleich – keine Ausgabe$/, '')} | PayPal ${r.pp_code ?? ''}`.slice(0, 140);
@@ -155,7 +164,7 @@ export async function bewegungenOhneVorgang(zustand: string, jetzt = new Date())
 }
 
 /** Vermutungen für offene Bewegungen: Beinahe-Treffer am Vorgang, sonst genau ein offener Vorgang mit passendem Namen. */
-export async function vermutungenZu(offen: Array<{ id: number; betrag: number; gegenueber: string; zweck: string }>): Promise<Map<number, Vermutung>> {
+export async function vermutungenZu(offen: Array<{ id: number; betrag: number; gegenueber: string; zweck: string; konto?: string; inhaber?: string | null }>): Promise<Map<number, Vermutung>> {
   const aus = new Map<number, Vermutung>();
   if (!offen.length) return aus;
   const { rows } = await query<{ daten: Vorgang }>(`SELECT daten FROM sek_vorgaenge WHERE status IN ('offen','wartet','freigegeben','ruhend') AND NOT (daten ? 'zahlung')`);
@@ -166,7 +175,8 @@ export async function vermutungenZu(offen: Array<{ id: number; betrag: number; g
   const { rows: el } = await query<ElementAuszug>(
     `SELECT daten->>'vorgang' AS vorgang, daten->>'datum' AS datum, daten->>'von' AS von, daten->'bewertung'->'fakten'->'betraege' AS betraege
        FROM sek_elemente WHERE daten->>'vorgang' = ANY($1)`, [rows.map((r) => r.daten.kennung)]);
-  const worte = rows.map(({ daten: v }) => ({ v, m: merkmaleVon(v, el.filter((e) => e.vorgang === v.kennung)) }));
+  const objekte = await ladeObjektTraeger(query as any);
+  const worte = rows.map(({ daten: v }) => ({ v, m: merkmaleVon(v, el.filter((e) => e.vorgang === v.kennung), objekte) }));
   /* Vertrag vor Name (Owner 14.12.2026 „a und b“, Punkt a3): Vertrags-/Kundennummer im Verwendungszweck → Vorgang dieses
      Vertrags (offen, gleiches Objekt). „Telekom“ allein passt auf Festnetz und Handy; „Vertragskonto …0708“ nur auf einen. */
   const vertraege = await ladeVertragsObjekte().catch(() => [] as VertragObjekt[]);
@@ -180,7 +190,13 @@ export async function vermutungenZu(offen: Array<{ id: number; betrag: number; g
   for (const b of offen) {
     if (aus.has(b.id)) continue;
     const text = norm(`${b.gegenueber} ${b.zweck}`);
-    const passend = worte.filter(({ m }) => (m.richtung === 'ein') === (b.betrag > 0) && m.worte.some((w) => w.length >= 5 && text.includes(w)));
+    /* Stufe 6 (Fehlerbild 4, Milkau ↔ Zisch-Frisch über „frisch“): (b) Name nie allein — dazu ein belegter Betrag
+       (exakt) oder eine Rechnungsnummer im Text; (a) Mandant des Kontos = Mandant des Vorgangs. */
+    const km = kontoMandant(b.inhaber, b.konto);
+    const nr = nummerNorm(`${b.gegenueber} ${b.zweck}`);
+    const passend = worte.filter(({ m }) => (m.richtung === 'ein') === (b.betrag > 0) && m.worte.some((w) => w.length >= 5 && text.includes(w))
+      && (m.betraege.has(Math.round(Math.abs(b.betrag) * 100)) || !!m.nummern?.some((n) => nr.includes(n)))
+      && (!m.mandant || mandantPasst(km, m.mandant)));
     if (passend.length === 1) aus.set(b.id, { vorgang: passend[0].v.kennung, kurz: passend[0].v.kurz ?? null, merkmale: ['Name'], art: 'name' });
   }
   return aus;
@@ -221,7 +237,8 @@ export async function bewegungZuordnen(zustand: string, id: number, eingabe: { v
     const { rows: v } = await query<{ id: string }>(`SELECT id FROM sek_vorgaenge WHERE id = $1 OR kurz = $1 OR daten->'kurzFrueher' ? $1 ORDER BY (id = $1 OR kurz = $1) DESC LIMIT 1`, [String(eingabe.vorgang).trim()]);
     if (!v[0]) throw new BewegungFehler(404, 'VORGANG_UNBEKANNT', 'Vorgang unbekannt');
     const r = rows[0];
-    const zahlung = { umsatz: id, datum: new Date(r.booking_date).toISOString().slice(0, 10), betrag: Number(r.amount), gegenueber: r.g, konto: r.konto ?? 'Konto', gesehen: zeit };
+    const zahlung = { umsatz: id, datum: new Date(r.booking_date).toISOString().slice(0, 10), betrag: Number(r.amount), gegenueber: r.g, konto: r.konto ?? 'Konto', gesehen: zeit,
+      zuordnung: 'owner' as const };   // Stufe 6 (c): Owner-Zuordnung erlaubt ±2 % in der Schlussregel
     const { rows: vd } = await query<{ daten: Vorgang }>(`SELECT daten FROM sek_vorgaenge WHERE id = $1`, [v[0].id]);
     const vorher = vd[0].daten;
     if (vorher.zahlung) throw new BewegungFehler(409, 'ZAHLUNG_VORHANDEN', 'Der Vorgang hat schon eine Zahlung');

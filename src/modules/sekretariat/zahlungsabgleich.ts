@@ -29,9 +29,13 @@ import { jsonAus } from './belegautomatik.js';
 import { KURZFASSUNG_REGEL, kurzfassungKuerzen } from './schema.js';
 import { kostenUsd, type KiClient } from './ki.js';
 import type { Vorgang } from './lauf.js';
+import { teilzahlungFinden, sammelzahlungenFinden, ruecklastschriftFinden } from './zahlungsfaelle.js';
+import { mandantPasst, vorgangMandant, kontoMandant, ladeObjektTraeger, centGleich, type KontoMandant, type VorgangMandant, type ObjektTraeger } from './sperren.js';
 
 export interface Umsatz {
   id: number; datum: string; betrag: number; gegenueber: string; ibanEnde: string; text: string; konto: string;
+  /** Stufe 6 (a): Rechtsträger des Kontos (sperren.ts kontoMandant). Alle Betriebsaufrufer setzen ihn. */
+  mandant?: KontoMandant;
 }
 export interface Merkmale {
   kennung: string;
@@ -43,8 +47,22 @@ export interface Merkmale {
   ibanEnden: string[];
   /** Rechnungsnummern des Vorgangs, normiert (nur a-z0-9). Steht eine im Verwendungszweck, genügt ein Betrag in ±2 %. */
   nummern?: string[];
+  /** Stufe 6 (a): Rechtsträger des Vorgangs aus den Stammdaten (sperren.ts vorgangMandant). */
+  mandant?: VorgangMandant;
 }
-export interface Zahlung { umsatz: number; datum: string; betrag: number; gegenueber: string; konto: string; gesehen: string }
+/** `zuordnung` (Stufe 6, c): wie der Umsatz gefunden wurde — nur „nummer“ und „owner“ erlauben ±2 % in der Schlussregel. */
+export interface Zahlung { umsatz: number; datum: string; betrag: number; gegenueber: string; konto: string; gesehen: string; zuordnung?: 'betrag' | 'nummer' | 'owner'; sammel?: number; teil?: boolean }
+
+/**
+ * Stufe 6 (a): Mandantensperre. Fehlt eine Seite (reine Funktionstests, alte Aufrufer), wird nicht gesperrt;
+ * Stundenlauf, Rückblick und Rückwärtsprüfung setzen beide Seiten.
+ */
+/** Genau ein belegter Betrag in Cent, sonst null (Teilzahlung: Rest). */
+function einzigerBetrag(m: Merkmale): number | null { return m.betraege.size === 1 ? [...m.betraege.keys()][0] : null; }
+
+function gesperrt(m: Merkmale, u: Umsatz): boolean {
+  return !!(m.mandant && u.mandant && !mandantPasst(u.mandant, m.mandant));
+}
 
 const TAG = 86_400_000;
 const cent = (b: number) => Math.round(Math.abs(b) * 100);
@@ -154,18 +172,19 @@ function findeNachNummer(m: Merkmale, umsaetze: Umsatz[], vergeben: Set<number>,
   const fruehestes = [...m.betraege.values()].map((b) => b.frueh).sort()[0];
   const betraege = [...m.betraege.keys()];
   const treffer = umsaetze.filter((u) => {
-    if (vergeben.has(u.id) || u.datum > bisVorlauf(heute)) return false;
+    if (vergeben.has(u.id) || u.datum > bisVorlauf(heute) || gesperrt(m, u)) return false;
     if ((m.richtung === 'ein') !== (u.betrag > 0)) return false;
     if (fruehestes && Date.parse(u.datum) < Date.parse(fruehestes) - 3 * TAG) return false;
     const text = nummerNorm(`${u.text} ${u.gegenueber}`);
     if (!m.nummern!.some((n) => text.includes(n))) return false;
-    return !betraege.length || betraege.some((c) => Math.abs(cent(u.betrag) - c) <= Math.max(2, c * 0.02));
+    /* Stufe 6 (c): mit Rechnungsnummer ±2 % (eine Regel, sperren.ts). */
+    return !betraege.length || betraege.some((c) => centGleich(cent(u.betrag), c, { nummer: true }));
   });
   return treffer.length === 1 ? treffer[0] : null;
 }
 
 /** Merkmale eines Vorgangs für den Abgleich (gemeinsam für Stundenlauf und Rückblick-Test). */
-export function merkmaleVon(v: Vorgang, eigene: ElementAuszug[]): Merkmale {
+export function merkmaleVon(v: Vorgang, eigene: ElementAuszug[], objekte?: ObjektTraeger): Merkmale {
   const betraege = belegBetraege(v, eigene);
   /* Geprüfter Zahlungsplan: Empfänger als Suchwort, belegter Betrag als weiterer Kandidat (Owner 13.12.2026). */
   const plan = planMerkmale(v);
@@ -181,6 +200,7 @@ export function merkmaleVon(v: Vorgang, eigene: ElementAuszug[]): Merkmale {
     worte: [...new Set([...unterscheidendeWorte(v, eigene.map((e) => e.von ?? '')), ...plan.worte])],
     ibanEnden: [...String(v.naechsterSchritt ?? '').matchAll(/DE\d{2}\s?…\s?(\d{4})/g)].map((x) => x[1]),
     nummern: rechnungsNummern(v),
+    ...(objekte ? { mandant: vorgangMandant(v, objekte) } : {}),
   };
 }
 
@@ -197,7 +217,7 @@ export function beinaheTreffer(m: Merkmale, umsaetze: Umsatz[], vergeben: Set<nu
   if (!betraege.length && !m.nummern?.length) return null;
   const kandidaten: Array<{ u: Umsatz; merkmale: string[] }> = [];
   for (const u of umsaetze) {
-    if (vergeben.has(u.id) || abgelehnt.has(u.id) || u.datum > bisVorlauf(heute)) continue;
+    if (vergeben.has(u.id) || abgelehnt.has(u.id) || u.datum > bisVorlauf(heute) || gesperrt(m, u)) continue;
     if ((m.richtung === 'ein') !== (u.betrag > 0)) continue;
     const c = cent(u.betrag);
     const naechster = betraege.map(([b, d]) => ({ b, d, ab: Math.abs(b - c) })).sort((x, y) => x.ab - y.ab)[0];
@@ -210,7 +230,9 @@ export function beinaheTreffer(m: Merkmale, umsaetze: Umsatz[], vergeben: Set<nu
     if (m.worte.some((w) => w.length >= 6 && text.includes(w)) || (u.ibanEnde && m.ibanEnden.includes(u.ibanEnde))) merkmale.push('Name');
     const nr = nummerNorm(`${u.text} ${u.gegenueber}`);
     if (m.nummern?.some((n) => nr.includes(n))) merkmale.push('Rechnungsnummer');
-    if (naechster && naechster.ab <= Math.max(2, naechster.b * 0.02)) merkmale.push(naechster.ab === 0 ? 'Betrag' : 'Betrag (fast)');
+    /* Stufe 6 (c): „Betrag“ nur exakt; „Betrag (fast)“ = ±2 % — zählt als Merkmal eines VORSCHLAGS, den der Owner
+       bestätigt (dann gilt die Owner-Toleranz). Die 10 %-Suche bleibt: Beinahe-Treffer zeigen gerade knapp Verfehltes. */
+    if (naechster && centGleich(c, naechster.b, { owner: true })) merkmale.push(naechster.ab === 0 ? 'Betrag' : 'Betrag (fast)');
     if (naechster) {
       const t = Date.parse(u.datum), frueh = Date.parse(naechster.d.frueh), spaet = Date.parse(naechster.d.spaet);
       if (!(t < frueh - 3 * TAG || t > frueh + 123 * TAG || t < spaet - 15 * TAG)) merkmale.push('Datum');
@@ -228,7 +250,7 @@ export function findeZahlung(m: Merkmale, umsaetze: Umsatz[], vergeben: Set<numb
   for (const u of umsaetze) {
     /* Vorgemerkte Umsätze mit Buchungstag bis 5 Tage nach heute zählen (Owner 13.12.2026: am Sonntag überwiesen,
        Buchungstag Montag — die Zahlung ist geleistet und sollte sofort aus Vorgang und Liste fallen). */
-    if (vergeben.has(u.id) || u.datum > bisVorlauf(heute)) continue;
+    if (vergeben.has(u.id) || u.datum > bisVorlauf(heute) || gesperrt(m, u)) continue;
     if ((m.richtung === 'ein') !== (u.betrag > 0)) continue;
     const beleg = m.betraege.get(cent(u.betrag));
     if (!beleg) continue;
@@ -425,18 +447,55 @@ export async function zahlungsabgleich(o: AbgleichOptionen): Promise<{ geprueft:
   const { rows: elemente } = await query<ElementAuszug>(
     `SELECT daten->>'vorgang' AS vorgang, daten->>'datum' AS datum, daten->>'von' AS von, daten->'bewertung'->'fakten'->'betraege' AS betraege
        FROM sek_elemente WHERE daten->>'vorgang' IN (SELECT id FROM sek_vorgaenge WHERE status IN ('offen','wartet','freigegeben','ruhend'))`);
-  const { rows: roh } = await query<{ id: string; booking_date: Date; amount: string; counterparty_name: string | null; counterparty_iban: string | null; reference: string | null; konto: string | null }>(
-    `SELECT t.id, t.booking_date, t.amount, t.counterparty_name, t.counterparty_iban, t.reference, a.display_name AS konto
+  const { rows: roh } = await query<{ id: string; booking_date: Date; amount: string; counterparty_name: string | null; counterparty_iban: string | null; reference: string | null; konto: string | null; inhaber: string | null }>(
+    `SELECT t.id, t.booking_date, t.amount, t.counterparty_name, t.counterparty_iban, t.reference, a.display_name AS konto, a.owner_name AS inhaber
        FROM banking_transactions t LEFT JOIN banking_accounts a ON a.id = t.account_id
       WHERE t.duplicate_of IS NULL AND t.booking_date >= now() - interval '200 days'`);
+  const objekte = await ladeObjektTraeger(query as any);
   const umsaetze: Umsatz[] = roh.map((r) => ({
     id: Number(r.id), datum: new Date(r.booking_date).toISOString().slice(0, 10), betrag: Number(r.amount),
     gegenueber: r.counterparty_name ?? '', ibanEnde: (r.counterparty_iban ?? '').replace(/\s/g, '').slice(-4), text: r.reference ?? '', konto: r.konto ?? 'Bankkonto',
+    mandant: kontoMandant(r.inhaber, r.konto),
   }));
 
   const vergeben = new Set<number>(vorgaenge.map((r) => r.daten.zahlung?.umsatz).filter((x): x is number => typeof x === 'number'));
   const { rows: frueher } = await query<{ u: string }>(`SELECT (daten->'zahlung'->>'umsatz') AS u FROM sek_vorgaenge WHERE daten ? 'zahlung'`);
   for (const r of frueher) if (r.u) vergeben.add(Number(r.u));
+  /* Stufe 6: Teilzahlungen und zurückgenommene Zahlungen (samt Rücklastschrift) bleiben vergeben. */
+  const { rows: weitere } = await query<{ u: string }>(
+    `SELECT x->>'umsatz' AS u FROM sek_vorgaenge, jsonb_array_elements(coalesce(daten->'teilzahlungen','[]'::jsonb)) x
+     UNION ALL SELECT x->>'umsatz' FROM sek_vorgaenge, jsonb_array_elements(coalesce(daten->'zahlungZurueck','[]'::jsonb)) x
+     UNION ALL SELECT x->>'ruecklastschrift' FROM sek_vorgaenge, jsonb_array_elements(coalesce(daten->'zahlungZurueck','[]'::jsonb)) x`);
+  for (const r of weitere) if (r.u) vergeben.add(Number(r.u));
+
+  /* Stufe 6 (d) Rücklastschrift: zugeordnete Abbuchungen der letzten 60 Tage (auch erledigt) gegen Rückgaben prüfen. */
+  const { rows: mitZahlung } = await query<{ daten: Vorgang }>(
+    `SELECT daten FROM sek_vorgaenge WHERE daten ? 'zahlung' AND (daten->'zahlung'->>'datum')::date >= now() - interval '60 days'`);
+  let zurueck = 0;
+  for (const { daten: v } of mitZahlung) {
+    const rl = ruecklastschriftFinden(v.zahlung!, umsaetze, vergeben);
+    if (!rl) continue;
+    vergeben.add(rl.id);
+    zurueck++;
+    if (o.trocken) { log(`[trocken] Rücklastschrift ${v.kurz ?? v.kennung}: ${rl.datum} ${rl.betrag} €`); continue; }
+    const zeit = jetzt.toISOString();
+    const text = `Rücklastschrift ${rl.datum.split('-').reverse().join('.')} (+${rl.betrag.toFixed(2).replace('.', ',')} € auf ${rl.konto}) – die Zahlung vom ${v.zahlung!.datum.split('-').reverse().join('.')} ist nicht geleistet.`;
+    await aendereVorgang(o.zustand, v.kennung, (x) => {
+      if (!x.zahlung || x.zahlung.umsatz !== v.zahlung!.umsatz) return false;
+      x.zahlungZurueck = [...(x.zahlungZurueck ?? []), { ...x.zahlung, ruecklastschrift: rl.id, zeit }];
+      delete x.zahlung;
+      x.naechsterSchritt = `${text} Zahlung erneut veranlassen oder klären. ${x.naechsterSchritt ?? ''}`.trim();
+      x.kurzfassung = kurzfassungKuerzen(`Rücklastschrift – ${x.kurzfassung ?? ''}`);
+      if (x.status === 'erledigt' || x.status === 'freigegeben') { x.status = 'offen'; delete x.verweis; }
+      else if (x.status === 'wartet') { x.status = 'offen'; delete x.warten; delete x.wartetAuf; }
+      x.aktualisiert = zeit;
+    }, { abbild: false, akteur: 'zahlungsabgleich', quelle: 'zahlungsabgleich.ruecklastschrift' });
+    await query(`INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ($1,'vermerk','system','sekretariat',$2,$3::jsonb,$4)`,
+      [v.kennung, text, JSON.stringify({ ruecklastschrift: rl.id, umsatz: v.zahlung!.umsatz }), zeit]);
+    await auditLog({ actor: 'system', module: 'sekretariat', action: 'vorgang.ruecklastschrift', entityType: 'vorgang', entityId: v.kennung,
+      before: { umsatz: v.zahlung!.umsatz }, after: { ruecklastschrift: rl.id }, source: 'zahlungsabgleich' });
+    log(`[sekretariat] Rücklastschrift ${v.kurz ?? v.kennung}: ${rl.datum} ${rl.betrag} € → Zahlung zurückgenommen`);
+  }
 
   const treffer: AbgleichTreffer[] = [];
   let vorschlaegeGeaendert = false;
@@ -446,9 +505,36 @@ export async function zahlungsabgleich(o: AbgleichOptionen): Promise<{ geprueft:
     if (v.zahlung) continue;
     geprueft++;
     const eigene = elemente.filter((e) => e.vorgang === v.kennung);
-    const m = merkmaleVon(v, eigene);
+    const m = merkmaleVon(v, eigene, objekte);
     const u = findeZahlung(m, umsaetze, vergeben, heute);
     if (!u) {
+      /* Stufe 6 (d) Teilzahlung: Rechnungsnummer im Zweck, weniger als der belegte Betrag. */
+      const tz = teilzahlungFinden(m, umsaetze, vergeben, heute, v.teilzahlungen ?? []);
+      if (tz) {
+        vergeben.add(tz.u.id);
+        const teil = { umsatz: tz.u.id, datum: tz.u.datum, betrag: tz.u.betrag, gegenueber: tz.u.gegenueber, konto: tz.u.konto, gesehen: jetzt.toISOString() };
+        if (o.trocken) { log(`[trocken] Teilzahlung ${v.kurz ?? v.kennung}: ${zahlungText(teil)} (Summe ${tz.summe} €)`); continue; }
+        if (tz.vollstaendig) {
+          /* Summe erreicht: Zahlung = Summe aller Teile (Schlussregel vergleicht mit der Buchung). */
+          const z: Zahlung = { ...teil, betrag: Math.sign(tz.u.betrag) * tz.summe, zuordnung: 'nummer', teil: true };
+          const { neu, erledigt, kosten } = await neuerSchritt(v, tatsachenVon({ ...v, zahlung: z }), schrittOhneKi(v, z), o.ki, log);
+          kostenUsd += kosten;
+          await anwenden(o.zustand, v, neu, erledigt, `Restzahlung gesehen: ${zahlungText(teil)} – Summe ${tz.summe.toFixed(2).replace('.', ',')} € bezahlt`,
+            (x) => { x.teilzahlungen = [...(x.teilzahlungen ?? []), teil]; x.zahlung = z; delete x.zahlungVorschlag; }, jetzt.toISOString());
+          treffer.push({ vorgang: v.kennung, kurz: v.kurz ?? null, zahlung: z, erledigt });
+        } else {
+          const rest = ((einzigerBetrag(m) ?? 0) - tz.summe * 100) / 100;
+          await aendereVorgang(o.zustand, v.kennung, (x) => {
+            x.teilzahlungen = [...(x.teilzahlungen ?? []), teil];
+            x.naechsterSchritt = `Teilzahlung ${zahlungText(teil)}; bisher ${tz.summe.toFixed(2).replace('.', ',')} €, Rest ${rest.toFixed(2).replace('.', ',')} € offen. ${String(x.naechsterSchritt ?? '').replace(/^Teilzahlung [^;]*;[^.]*offen\.\s*/, '')}`.trim();
+            if (x.status === 'freigegeben') x.status = 'offen';
+            x.aktualisiert = jetzt.toISOString();
+          }, { abbild: false, akteur: 'zahlungsabgleich', quelle: 'zahlungsabgleich.teilzahlung' });
+          vorschlaegeGeaendert = true;
+        }
+        log(`[sekretariat] Teilzahlung ${v.kurz ?? v.kennung}: ${zahlungText(teil)} (Summe ${tz.summe} €${tz.vollstaendig ? ', vollständig' : ''})`);
+        continue;
+      }
       /* Baustein 3 (Owner 13.12.2026): kein sicherer Treffer — ein eindeutiger Beinahe-Treffer wird dem Owner gezeigt. */
       const b = o.trocken ? null : beinaheTreffer(m, umsaetze, vergeben, heute, new Set(v.zahlungAbgelehnt ?? []));
       const alt = v.zahlungVorschlag?.umsatz ?? null;
@@ -469,7 +555,8 @@ export async function zahlungsabgleich(o: AbgleichOptionen): Promise<{ geprueft:
       log(`[trocken] ${v.kurz ?? v.kennung} (${v.status}): ${zahlungText(z0)} | vorher: ${v.kurzfassung ?? v.naechsterSchritt.slice(0, 100)}`);
       continue;
     }
-    const z: Zahlung = { umsatz: u.id, datum: u.datum, betrag: u.betrag, gegenueber: u.gegenueber, konto: u.konto, gesehen: jetzt.toISOString() };
+    const z: Zahlung = { umsatz: u.id, datum: u.datum, betrag: u.betrag, gegenueber: u.gegenueber, konto: u.konto, gesehen: jetzt.toISOString(),
+      zuordnung: m.nummern?.some((n) => nummerNorm(`${u.text} ${u.gegenueber}`).includes(n)) ? 'nummer' : 'betrag' };
 
     const { neu, erledigt, kosten } = await neuerSchritt(v, tatsachenVon({ ...v, zahlung: z }), schrittOhneKi(v, z), o.ki, log);
     kostenUsd += kosten;
@@ -480,6 +567,24 @@ export async function zahlungsabgleich(o: AbgleichOptionen): Promise<{ geprueft:
     treffer.push({ vorgang: v.kennung, kurz: v.kurz ?? null, zahlung: z, erledigt });
     log(`[sekretariat] Zahlung ${v.kurz ?? v.kennung}: ${zahlungText(z)}${erledigt ? ' → erledigt' : ''}`);
   }
+  /* Stufe 6 (d) Sammelzahlung: ein Umsatz, mehrere Rechnungsnummern, Betrag = Summe — nach den Einzeltreffern. */
+  const ohneZahlung = vorgaenge.map((r) => r.daten).filter((v) => !v.zahlung && !treffer.some((t) => t.vorgang === v.kennung) && !(v.teilzahlungen ?? []).length);
+  const merk = new Map(ohneZahlung.map((v) => [v.kennung, merkmaleVon(v, elemente.filter((e) => e.vorgang === v.kennung), objekte)]));
+  for (const sz of sammelzahlungenFinden([...merk.values()], umsaetze, vergeben, heute)) {
+    vergeben.add(sz.u.id);
+    for (const a of sz.anteile) {
+      const v = ohneZahlung.find((x) => x.kennung === a.kennung)!;
+      const z: Zahlung = { umsatz: sz.u.id, datum: sz.u.datum, betrag: a.betrag, gegenueber: sz.u.gegenueber, konto: sz.u.konto, gesehen: jetzt.toISOString(), zuordnung: 'nummer', sammel: sz.anteile.length };
+      if (o.trocken) { log(`[trocken] Sammelzahlung ${v.kurz ?? v.kennung}: Anteil ${a.betrag} € von ${sz.u.betrag} €`); treffer.push({ vorgang: v.kennung, kurz: v.kurz ?? null, zahlung: z, erledigt: false }); continue; }
+      const { neu, erledigt, kosten } = await neuerSchritt(v, tatsachenVon({ ...v, zahlung: z }), schrittOhneKi(v, z), o.ki, log);
+      kostenUsd += kosten;
+      await anwenden(o.zustand, v, neu, erledigt, `Sammelzahlung gesehen: ${zahlungText(z)} (Anteil an ${sz.u.betrag.toFixed(2).replace('.', ',')} € für ${sz.anteile.length} Rechnungen)`,
+        (x) => { x.zahlung = z; delete x.zahlungVorschlag; }, jetzt.toISOString());
+      treffer.push({ vorgang: v.kennung, kurz: v.kurz ?? null, zahlung: z, erledigt });
+      log(`[sekretariat] Sammelzahlung ${v.kurz ?? v.kennung}: Anteil ${a.betrag} € von ${sz.u.betrag} €`);
+    }
+  }
+  if (zurueck) vorschlaegeGeaendert = true;
   if ((treffer.length || vorschlaegeGeaendert) && !o.trocken) await schreibeAbbild(o.zustand);
   return { geprueft, treffer, kostenUsd: Math.round(kostenUsd * 1000) / 1000 };
 }

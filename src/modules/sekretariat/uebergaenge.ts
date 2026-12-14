@@ -88,7 +88,7 @@ export const UEBERGAENGE: Uebergang[] = [
   { von: 'ruhend', nach: 'wartet', akteure: ['owner'], anlass: 'Wartet…' },
   { von: 'ruhend', nach: 'erledigt', akteure: ['owner'], anlass: 'erledigt' },
 
-  { von: 'erledigt', nach: 'offen', akteure: ['owner', 'stundenlauf'], anlass: 'neue relevante Post (wiedereröffnet) oder wieder geöffnet' },
+  { von: 'erledigt', nach: 'offen', akteure: ['owner', 'stundenlauf', 'zahlungsabgleich'], anlass: 'neue relevante Post (wiedereröffnet), wieder geöffnet oder Rücklastschrift (Zahlung nicht geleistet)' },
   { von: 'abgelegt', nach: 'offen', akteure: ['owner', 'stundenlauf'], anlass: 'doch ein Anliegen' },
 ];
 

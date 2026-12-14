@@ -20,6 +20,8 @@ import { einordnen } from '../bewegungen.js';
 import { eigenesArtefakt } from '../eigene-artefakte.js';
 import { findeEigeneAblage } from '../../doc-register/eigene-ablage.js';
 import { checkDbUrl } from '../../../core/db-guard.js';
+import { merkmaleVon, findeZahlung, beinaheTreffer } from '../zahlungsabgleich.js';
+import { kontoMandant } from '../sperren.js';
 
 const ZEIT = '2026-12-14T10:00:00.000Z';
 const leer = () => ({ vorgang: new Set<number>(), gebucht: new Set<number>(), miete: new Set<number>(), markiert: new Set<number>(), eigeneIbans: new Set<string>() });
@@ -43,7 +45,18 @@ describe('Fehlerbilder Dezember 2026', () => {
     expect(w?.termin).toBe('2026-12-17');
   });
 
-  test.todo('4 (14.12.) Zahlungsvorschlag nur vom Mandanten des Vorgangs: kein Milkau-Umsatz, kein Mietkonto für Zisch-Frisch privat — Stufe 6 (harte Sperren)');
+  test('4 (14.12.) Zahlungsvorschlag nur vom Mandanten des Vorgangs: kein Milkau-Umsatz, kein Mietkonto für Zisch-Frisch privat (Stufe 6)', () => {
+    const objekte = new Map([['mg24', 'personal']]);
+    const v: any = { kennung: 'v-1e1a727f', kurz: 'Privat-Getraenkerechnung-ZischFrisch', titel: 'Getränkerechnung Zisch Frisch', objekt: 'privat',
+      naechsterSchritt: 'Lastschrift abwarten.', erstellt: '2026-12-01T00:00:00Z' };
+    const m = merkmaleVon(v, [{ vorgang: v.kennung, datum: '2026-12-01', von: 'Zisch Frisch', betraege: [{ betrag: 100.7 }] }], objekte);
+    const umsatz = (id: number, betrag: number, gegenueber: string, inhaber: string, konto: string) =>
+      ({ id, datum: '2026-12-11', betrag, gegenueber, ibanEnde: '', text: 'Lastschrift', konto, mandant: kontoMandant(inhaber, konto) });
+    const miet = umsatz(1, -100.7, 'Zisch Frisch Getränke', 'Jürgen Bickel', 'Immobilien Bickel — Mietkonto');
+    const milkau = umsatz(2, -143.42, 'Milkau Frischemaerkte KG', 'Jürgen Bickel', 'Volksbank — VR-Giro M (…0028)');
+    expect(findeZahlung(m, [miet, milkau], new Set(), '2026-12-14')).toBeNull();
+    expect(beinaheTreffer(m, [miet, milkau], new Set(), '2026-12-14')).toBeNull();
+  });
 
   test('5 (13.12.) Holzmanufaktur: 1.876,08 gebucht, 1.875,98 gezahlt — 10 Cent halten den Vorgang nicht offen', () => {
     const v: any = {

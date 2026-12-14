@@ -11,6 +11,7 @@
  * Rückforderung, Mahnung, Raten- oder Teilzahlung (Liste `MEHR_ALS_RECHNUNG`). Dort entscheidet weiter die KI
  * bzw. der Owner.
  */
+import { betragGleich } from './sperren.js';
 import { query } from '../../shared/db/index.js';
 import { log as auditLog } from '../../shared/audit/index.js';
 import { schreibeAbbild } from './speicher.js';
@@ -33,10 +34,14 @@ export function verlangtNochEtwas(schritt: string): boolean {
   return String(schritt ?? '').split(/(?<=[.;!?])\s+/).some((satz) => STARK.test(satz) || (SCHWACH.test(satz) && !RAUSCHEN.test(satz)));
 }
 
-/** Betrag der Zahlung passt zur Buchung oder zum geprüften Zahlungsplan (±2 %, mindestens 2 Cent). */
-export function betragPasst(gezahlt: number, soll: number | null | undefined): boolean {
+/**
+ * Betrag der Zahlung passt zur Buchung oder zum geprüften Zahlungsplan — die EINE Regel (Stufe 6, sperren.ts): exakt;
+ * ±2 % (mindestens 2 Cent) nur, wenn die Zahlung über eine Rechnungsnummer oder vom Owner zugeordnet wurde.
+ * Zahlungen ohne `zuordnung` stammen von vor dem 14.12.2026 (alter Weg, eine Woche parallel laut Plan): ±2 % wie bisher.
+ */
+export function betragPasst(gezahlt: number, soll: number | null | undefined, zuordnung?: 'betrag' | 'nummer' | 'owner'): boolean {
   if (typeof soll !== 'number' || !(soll > 0)) return false;
-  return Math.abs(Math.abs(gezahlt) - soll) <= Math.max(0.02, soll * 0.02);
+  return betragGleich(gezahlt, soll, { nummer: zuordnung === 'nummer', owner: zuordnung === 'owner' || zuordnung === undefined });
 }
 
 /** Grund für den Abschluss, oder null. Rein, ohne Datenbank (getestet). */
@@ -47,7 +52,8 @@ export function schlussGrund(v: Pick<Vorgang, 'status' | 'titel' | 'kurz' | 'nae
   if (MEHR_ALS_RECHNUNG.test(`${v.titel} ${v.kurz ?? ''}`)) return null;
   if (verlangtNochEtwas(v.naechsterSchritt)) return null;
   const plan = v.zahlungsplan?.sicher ? v.zahlungsplan.betrag : null;
-  if (!betragPasst(v.zahlung.betrag, v.buchung.betrag) && !betragPasst(v.zahlung.betrag, plan)) return null;
+  const weg = v.zahlung.zuordnung;
+  if (!betragPasst(v.zahlung.betrag, v.buchung.betrag, weg) && !betragPasst(v.zahlung.betrag, plan, weg)) return null;
   return 'Zahlung und Buchung stehen, Beträge passen';
 }
 

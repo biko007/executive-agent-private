@@ -147,4 +147,33 @@ describe('Stundenlauf', () => {
     expect(d2.vorgang.kurzfassung).toMatch(/^Eingetroffen – Zahlung gesehen: Abgang 85,45 €.*VR-Giro …0028/);
     expect((await zeile('Privat-Zisch-Lastschrift', jetzt)).ansicht).toBe('fuer-sie');
   });
+
+  test('Stufe 6 (d): Rücklastschrift zur Abbuchung → Zahlung zurückgenommen, Vorgang offen, Umsätze bleiben vergeben', async () => {
+    await db.query(`INSERT INTO banking_transactions (account_id, bank_transaction_id, booking_date, amount, currency, counterparty_name, reference, raw_payload, imported_at)
+                    VALUES (1, 'l2', '2026-12-19', 85.45, 'EUR', 'Zisch-Frisch GmbH', 'RUECKLASTSCHRIFT Rechnung_2616176', '{}', '2026-12-19T09:00:00Z')`);
+    await za.zahlungsabgleich({ zustand: u.zustand, jetzt: new Date('2026-12-19T10:00:00Z') });
+    const d: any = await akte.detail('Privat-Zisch-Lastschrift');
+    expect(d.vorgang.status).toBe('offen');
+    expect(d.vorgang.zahlung).toBeUndefined();
+    expect(d.vorgang.zahlungZurueck).toHaveLength(1);
+    expect(d.vorgang.naechsterSchritt).toMatch(/^Rücklastschrift 19\.12\.2026 \(\+85,45 € auf VR-Giro …0028\)/);
+    /* Ein zweiter Lauf ordnet weder die alte Abbuchung noch die Rückgabe erneut zu. */
+    await za.zahlungsabgleich({ zustand: u.zustand, jetzt: new Date('2026-12-19T11:00:00Z') });
+    const d2: any = await akte.detail('Privat-Zisch-Lastschrift');
+    expect(d2.vorgang.zahlung).toBeUndefined();
+    expect(d2.vorgang.zahlungZurueck).toHaveLength(1);
+  });
+
+  test('Stufe 6 (a): Mietkonto zahlt nie für einen privaten Vorgang (mit Stammdaten)', async () => {
+    await db.query(`CREATE TABLE IF NOT EXISTS properties (code text, owner text)`);
+    await db.query(`INSERT INTO properties (code, owner) VALUES ('mg24', 'personal')`);
+    await db.query(`INSERT INTO banking_accounts (id, institution_id, iban, display_name, owner_name) VALUES (2, 1, 'DE00000000000000009999', 'Immobilien Bickel — Mietkonto', 'Jürgen Bickel')`);
+    await db.query(`INSERT INTO banking_transactions (account_id, bank_transaction_id, booking_date, amount, currency, counterparty_name, reference, raw_payload, imported_at)
+                    VALUES (2, 'm1', '2026-12-20', -85.45, 'EUR', 'Zisch-Frisch GmbH', 'Rechnung_2616176', '{}', '2026-12-20T09:00:00Z')`);
+    await za.zahlungsabgleich({ zustand: u.zustand, jetzt: new Date('2026-12-20T10:00:00Z') });
+    const d: any = await akte.detail('Privat-Zisch-Lastschrift');
+    expect(d.vorgang.zahlung).toBeUndefined();
+    expect(d.vorgang.zahlungVorschlag).toBeUndefined();
+    expect(d.fakten.mandant).toEqual({ wert: 'personal', quelle: 'Vorgang privat' });
+  });
 });
