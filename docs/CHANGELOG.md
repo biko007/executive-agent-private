@@ -4,6 +4,10 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 14.12.2026 — Umbau Stufe 3b/4b (rote Zone): Migration 003, „ruht“, „fehlgeschlagen“, Auftragsablauf
+
+- Migration `sekretariat/003_schritt_zustaende.sql` (CHECK erweitert, Spalte `ruht_von`); `stelleSchritteSicher` weckt ruhende Schritte; `auftraegeAblaufen` (24 h); Tabellenzeile freigegeben → offen auch Terminüberwachung. Test `umbau-rot.test.ts`.
+
 ## 14.12.2026 — Gemischtes Konto KSK …9268 (Korrektur Stufe 6)
 
 - Owner 19:27: Das Mietkonto …9268 dient auch Privatausgaben. Einstellung `banking_gemischte_konten` (system_settings), `sperren.ts` `ladeGemischteKonten`; Abgleich, Rückwärtsprüfung und Rückblick lesen sie. Andere Rechtsträger bleiben gesperrt; Stromkonten unverändert.

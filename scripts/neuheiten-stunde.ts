@@ -28,7 +28,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { dropboxZugang, dropboxVollzugang } from '../src/adapters/dropbox-zugang.js';
 import { graphGet, graphToken } from '../src/shared/m365/index.js';
-import { rueckmeldungen, graphEntwurfSuche } from '../src/modules/sekretariat/rueckmeldung.js';
+import { rueckmeldungen, graphEntwurfSuche, auftraegeAblaufen } from '../src/modules/sekretariat/rueckmeldung.js';
 import { aktiverSpeicher, schreibeAbbild } from '../src/modules/sekretariat/speicher.js';
 import { ladeRegeln, regelnAnlegenFallsFehlend } from '../src/modules/mail-register/relevanz.js';
 import { mailLauf, mailZeile, MAIL_QUELLEN, QUELLE_ANZEIGE, POSTFACH, gmailKonfiguriert, gmxKonfiguriert, quelleEingerichtet, regelnMitEigenenAdressen, type MailLaufErgebnis } from '../src/modules/neuheiten/mail-lauf.js';
@@ -799,6 +799,12 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
           entwurfSuche: graphEntwurfSuche((u) => graphGet(env('M365_TENANT_ID'), env('M365_CLIENT_ID'), env('M365_CLIENT_SECRET'), u)) });
         if (r.ergebnisse || r.abgeschlossen) log(`sekretariat-rueckmeldung: ${r.ergebnisse} Ergebnis(se), ${r.abgeschlossen} abgeschlossen`);
       } catch (e: any) { warn(`neuheiten: Rückmeldung Sekretariat nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }
+      /* Umbau Stufe 4: cc-Auftrag ohne Report nach 24 h → fehlgeschlagen, Vorgang wieder offen (nach der Rückmeldung,
+         damit ein gerade eingetroffener Report noch zählt). */
+      try {
+        const ab = await auftraegeAblaufen({ zustand: SEK_ZUSTAND, log });
+        if (ab.abgelaufen.length) log(`sekretariat-ablauf: ${ab.abgelaufen.length} cc-Auftrag/Aufträge ohne Report abgelaufen`);
+      } catch (e: any) { warn(`neuheiten: Auftragsablauf nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }
 
       /* Gedächtnis (Owner 03.12.2026): Bezüge aus Stammdaten, Absendern, Merkmalen und KI-Vorschlägen
          nachtragen (nur hinzufügen, ohne KI-Aufruf); Abschlussvermerke für frisch erledigte Vorgänge. */

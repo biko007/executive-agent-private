@@ -239,7 +239,7 @@ export async function lastschriftenWarten(o: { zustand: string; jetzt?: Date; lo
     /* Stufe 2: Vorrang (Owner < 24 h) — bleibt offen; der nächste Stundenlauf versucht es nach Ablauf der Sperre erneut. */
     if (!ok || abgewiesen) { gesetzt.pop(); continue; }
     /* Nichts freizugeben, solange gewartet wird (wie „wartet“ im Dashboard, akte.ts). */
-    await query(`UPDATE sek_schritte SET status = 'erloschen', updated_at = now() WHERE vorgang = $1 AND status = 'offen'`, [v.kennung]);
+    await query(`UPDATE sek_schritte SET status = 'ruht', ruht_von = 'offen', updated_at = now() WHERE vorgang = $1 AND status = 'offen'`, [v.kennung]);
     await query(`INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ($1,'statuswechsel','system','zustandsregel',$2,$3::jsonb,$4)`,
       [v.kennung, `Wartet: ${w.worauf} (Termin ${tagDe(w.termin)}, danach ${NACHFRIST_TAGE} Tage Nachfrist)`, JSON.stringify({ von: 'offen', nach: 'wartet', worauf: w.worauf, termin: w.termin, regel: 'lastschrift' }), zeit]);
     await auditLog({ actor: 'system', module: 'sekretariat', action: 'vorgang.warten-lastschrift', entityType: 'vorgang', entityId: v.kennung,

@@ -74,7 +74,7 @@ export const UEBERGAENGE: Uebergang[] = [
   { von: 'offen', nach: 'erledigt', akteure: ['owner', 'cc', ...REGEL], anlass: 'erledigt (Owner, Report, Abschlussregel)' },
   { von: 'offen', nach: 'abgelegt', akteure: ['owner'], anlass: 'nie ein Anliegen' },
 
-  { von: 'freigegeben', nach: 'offen', akteure: ['cc', 'owner'], anlass: 'Report da (Ergebnis prüfen) oder fehlgeschlagen' },
+  { von: 'freigegeben', nach: 'offen', akteure: ['cc', 'owner', 'terminueberwachung'], anlass: 'Report da (Ergebnis prüfen), fehlgeschlagen oder Auftrag abgelaufen (24 h)' },
   { von: 'freigegeben', nach: 'wartet', akteure: ['cc', 'owner', 'stundenlauf'], anlass: 'Report: nur noch Warten auf Dritte' },
   { von: 'freigegeben', nach: 'erledigt', akteure: ['cc', 'owner', ...REGEL], anlass: 'Report ok bzw. Abschlussregel' },
   { von: 'freigegeben', nach: 'ruhend', akteure: ['owner'], anlass: 'Ruhen lassen' },

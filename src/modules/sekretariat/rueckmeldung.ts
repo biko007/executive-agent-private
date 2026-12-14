@@ -125,14 +125,15 @@ export async function rueckmeldungen(o: RueckmeldungOptionen): Promise<{ ergebni
   const { rows: offen } = await query<{ schritt: number; vorgang: string; auftrag_nr: string; status: string; zeit: Date }>(
     `SELECT e.schritt, e.vorgang, e.auftrag_nr, s.status, e.zeit
        FROM sek_ereignisse e JOIN sek_schritte s ON s.id = e.schritt
-      WHERE e.art = 'uebergabe' AND e.auftrag_nr IS NOT NULL AND s.status IN ('uebergeben','pruefen')`);
+      WHERE e.art = 'uebergabe' AND e.auftrag_nr IS NOT NULL AND s.status IN ('uebergeben','pruefen','fehlgeschlagen')`);
   if (!offen.length) return { ergebnisse: 0, abgeschlossen: 0 };
   const zeit = (o.jetzt ?? new Date()).toISOString();
   let ergebnisse = 0;
   let abgeschlossen = 0;
 
   // 1. Reports zu übergebenen Aufträgen suchen (nur Dateien seit der ältesten Übergabe)
-  const wartend = new Map(offen.filter((x) => x.status === 'uebergeben').map((x) => [x.auftrag_nr, x]));
+  /* Stufe 4: Ein abgelaufener Auftrag (fehlgeschlagen) nimmt einen verspäteten Report noch an. */
+  const wartend = new Map(offen.filter((x) => x.status === 'uebergeben' || x.status === 'fehlgeschlagen').map((x) => [x.auftrag_nr, x]));
   if (wartend.size && fs.existsSync(o.specDir)) {
     const seit = Math.min(...[...wartend.values()].map((x) => new Date(x.zeit).getTime())) - 60_000;
     for (const name of fs.readdirSync(o.specDir).filter((n) => /^report-.*\.md$/.test(n))) {
@@ -147,7 +148,7 @@ export async function rueckmeldungen(o: RueckmeldungOptionen): Promise<{ ergebni
       const c = await getClient();
       try {
         await c.query('BEGIN');
-        const upd = await c.query(`UPDATE sek_schritte SET status = 'pruefen', updated_at = now() WHERE id = $1 AND status = 'uebergeben'`, [a.schritt]);
+        const upd = await c.query(`UPDATE sek_schritte SET status = 'pruefen', updated_at = now() WHERE id = $1 AND status IN ('uebergeben','fehlgeschlagen')`, [a.schritt]);
         if (upd.rowCount === 1) {
           await c.query(
             `INSERT INTO sek_ereignisse (vorgang, schritt, art, kanal, akteur, text, daten, zeit) VALUES ($1,$2,'ergebnis','agent','cc',$3,$4::jsonb,$5)`,
@@ -180,7 +181,7 @@ export async function rueckmeldungen(o: RueckmeldungOptionen): Promise<{ ergebni
                 await c.query('COMMIT');
                 continue;
               }
-              await c.query(`UPDATE sek_schritte SET status = 'erloschen', updated_at = now() WHERE vorgang = $1 AND status = 'offen'`, [a.vorgang]);
+              await c.query(`UPDATE sek_schritte SET status = 'ruht', ruht_von = 'offen', updated_at = now() WHERE vorgang = $1 AND status = 'offen'`, [a.vorgang]);
               await c.query(
                 `INSERT INTO sek_ereignisse (vorgang, schritt, art, kanal, akteur, text, daten, zeit) VALUES ($1,$2,'statuswechsel','agent','cc',$3,$4::jsonb,$5)`,
                 [a.vorgang, a.schritt, `Wartet auf ${bedingung.worauf} – Termin ${bedingung.termin} (cc-Rückmeldung ohne Owner-Aufgabe)`,
@@ -283,4 +284,51 @@ export async function rueckmeldungen(o: RueckmeldungOptionen): Promise<{ ergebni
   }
   if (ergebnisse || abgeschlossen) await schreibeAbbild(o.zustand);
   return { ergebnisse, abgeschlossen };
+}
+
+/**
+ * Ablauf eines cc-Auftrags (Umbau Stufe 4, Migration 003): Kommt binnen `stunden` (Standard 24, Einstellung
+ * SEK_AUFTRAG_ABLAUF_STUNDEN) kein Report, ist der Schritt „fehlgeschlagen“ und der Vorgang wieder offen — sonst
+ * stünde er ohne Ausgang auf „freigegeben“ (Absturz, abgebrochene Sitzung). Ein verspäteter Report wird noch
+ * zugeordnet (rueckmeldungen). Der Vorgang bekommt den Hinweis im nächsten Schritt; die Freigabe entsteht neu.
+ */
+export async function auftraegeAblaufen(o: { zustand: string; jetzt?: Date; stunden?: number; log?: (m: string) => void }):
+  Promise<{ abgelaufen: string[] }> {
+  const stunden = o.stunden ?? (Number(process.env.SEK_AUFTRAG_ABLAUF_STUNDEN) || 24);
+  const zeit = (o.jetzt ?? new Date()).toISOString();
+  const { rows } = await query<{ schritt: number; vorgang: string; auftrag_nr: string | null }>(
+    `SELECT s.id AS schritt, s.vorgang, (SELECT e.auftrag_nr FROM sek_ereignisse e WHERE e.schritt = s.id AND e.art = 'uebergabe' ORDER BY e.id DESC LIMIT 1) AS auftrag_nr
+       FROM sek_schritte s
+      WHERE s.status = 'uebergeben' AND s.updated_at < $1::timestamptz - make_interval(hours => $2)`, [zeit, stunden]);
+  const abgelaufen: string[] = [];
+  for (const r of rows) {
+    const c = await getClient();
+    try {
+      await c.query('BEGIN');
+      const upd = await c.query(`UPDATE sek_schritte SET status = 'fehlgeschlagen', updated_at = now() WHERE id = $1 AND status = 'uebergeben'`, [r.schritt]);
+      if (upd.rowCount !== 1) { await c.query('ROLLBACK'); continue; }
+      const { rows: vr } = await c.query('SELECT daten FROM sek_vorgaenge WHERE id = $1 FOR UPDATE', [r.vorgang]);
+      const v: Vorgang = vr[0].daten;
+      const hinweis = `cc-Auftrag ${r.auftrag_nr ?? ''} ohne Report nach ${stunden} h abgelaufen – erneut freigeben oder anders lösen.`.replace(/\s+/g, ' ');
+      if (!String(v.naechsterSchritt ?? '').startsWith('cc-Auftrag ')) v.naechsterSchritt = `${hinweis} ${v.naechsterSchritt ?? ''}`.trim();
+      v.aktualisiert = zeit;
+      if (v.status === 'freigegeben') {
+        v.status = 'offen';
+        const ok = await pruefeVorSchreiben(c as any, { kennung: r.vorgang, von: 'freigegeben', nach: 'offen', akteur: 'terminueberwachung', quelle: 'rueckmeldung.ablauf', v, jetzt: zeit, inTransaktion: true });
+        if (ok?.abgewiesen) v.status = 'freigegeben';
+        await c.query(`UPDATE sek_vorgaenge SET status = $2, daten = $3::jsonb, updated_at = now() WHERE id = $1`, [r.vorgang, v.status, JSON.stringify(v)]);
+        await ok?.protokolliere();
+      } else {
+        await c.query(`UPDATE sek_vorgaenge SET daten = $2::jsonb, updated_at = now() WHERE id = $1`, [r.vorgang, JSON.stringify(v)]);
+      }
+      await c.query(
+        `INSERT INTO sek_ereignisse (vorgang, schritt, art, kanal, akteur, text, daten, zeit) VALUES ($1,$2,'vermerk','system','sekretariat',$3,$4::jsonb,$5)`,
+        [r.vorgang, r.schritt, hinweis, JSON.stringify({ ablauf: true, stunden, auftrag: r.auftrag_nr }), zeit]);
+      await c.query('COMMIT');
+      abgelaufen.push(r.vorgang);
+      o.log?.(`[sekretariat] ${r.vorgang}: ${hinweis}`);
+    } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
+  }
+  if (abgelaufen.length) await schreibeAbbild(o.zustand);
+  return { abgelaufen };
 }

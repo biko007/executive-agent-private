@@ -98,6 +98,14 @@ async function findeVorgang(schluessel: string): Promise<{ v: Vorgang; updatedAt
  * Ablehnung sofort wieder aufgehoben.
  */
 export async function stelleSchritteSicher(): Promise<number> {
+  /* Umbau Stufe 3 (Migration 003): Ruhende Schritte nach dem Wecken. Passt der Schritt noch zum nächsten Schritt
+     des Vorgangs, ist er wieder offen (gleiche Freigabe, gleicher Inhalt); sonst erlischt er, und unten entsteht der
+     neue. Erledigte/abgelegte Vorgänge: erlischt. Wartet/ruhend: bleibt „ruht“. */
+  await query(`UPDATE sek_schritte s SET updated_at = now(), status = CASE
+                 WHEN v.status = 'offen' AND s.inhalt->>'naechsterSchritt' IS NOT DISTINCT FROM v.daten->>'naechsterSchritt' THEN coalesce(s.ruht_von, 'offen')
+                 ELSE 'erloschen' END
+                 FROM sek_vorgaenge v
+                WHERE s.vorgang = v.id AND s.status = 'ruht' AND v.status IN ('offen','erledigt','abgelegt')`);
   const { rows } = await query<{ id: string; daten: Vorgang }>(
     `SELECT v.id, v.daten FROM sek_vorgaenge v
       WHERE v.status IN ('offen','wartet') AND v.vorschlag = ANY($1::text[])
@@ -442,8 +450,13 @@ export async function ereignis(schluessel: string, e: EreignisEingabe, akteur: s
         JSON.stringify({ eingabe: e.art, ...(e.datum ? { datum: e.datum } : {}), ...(neuerStatus ? { von: vorher, nach: neuerStatus } : {}) }), zeit]);
     /* Erledigt/ruhend/wartet: offene Freigaben erlöschen — es gibt nichts mehr freizugeben. Ein „Ergebnis prüfen“
        bleibt stehen und zeigt sich wieder, wenn das Warten endet. */
-    if (neuerStatus === 'erledigt' || neuerStatus === 'ruhend' || neuerStatus === 'wartet') {
+    if (neuerStatus === 'erledigt') {
       await c.query(`UPDATE sek_schritte SET status = 'erloschen', updated_at = now() WHERE vorgang = $1 AND status = 'offen'`, [v.kennung]);
+    }
+    /* Umbau Stufe 3 (Migration 003): Beim Warten/Ruhen „ruht“ der offene Schritt statt zu erlöschen; nach dem Wecken
+       kommt er zurück, wenn er noch zum nächsten Schritt passt (stelleSchritteSicher). */
+    if (neuerStatus === 'ruhend' || neuerStatus === 'wartet') {
+      await c.query(`UPDATE sek_schritte SET status = 'ruht', ruht_von = 'offen', updated_at = now() WHERE vorgang = $1 AND status = 'offen'`, [v.kennung]);
     }
     /* Anweisung: neuer Freigabeschritt, falls keiner offen oder bei cc ist — die Anweisung geht in den Auftrag.
        „Ergebnis prüfen“ sperrt nicht: Wer nach dem Ergebnis eine Anweisung gibt, will den nächsten Auftrag
