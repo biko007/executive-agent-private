@@ -138,35 +138,107 @@ interface Abfrage { query: (sql: string, params?: unknown[]) => Promise<{ rows: 
 export const PROTOKOLL_AKTEUR = 'uebergaenge';
 
 /**
- * Beobachtungsmodus (Stufe 1): Wechsel prüfen und als Vermerk mit Akteur `uebergaenge` festhalten.
- * Ändert den Vorgang nicht, wirft nie. Mit einem Client in offener Transaktion läuft alles in einem
- * SAVEPOINT — scheitert das Vermerken, bleibt die eigentliche Änderung unberührt.
+ * STUFE 2 = VERBINDLICH, Schreiber für Schreiber (Owner-Freigabe 14.12.2026 17:40 „1. wird programmiert …“).
+ * Steht die Quelle eines Schreibers hier, wird ein Wechsel, den die Tabelle nicht erlaubt, ABGEWIESEN:
+ * Der Status und seine Begleitfelder bleiben wie vorher, alle übrigen Änderungen des Schreibers gelten.
+ * Abgleich: Quelle gleich oder mit „:“ dahinter (akte.ereignis:wartet). Reihenfolge laut Plan 14 → 9 → 1–6 → 10–13 → 7/8 → 15.
+ */
+export const VERBINDLICH: string[] = [
+  'zahlungsabgleich.anwenden',   // 14: Zahlungsabgleich, Buchung nachziehen, Schlussregel, Bewegung zuordnen, Aktenprüfung, Kalender
+];
+export function istVerbindlich(quelle: string): boolean {
+  return VERBINDLICH.some((p) => quelle === p || quelle.startsWith(`${p}:`));
+}
+
+/** Felder, die zum Status gehören: Bei einer Abweisung bleiben sie wie vorher. */
+export const STATUS_FELDER = ['status', 'wartetAuf', 'warten', 'ruhen', 'geweckt', 'eigeneAntwort'] as const;
+export function stelleStatusWiederHer(v: Vorgang, alt: Partial<Vorgang>): void {
+  for (const f of STATUS_FELDER) {
+    if ((alt as any)[f] === undefined) delete (v as any)[f];
+    else (v as any)[f] = structuredClone((alt as any)[f]);
+  }
+}
+
+/**
+ * Prüfung im Betrieb: Tabelle + jüngstes Owner-Ereignis (Vorrang). Ein Lesefehler beim Owner-Ereignis
+ * macht die Prüfung nicht unmöglich — dann gilt nur die reine Tabelle.
+ */
+export async function pruefeImBetrieb(c: Abfrage, p: {
+  kennung: string; von: VonStatus; nach: Status; akteur: Akteur; v?: Partial<Vorgang> | null; jetzt?: string; inTransaktion?: boolean;
+  /** streng: Lesefehler weiterwerfen (Beobachtung → null); sonst reine Tabelle als Rückfall (verbindliche Prüfung). */
+  streng?: boolean;
+}): Promise<Pruefung> {
+  const jetzt = p.jetzt ?? new Date().toISOString();
+  let ownerZuletzt: string | null = null;
+  try {
+    if (p.inTransaktion) await c.query('SAVEPOINT uebergang_vorrang');
+    const { rows } = await c.query(
+      `SELECT max(zeit) AS z FROM sek_ereignisse WHERE vorgang = $1 AND kanal IN ('dashboard','telegram') AND zeit > $2::timestamptz - interval '24 hours'`,
+      [p.kennung, jetzt]);
+    ownerZuletzt = rows[0]?.z ? new Date(rows[0].z).toISOString() : null;
+    if (p.inTransaktion) await c.query('RELEASE SAVEPOINT uebergang_vorrang');
+  } catch (err: any) {
+    if (p.inTransaktion) await c.query('ROLLBACK TO SAVEPOINT uebergang_vorrang').catch(() => {});
+    if (p.streng) throw err;
+    console.error(`[sekretariat] Vorrang ${p.kennung} nicht lesbar: ${String(err?.message ?? err).slice(0, 160)}`);
+  }
+  return pruefeUebergang({ von: p.von, nach: p.nach, akteur: p.akteur, v: p.v, jetzt, ownerZuletzt });
+}
+
+export type Modus = 'beobachtung' | 'verbindlich' | 'abgewiesen';
+
+/** Ergebnis als Vermerk (Akteur `uebergaenge`) festhalten. Wirft nie; in einer Transaktion im SAVEPOINT. */
+export async function protokolliereUebergang(c: Abfrage, p: {
+  kennung: string; von: VonStatus; nach: Status; akteur: Akteur; quelle: string; jetzt?: string; inTransaktion?: boolean;
+}, r: Pruefung, modus: Modus): Promise<void> {
+  const jetzt = p.jetzt ?? new Date().toISOString();
+  const text = modus === 'abgewiesen'
+    ? `${p.von} → ${p.nach} (${p.akteur}) – abgewiesen: ${r.verstoesse.join('; ')}`
+    : `${p.von} → ${p.nach} (${p.akteur})${r.erlaubt ? '' : ` – Regelverstoß: ${r.verstoesse.join('; ')}`}`;
+  try {
+    if (p.inTransaktion) await c.query('SAVEPOINT uebergang_protokoll');
+    try {
+      await c.query(
+        `INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ($1,'vermerk','system','uebergaenge',$2,$3::jsonb,$4)`,
+        [p.kennung, text, JSON.stringify({ von: p.von, nach: p.nach, akteur: p.akteur, quelle: p.quelle, erlaubt: r.erlaubt, verstoesse: r.verstoesse, modus }), jetzt]);
+      if (p.inTransaktion) await c.query('RELEASE SAVEPOINT uebergang_protokoll');
+    } catch (err) {
+      if (p.inTransaktion) await c.query('ROLLBACK TO SAVEPOINT uebergang_protokoll').catch(() => {});
+      throw err;
+    }
+  } catch (err: any) {
+    console.error(`[sekretariat] Übergangsprotokoll ${p.kennung} ${p.von}→${p.nach}: ${String(err?.message ?? err).slice(0, 160)}`);
+  }
+}
+
+/**
+ * Für die Speicherschicht: VOR dem Schreiben prüfen (bei verbindlicher Quelle und Verstoß: abweisen),
+ * NACH dem Schreiben `protokolliere()` aufrufen — das Protokoll verweist auf die Vorgangszeile, die bei
+ * einer Neuanlage erst danach existiert.
+ */
+export async function pruefeVorSchreiben(c: Abfrage, p: {
+  kennung: string; von: VonStatus; nach: Status; akteur: Akteur; quelle: string; v?: Partial<Vorgang> | null; jetzt?: string; inTransaktion?: boolean;
+}): Promise<{ pruefung: Pruefung; abgewiesen: boolean; protokolliere: () => Promise<void> } | null> {
+  if (p.von === p.nach) return null;
+  const r = await pruefeImBetrieb(c, p);
+  const verbindlich = istVerbindlich(p.quelle);
+  const abgewiesen = !r.erlaubt && verbindlich;
+  return { pruefung: r, abgewiesen,
+    protokolliere: () => protokolliereUebergang(c, p, r, abgewiesen ? 'abgewiesen' : verbindlich ? 'verbindlich' : 'beobachtung') };
+}
+
+/**
+ * Beobachtungsmodus (Stufe 1) für Aufrufer, die den Wechsel schon geschrieben haben. Ändert nichts, wirft nie.
  */
 export async function beobachteUebergang(c: Abfrage, p: {
   kennung: string; von: VonStatus; nach: Status; akteur: Akteur; quelle: string; v?: Partial<Vorgang> | null; jetzt?: string; inTransaktion?: boolean;
 }): Promise<Pruefung | null> {
   if (p.von === p.nach) return null;
-  const jetzt = p.jetzt ?? new Date().toISOString();
   try {
-    if (p.inTransaktion) await c.query('SAVEPOINT uebergang_beobachtung');
-    try {
-      const { rows } = await c.query(
-        `SELECT max(zeit) AS z FROM sek_ereignisse WHERE vorgang = $1 AND kanal IN ('dashboard','telegram') AND zeit > $2::timestamptz - interval '24 hours'`,
-        [p.kennung, jetzt]);
-      const ownerZuletzt = rows[0]?.z ? new Date(rows[0].z).toISOString() : null;
-      const r = pruefeUebergang({ von: p.von, nach: p.nach, akteur: p.akteur, v: p.v, jetzt, ownerZuletzt });
-      await c.query(
-        `INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ($1,'vermerk','system','uebergaenge',$2,$3::jsonb,$4)`,
-        [p.kennung, `${p.von} → ${p.nach} (${p.akteur})${r.erlaubt ? '' : ` – Regelverstoß: ${r.verstoesse.join('; ')}`}`,
-          JSON.stringify({ von: p.von, nach: p.nach, akteur: p.akteur, quelle: p.quelle, erlaubt: r.erlaubt, verstoesse: r.verstoesse, modus: 'beobachtung' }), jetzt]);
-      if (p.inTransaktion) await c.query('RELEASE SAVEPOINT uebergang_beobachtung');
-      return r;
-    } catch (err) {
-      if (p.inTransaktion) await c.query('ROLLBACK TO SAVEPOINT uebergang_beobachtung').catch(() => {});
-      throw err;
-    }
+    const r = await pruefeImBetrieb(c, { ...p, streng: true });
+    await protokolliereUebergang(c, p, r, 'beobachtung');
+    return r;
   } catch (err: any) {
-    /* Beobachtung darf den Betrieb nie stören. Sichtbar bleibt der Fehler im Log des Aufrufers. */
     console.error(`[sekretariat] Übergangsbeobachtung ${p.kennung} ${p.von}→${p.nach}: ${String(err?.message ?? err).slice(0, 160)}`);
     return null;
   }

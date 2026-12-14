@@ -110,7 +110,7 @@ beforeAll(async () => {
   akte = await import('../akte.js');
   sp = await import('../speicher.js');
   db = await import('../../../shared/db/index.js');
-  await sp.schreibeAlles(db as any, { vorgaenge: [vorgang('v-0000001a', 'Privat-Beobachtet'), vorgang('v-0000001b', 'Privat-Aktenpruefung')], elemente: {} } as any);
+  await sp.schreibeAlles(db as any, { vorgaenge: [vorgang('v-0000001a', 'Privat-Beobachtet'), vorgang('v-0000001b', 'Privat-Aktenpruefung'), vorgang('v-0000002a', 'Privat-Verbindlich14'), vorgang('v-0000002b', 'Privat-Zahlung14')], elemente: {} } as any);
 }, 60000);
 afterAll(async () => { delete process.env.SEKRETARIAT_SPEICHER; await db?.closePool?.(); await cleanup?.(); fs.rmSync(wurzel, { recursive: true, force: true }); });
 
@@ -144,5 +144,31 @@ describe('Beobachtung im Betrieb (Test-DB)', () => {
     const d: any = await akte.detail('Privat-Beobachtet');
     expect(d.zeitleiste.some((z: any) => z.akteur === 'uebergaenge')).toBe(false);
     expect(d.zeitleiste.some((z: any) => z.art === 'statuswechsel')).toBe(true);
+  });
+});
+
+describe('Stufe 2 verbindlich: Schreiber 14 (anwenden)', () => {
+  test('Aktenprüfung schließt nicht: Status bleibt offen, Abschluss wird Vorschlag, Protokoll „abgewiesen“', async () => {
+    const { anwenden } = await import('../zahlungsabgleich.js');
+    const v = (await sp.ladeStand(u.zustand)).vorgaenge.find((x) => x.kennung === 'v-0000002a')!;
+    await anwenden(u.zustand, v, { naechsterSchritt: 'Nichts mehr zu tun.', kurzfassung: 'erledigt' }, true, 'Aktenprüfung: Test', () => {}, '2026-12-14T12:00:00.000Z', 'aktenpruefung');
+    const { rows } = await db.query(`SELECT status, daten FROM sek_vorgaenge WHERE id = 'v-0000002a'`);
+    expect(rows[0].status).toBe('offen');
+    expect(rows[0].daten.naechsterSchritt).toMatch(/^Abschluss vorgeschlagen – bitte „Erledigt“ bestätigen\. Nichts mehr zu tun\./);
+    const p = await protokoll('v-0000002a');
+    expect(p.map((x: any) => x.modus)).toEqual(['abgewiesen']);
+    const e = (await db.query(`SELECT art, text FROM sek_ereignisse WHERE vorgang = 'v-0000002a' AND akteur = 'sekretariat'`)).rows;
+    expect(e).toHaveLength(1);
+    expect(e[0].art).toBe('vermerk');
+    expect(e[0].text).toMatch(/Abschluss als Vorschlag/);
+  });
+
+  test('Zahlungsabgleich schließt weiter (erlaubt, Modus verbindlich)', async () => {
+    const { anwenden } = await import('../zahlungsabgleich.js');
+    const v = (await sp.ladeStand(u.zustand)).vorgaenge.find((x) => x.kennung === 'v-0000002b')!;
+    await anwenden(u.zustand, v, { naechsterSchritt: 'Nichts mehr zu tun.', kurzfassung: 'bezahlt' }, true, 'Zahlung gesehen: Test', () => {}, '2026-12-14T12:00:00.000Z');
+    const { rows } = await db.query(`SELECT status FROM sek_vorgaenge WHERE id = 'v-0000002b'`);
+    expect(rows[0].status).toBe('erledigt');
+    expect((await protokoll('v-0000002b')).map((x: any) => `${x.modus}:${x.erlaubt}`)).toEqual(['verbindlich:true']);
   });
 });

@@ -358,6 +358,10 @@ export async function anwenden(zustand: string, v: Vorgang, neu: { naechsterSchr
   vermerk: string, setze: (x: Vorgang) => void, zeit: string,
   /** wer abschließt (Übergangsbeobachtung, Umbauplan Stufe 1): Zahlungsabgleich, Schlussregel, Aktenprüfung, Kalender, Owner */
   akteur: Akteur = 'zahlungsabgleich') {
+  /* Stufe 2 (verbindlich): Weist die Übergangstabelle den Statuswechsel ab (z. B. Aktenprüfung schließt, oder der
+     Owner hat in den letzten 24 h entschieden), bleibt der Status; Schritt und Fakten gelten trotzdem. Ein
+     abgewiesener Abschluss wird zum Vorschlag an den Owner statt still zu verschwinden. */
+  let abgewiesen: string[] | null = null;
   await aendereVorgang(zustand, v.kennung, (x) => {
     setze(x);
     x.naechsterSchritt = neu.naechsterSchritt;
@@ -369,12 +373,20 @@ export async function anwenden(zustand: string, v: Vorgang, neu: { naechsterSchr
     /* Punkt 1 (Owner 10.12.2026): neue Zahlung oder Buchung zu einem freigegebenen Vorgang → wieder offen. */
     else if (x.status === 'freigegeben') { x.status = 'offen'; x.geweckt = { zeit, grund: vermerk, bedingung: null }; }
     x.aktualisiert = zeit;
-  }, { abbild: false, akteur: akteur, quelle: 'zahlungsabgleich.anwenden' });
+  }, { abbild: false, akteur: akteur, quelle: 'zahlungsabgleich.anwenden', beiAbweisung: (g) => { abgewiesen = g; } });
+  if (abgewiesen && erledigt) {
+    await aendereVorgang(zustand, v.kennung, (x) => {
+      x.naechsterSchritt = `Abschluss vorgeschlagen – bitte „Erledigt“ bestätigen. ${neu.naechsterSchritt}`.slice(0, 1500);
+      if ('verweis' in x && x.verweis === vermerk) delete x.verweis;
+    }, { abbild: false, akteur: akteur, quelle: 'zahlungsabgleich.anwenden:vorschlag' });
+  }
   /* Ein offener Freigabeschritt bezog sich auf den alten Schritt; stelleSchritteSicher legt bei Bedarf einen neuen an. */
   await query(`UPDATE sek_schritte SET status = 'erloschen', updated_at = now() WHERE vorgang = $1 AND status = 'offen'`, [v.kennung]);
+  const abschluss = erledigt && !abgewiesen;
+  const zusatz = abgewiesen ? ` — Statuswechsel nicht übernommen (${(abgewiesen as string[]).join('; ')})${erledigt ? ', Abschluss als Vorschlag' : ''}` : '';
   await query(
     `INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ($1,$2,'system','sekretariat',$3,'{}'::jsonb,$4)`,
-    [v.kennung, erledigt ? 'abschluss' : 'vermerk', `${vermerk}${erledigt ? ' — nichts mehr zu tun' : ''}`, zeit]);
+    [v.kennung, abschluss ? 'abschluss' : 'vermerk', `${vermerk}${abschluss ? ' — nichts mehr zu tun' : ''}${zusatz}`, zeit]);
 }
 
 /**

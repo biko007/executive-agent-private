@@ -31,7 +31,7 @@ import path from 'node:path';
 import { query, getClient } from '../../shared/db/index.js';
 import { ladeJson, schreibeJson } from '../neuheiten/bericht.js';
 import type { ElementStand, Vorgang } from './lauf.js';
-import { beobachteUebergang, type Akteur, type VonStatus } from './uebergaenge.js';
+import { pruefeVorSchreiben, stelleStatusWiederHer, type Akteur, type VonStatus } from './uebergaenge.js';
 
 export interface Stand {
   elemente: Record<string, ElementStand>;
@@ -164,16 +164,17 @@ export function fuehreZusammen<T extends object>(alt: T, neu: T, db: T): T {
 export async function sichereStand(zustand: string, s: Stand,
   /** Wer schreibt (Übergangsbeobachtung, Umbauplan Stufe 1); fehlt er, wird nur der Wechsel selbst geprüft. */
   opt: { akteur?: Akteur; quelle?: string } = {},
-): Promise<{ geschrieben: number; zusammengefuehrt: string[] }> {
+): Promise<{ geschrieben: number; zusammengefuehrt: string[]; abgewiesen: string[] }> {
   if (s.quelle === 'json') {
     const p = datei(zustand);
     fs.mkdirSync(zustand, { recursive: true });
     schreibeJson(p.elemente, s.elemente);
     schreibeJson(p.vorgaenge, { vorgaenge: s.vorgaenge });
-    return { geschrieben: -1, zusammengefuehrt: [] };
+    return { geschrieben: -1, zusammengefuehrt: [], abgewiesen: [] };
   }
   const geladen = s.geladen ?? { v: new Map(), e: new Map() };
   const zusammengefuehrt: string[] = [];
+  const abgewiesen: string[] = [];
   let geschrieben = 0;
   const c = await getClient();
   try {
@@ -185,10 +186,11 @@ export async function sichereStand(zustand: string, s: Stand,
       if (alt === jetzt) continue;
       /* Status vor dem Schreiben: aus der Datenbank, wenn die Zeile dort steht — sonst ist der Vorgang neu. */
       let vorher: VonStatus = 'neu';
+      let basis: Vorgang | undefined;
       if (alt !== undefined) {
         const { rows } = await c.query('SELECT daten FROM sek_vorgaenge WHERE id = $1 FOR UPDATE', [v.kennung]);
         const db = rows[0]?.daten as Vorgang | undefined;
-        if (db) vorher = db.status;
+        if (db) { vorher = db.status; basis = db; }
         if (db && JSON.stringify(db) !== alt) {
           const ziel = fuehreZusammen(JSON.parse(alt) as Vorgang, v, db);
           /* Im selben Objekt zusammenführen, nicht ersetzen: Der Lauf hält
@@ -198,9 +200,12 @@ export async function sichereStand(zustand: string, s: Stand,
           zusammengefuehrt.push(v.kennung);
         }
       }
-      await schreibeVorgangZeile(c as any, v);
-      await beobachteUebergang(c as any, { kennung: v.kennung, von: vorher, nach: v.status, akteur: opt.akteur ?? 'unbekannt',
+      /* Übergangstabelle (Stufe 2): verbindliche Schreiber werden abgewiesen, die übrigen nur protokolliert. */
+      const r = await pruefeVorSchreiben(c as any, { kennung: v.kennung, von: vorher, nach: v.status, akteur: opt.akteur ?? 'unbekannt',
         quelle: opt.quelle ?? 'sichereStand', v, inTransaktion: true });
+      if (r?.abgewiesen && basis) { stelleStatusWiederHer(v, basis); abgewiesen.push(v.kennung); }
+      await schreibeVorgangZeile(c as any, v);
+      await r?.protokolliere();
       geladen.v.set(v.kennung, JSON.stringify(v));
       geschrieben++;
     }
@@ -229,7 +234,7 @@ export async function sichereStand(zustand: string, s: Stand,
   }
   s.geladen = geladen;
   if (geschrieben) await schreibeAbbild(zustand);
-  return { geschrieben, zusammengefuehrt };
+  return { geschrieben, zusammengefuehrt, abgewiesen };
 }
 
 /**
@@ -242,7 +247,9 @@ export async function aendereVorgang(
   zustand: string, kennung: string, fn: (v: Vorgang) => boolean | void,
   /** abbild=false: Abbild nicht je Vorgang neu schreiben — der Aufrufer schreibt es einmal am Ende (Sammelläufe).
       akteur/quelle: für die Übergangsbeobachtung (Umbauplan Stufe 1). */
-  opt: { abbild?: boolean; akteur?: Akteur; quelle?: string } = {},
+  opt: { abbild?: boolean; akteur?: Akteur; quelle?: string;
+    /** Stufe 2: aufgerufen, wenn die Tabelle den Statuswechsel abgewiesen hat (Status blieb, übrige Änderungen gelten). */
+    beiAbweisung?: (verstoesse: string[]) => void } = {},
 ): Promise<Vorgang | null> {
   if ((await aktiverSpeicher()) === 'json') {
     const p = datei(zustand);
@@ -259,10 +266,13 @@ export async function aendereVorgang(
     const { rows } = await c.query('SELECT daten FROM sek_vorgaenge WHERE id = $1 FOR UPDATE', [kennung]);
     const v = rows[0]?.daten as Vorgang | undefined;
     const vorher = v?.status;
+    const basis = v ? structuredClone(v) : undefined;
     if (v && fn(v) !== false) {
-      await schreibeVorgangZeile(c as any, v);
-      await beobachteUebergang(c as any, { kennung, von: vorher!, nach: v.status, akteur: opt.akteur ?? 'unbekannt',
+      const r = await pruefeVorSchreiben(c as any, { kennung, von: vorher!, nach: v.status, akteur: opt.akteur ?? 'unbekannt',
         quelle: opt.quelle ?? 'aendereVorgang', v, inTransaktion: true });
+      if (r?.abgewiesen) { stelleStatusWiederHer(v, basis!); opt.beiAbweisung?.(r.pruefung.verstoesse); }
+      await schreibeVorgangZeile(c as any, v);
+      await r?.protokolliere();
       ergebnis = v;
     }
     await c.query('COMMIT');

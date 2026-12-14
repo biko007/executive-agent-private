@@ -4,6 +4,12 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 14.12.2026 — Umbau Stufe 2: Übergangstabelle verbindlich, Schreiber für Schreiber
+
+- **Freigabe:** Owner 14.12.2026 17:40 „1. wird programmiert und wir programmieren bis zum Ziel ohne Unterbrechung!“ (Stufen 2–7 ohne Zwischenhalt).
+- Mechanik: `uebergaenge.ts` `VERBINDLICH`, `pruefeVorSchreiben` (vor dem Schreiben, Protokoll danach), `stelleStatusWiederHer`; `speicher.ts` weist ab, `aendereVorgang` meldet `beiAbweisung`.
+- Schreiber 14 `anwenden`: verbindlich; abgewiesener Abschluss → Schritt „Abschluss vorgeschlagen“ (Aktenprüfung schließt nicht mehr selbst).
+
 ## 14.12.2026 — Sekretariat: eigene Yahoo-Antworten ohne Verlauf erkannt
 
 - **Befund des Owners:** Antwort aus Yahoo an ads-tec (case 2985, 14.12.2026 16:36) wurde gesehen, aber keinem Vorgang zugeordnet; der Vorgang blieb „freigegeben“.
