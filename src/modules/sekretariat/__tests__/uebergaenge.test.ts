@@ -110,7 +110,7 @@ beforeAll(async () => {
   akte = await import('../akte.js');
   sp = await import('../speicher.js');
   db = await import('../../../shared/db/index.js');
-  await sp.schreibeAlles(db as any, { vorgaenge: [vorgang('v-0000001a', 'Privat-Beobachtet'), vorgang('v-0000001b', 'Privat-Aktenpruefung'), vorgang('v-0000002a', 'Privat-Verbindlich14'), vorgang('v-0000002b', 'Privat-Zahlung14'), vorgang('v-0000006a', 'Privat-Erledigt-Owner', { status: 'erledigt' }), vorgang('v-0000004a', 'Privat-Erledigt-Vorrang', { status: 'erledigt' }), vorgang('v-0000004b', 'Privat-Freigegeben-Post', { status: 'freigegeben' }), vorgang('v-0000004c', 'Privat-Erledigt-Nachholen', { status: 'erledigt' }), vorgang('v-0000003a', 'Privat-Ruhend9', { status: 'ruhend', ruhen: { bedingung: 'x', wiedervorlage: '2027-01-10' } })], elemente: {} } as any);
+  await sp.schreibeAlles(db as any, { vorgaenge: [vorgang('v-0000001a', 'Privat-Beobachtet'), vorgang('v-0000001b', 'Privat-Aktenpruefung'), vorgang('v-0000002a', 'Privat-Verbindlich14'), vorgang('v-0000002b', 'Privat-Zahlung14'), vorgang('v-0000006a', 'Privat-Erledigt-Owner', { status: 'erledigt' }), vorgang('v-0000007a', 'Privat-Alt-Ruhend', { status: 'ruhend' }), vorgang('v-0000007b', 'Privat-Alt-Wartet', { status: 'wartet', wartetAuf: 'Owner' }), vorgang('v-0000007c', 'Privat-Alt-Offen', { status: 'ruhend' }), vorgang('v-0000004a', 'Privat-Erledigt-Vorrang', { status: 'erledigt' }), vorgang('v-0000004b', 'Privat-Freigegeben-Post', { status: 'freigegeben' }), vorgang('v-0000004c', 'Privat-Erledigt-Nachholen', { status: 'erledigt' }), vorgang('v-0000003a', 'Privat-Ruhend9', { status: 'ruhend', ruhen: { bedingung: 'x', wiedervorlage: '2027-01-10' } })], elemente: {} } as any);
 }, 60000);
 afterAll(async () => { delete process.env.SEKRETARIAT_SPEICHER; await db?.closePool?.(); await cleanup?.(); fs.rmSync(wurzel, { recursive: true, force: true }); });
 
@@ -308,5 +308,41 @@ describe('Stufe 3: Anzeigeregel', () => {
     expect(akte.anzeigeVon('offen', { art: 'rueckfrage', status: 'offen' })).toBe('Was stattdessen?');
     expect(akte.anzeigeVon('freigegeben', { art: 'freigabe', status: 'uebergeben' })).toBe('cc arbeitet');
     expect(akte.anzeigeVon('offen', null)).toBe('offen');
+  });
+});
+
+describe('Stufe 4: Altbestand ohne Ausgang', () => {
+  test('ohneAusgang findet ruhend ohne Bedingung und wartet ohne Termin; Entscheidung trocken schreibt nichts, dann angewendet', async () => {
+    const ab = await import('../altbestand.js');
+    const vorher = (await ab.ohneAusgang()).map((x) => x.id);
+    expect(vorher).toEqual(expect.arrayContaining(['v-0000007a', 'v-0000007b', 'v-0000007c']));
+    const liste: any[] = [
+      { id: 'v-0000007a', art: 'ruhend', bedingung: 'neue Post oder Zahlung zum Vorgang', wiedervorlage: '2099-01-13' },
+      { id: 'v-0000007b', art: 'wartet', worauf: 'Antwort der Gegenseite', termin: '2099-01-10' },
+      { id: 'v-0000007c', art: 'offen', grund: 'Frist erreicht' },
+      { id: 'v-0000001a', art: 'erledigt' },   // hat einen Ausgang → übersprungen
+    ];
+    const t = await ab.wendeEntscheidungAn(u.zustand, liste, { trocken: true });
+    expect(t.angewendet).toEqual(['v-0000007a', 'v-0000007b', 'v-0000007c']);
+    expect(t.uebersprungen.map((x) => x.id)).toEqual(['v-0000001a']);
+    expect((await db.query(`SELECT status FROM sek_vorgaenge WHERE id = 'v-0000007c'`)).rows[0].status).toBe('ruhend');
+    const r = await ab.wendeEntscheidungAn(u.zustand, liste, { trocken: false });
+    expect(r.angewendet).toEqual(['v-0000007a', 'v-0000007b', 'v-0000007c']);
+    const st = Object.fromEntries((await db.query(`SELECT id, status, daten FROM sek_vorgaenge WHERE id LIKE 'v-0000007%'`)).rows.map((x: any) => [x.id, x]));
+    expect(st['v-0000007a'].daten.ruhen.wiedervorlage).toBe('2099-01-13');
+    expect(st['v-0000007b'].daten.warten.termin).toBe('2099-01-10');
+    expect(st['v-0000007c'].status).toBe('offen');
+    expect((await ab.ohneAusgang()).map((x) => x.id)).not.toEqual(expect.arrayContaining(['v-0000007a']));
+  });
+});
+
+describe('Stufe 4: Prüfung „ohne Ausgang“', () => {
+  test('erst scharf nach der Entscheidung; eigener Report mit Kopfblock, sonst Abschnitt', async () => {
+    const { ausgangAbschnitt } = await import('../altbestand.js');
+    const l = [{ id: 'v-1', kurz: 'K1', status: 'ruhend' as const }];
+    expect(ausgangAbschnitt(l, false, '2026-12-15')).toBeNull();
+    expect(ausgangAbschnitt([], true, '2026-12-15')).toBeNull();
+    expect(ausgangAbschnitt(l, true, '2026-12-15')!.startsWith('---\ntitel: Aktenprüfung 15.12.2026 – 1 ohne Ausgang')).toBe(true);
+    expect(ausgangAbschnitt(l, true)!.startsWith('## Vorgänge ohne Ausgang')).toBe(true);
   });
 });

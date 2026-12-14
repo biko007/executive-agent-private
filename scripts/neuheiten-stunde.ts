@@ -23,6 +23,7 @@
 import { ruhendePruefen } from '../src/modules/sekretariat/ruhen.js';
 import { wartendePruefen, lastschriftenWarten } from '../src/modules/sekretariat/warten.js';
 import { zurueckgestellteNachholen } from '../src/modules/sekretariat/zurueckgestellt.js';
+import { ohneAusgang, ausgangAbschnitt, AUSGANG_MARKE } from '../src/modules/sekretariat/altbestand.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -911,7 +912,13 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
             schrittKi: kiAn ? anthropicClient(env('ANTHROPIC_API_KEY')) : null });
           fs.writeFileSync(marke, tag, 'utf-8');
           log(`sekretariat-aktenpruefung: ${ap.geprueft} geprüft, ${ap.befunde.length} Befund(e), ${ap.korrigiert} korrigiert ≈ ${ap.kostenUsd} $`);
-          const text = pruefReport(ap, tag);
+          /* Umbau Stufe 4: kein Vorgang ohne Ausgang (Abnahmekriterium 3); scharf erst nach der Altbestand-Entscheidung. */
+          const oa = await ohneAusgang();
+          const scharf = fs.existsSync(path.join(SEK_ZUSTAND, AUSGANG_MARKE));
+          log(`sekretariat-ausgang: ${oa.length} Vorgang/Vorgänge ohne Ausgang${scharf ? '' : ' (nur gemeldet bis zur Altbestand-Entscheidung)'}`);
+          const text0 = pruefReport(ap, tag);
+          const ausgang = ausgangAbschnitt(oa, scharf, text0 ? undefined : tag);
+          const text = ausgang ? (text0 ? `${text0}\n${ausgang}` : ausgang) : text0;
           if (text) {
             /* Letzte Sperre wie beim Stundenreport: Mieternamen und Zugangsdaten raus. */
             fs.writeFileSync(path.join(SPEC, `report-aktenpruefung-${tag.replace(/-/g, '')}-0500.md`), ohneMieter(text), 'utf-8');

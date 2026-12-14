@@ -66,10 +66,10 @@ describe('Vermerk und Erkennung', () => {
     expect(() => vermerkeEigeneAblage(z, { ...basis, id: undefined, hash: undefined })).toThrow();
   });
 
-  test('alte Vermerke (> 60 Tage) zählen nicht', () => {
+  test('Umbau Stufe 4: alte Vermerke (> 60 Tage) zählen dauerhaft – keine Frist für den Herkunftsschutz', () => {
     const z = fs.mkdtempSync(path.join(os.tmpdir(), 'eigen-'));
     vermerkeEigeneAblage(z, { ...basis, zeit: '2026-09-01T00:00:00.000Z' });
-    expect(ladeEigeneAblagen(z, new Date('2026-12-10T10:00:00Z'))).toHaveLength(0);
+    expect(ladeEigeneAblagen(z, new Date('2027-12-10T10:00:00Z'))).toHaveLength(1);
   });
 
   test('Treffer über ID (umbenannt, Hash fehlt im Register)', () => {

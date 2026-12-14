@@ -4,6 +4,12 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 14.12.2026 — Umbau Stufe 4 (ohne Migration): Ausgang für jeden Zustand
+
+- `altbestand.ts` (`ohneAusgang`, `wendeEntscheidungAn`, `ausgangAbschnitt`), `scripts/altbestand-anwenden.ts` (trocken/--anwenden), tägliche Prüfung in der Aktenprüfung (scharf nach Entscheidung).
+- Herkunftsschutz eigener Ablagen dauerhaft statt 60 Tage (`doc-register/eigene-ablage.ts`).
+- Altbestand: 33 Vorgänge, Entscheidungsliste an den Owner.
+
 ## 14.12.2026 — Umbau Stufe 3a: Vorgang ↔ Schritt (ohne Migration)
 
 - Entwurf gefunden → Schritt erledigt, Vorgang offen mit Aufgabe „Entwurf senden“; Versand erledigt sie (`rueckmeldung.ts`, `gesendet.ts`, `stelleSchritteSicher`).

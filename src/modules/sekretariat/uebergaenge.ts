@@ -184,6 +184,7 @@ export const VERBINDLICH: string[] = [
   'akte.ereignis',               // 7: Owner/cc im Dashboard (erledigt, ruhend, wartet, aufwecken)
   'akte.freigeben',              // 8: Owner-Freigabe → freigegeben
   'sekretariat-korrektur',       // 15: Korrekturskript (Owner/cc), Pflichtangaben gelten auch hier
+  'altbestand',                  // Stufe 4: Owner-Entscheidung zum Altbestand ohne Ausgang
 ];
 export function istVerbindlich(quelle: string): boolean {
   return VERBINDLICH.some((p) => quelle === p || quelle.startsWith(`${p}:`) || quelle.startsWith(`${p}.`));

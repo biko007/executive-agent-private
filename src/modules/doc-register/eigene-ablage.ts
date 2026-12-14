@@ -26,8 +26,9 @@ import path from 'node:path';
 
 export const EIGENE_ABLAGEN_DATEI = 'eigene-ablagen.jsonl';
 
-/** Vermerke älter als das zählen nicht mehr: Das Register erfasst eine Ablage binnen Stunden. */
-const GUELTIG_TAGE = 60;
+/* Umbau Stufe 4 (Owner-Freigabe 14.12.2026 17:40, Plan „Herkunftsschutz befristet“): Vermerke gelten dauerhaft.
+   Bis 14.12.2026 galten sie 60 Tage — eine später wieder auftauchende eigene Datei (verschoben, erneut gemeldet)
+   wäre danach als neue Post gelesen worden. Datei-ID/Hash sind eindeutig; eine Frist schützt vor nichts. */
 
 export interface EigeneAblage {
   zeit: string;
@@ -57,16 +58,16 @@ export function vermerkeEigeneAblage(zustand: string, a: EigeneAblage): void {
   fs.appendFileSync(eigeneAblagenPfad(zustand), JSON.stringify(a) + '\n');
 }
 
-export function ladeEigeneAblagen(zustand: string, jetzt = new Date()): EigeneAblage[] {
+// `_jetzt` bleibt für bestehende Aufrufer; seit Stufe 4 ohne Wirkung (Vermerke gelten dauerhaft).
+export function ladeEigeneAblagen(zustand: string, _jetzt = new Date()): EigeneAblage[] {
   let text = '';
   try { text = fs.readFileSync(eigeneAblagenPfad(zustand), 'utf-8'); } catch { return []; }
-  const grenze = new Date(jetzt.getTime() - GUELTIG_TAGE * 86_400_000).toISOString();
   const raus: EigeneAblage[] = [];
   for (const z of text.split('\n')) {
     if (!z.trim()) continue;
     try {
       const a = JSON.parse(z) as EigeneAblage;
-      if (a && a.quelle && (a.id || a.hash) && (a.zeit ?? '') >= grenze) raus.push(a);
+      if (a && a.quelle && (a.id || a.hash)) raus.push(a);
     } catch { /* kaputte Zeile überspringen */ }
   }
   return raus;
