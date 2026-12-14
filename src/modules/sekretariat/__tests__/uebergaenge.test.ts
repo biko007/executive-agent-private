@@ -110,7 +110,7 @@ beforeAll(async () => {
   akte = await import('../akte.js');
   sp = await import('../speicher.js');
   db = await import('../../../shared/db/index.js');
-  await sp.schreibeAlles(db as any, { vorgaenge: [vorgang('v-0000001a', 'Privat-Beobachtet'), vorgang('v-0000001b', 'Privat-Aktenpruefung'), vorgang('v-0000002a', 'Privat-Verbindlich14'), vorgang('v-0000002b', 'Privat-Zahlung14'), vorgang('v-0000004a', 'Privat-Erledigt-Vorrang', { status: 'erledigt' }), vorgang('v-0000004b', 'Privat-Freigegeben-Post', { status: 'freigegeben' }), vorgang('v-0000004c', 'Privat-Erledigt-Nachholen', { status: 'erledigt' }), vorgang('v-0000003a', 'Privat-Ruhend9', { status: 'ruhend', ruhen: { bedingung: 'x', wiedervorlage: '2027-01-10' } })], elemente: {} } as any);
+  await sp.schreibeAlles(db as any, { vorgaenge: [vorgang('v-0000001a', 'Privat-Beobachtet'), vorgang('v-0000001b', 'Privat-Aktenpruefung'), vorgang('v-0000002a', 'Privat-Verbindlich14'), vorgang('v-0000002b', 'Privat-Zahlung14'), vorgang('v-0000006a', 'Privat-Erledigt-Owner', { status: 'erledigt' }), vorgang('v-0000004a', 'Privat-Erledigt-Vorrang', { status: 'erledigt' }), vorgang('v-0000004b', 'Privat-Freigegeben-Post', { status: 'freigegeben' }), vorgang('v-0000004c', 'Privat-Erledigt-Nachholen', { status: 'erledigt' }), vorgang('v-0000003a', 'Privat-Ruhend9', { status: 'ruhend', ruhen: { bedingung: 'x', wiedervorlage: '2027-01-10' } })], elemente: {} } as any);
 }, 60000);
 afterAll(async () => { delete process.env.SEKRETARIAT_SPEICHER; await db?.closePool?.(); await cleanup?.(); fs.rmSync(wurzel, { recursive: true, force: true }); });
 
@@ -244,7 +244,7 @@ describe('Stufe 2 verbindlich: Schreiber 10–13', () => {
   test('warten.wecken, warten.lastschrift, ruhen.wecken, gesendet sind verbindlich', async () => {
     const { istVerbindlich } = await import('../uebergaenge.js');
     for (const q of ['gesendet', 'warten.wecken', 'warten.lastschrift', 'ruhen.wecken', 'lauf.nachholen', 'rueckmeldung.report-ok']) expect(istVerbindlich(q)).toBe(true);
-    expect(istVerbindlich('akte.ereignis:erledigt')).toBe(false);
+    expect(istVerbindlich('sekretariat-korrektur')).toBe(false);   // Schreiber 15 folgt als letzter
   });
   test('ruhen.wecken unter Vorrang: bleibt ruhend, Merker gesetzt', async () => {
     await sp.schreibeAlles(db as any, { vorgaenge: [...(await sp.ladeStand(u.zustand)).vorgaenge,
@@ -258,5 +258,26 @@ describe('Stufe 2 verbindlich: Schreiber 10–13', () => {
     expect(d.status).toBe('ruhend');
     expect(d.daten.ruhen?.bedingung).toBe('Brief');
     expect(d.daten.zurueckgestellt?.nach).toBe('offen');
+  });
+});
+
+describe('Stufe 2 verbindlich: Schreiber 7/8 (Dashboard)', () => {
+  test('Knöpfe aus der Tabelle: erledigt nur „Wieder öffnen“, offen alles außer Wieder öffnen', async () => {
+    const { erlaubteOwnerAktionen } = await import('../uebergaenge.js');
+    expect(erlaubteOwnerAktionen('erledigt')).toEqual({ wartet: false, ruhend: false, erledigt: false, aufwecken: true, freigeben: false });
+    expect(erlaubteOwnerAktionen('offen')).toEqual({ wartet: true, ruhend: true, erledigt: true, aufwecken: false, freigeben: true });
+    expect(erlaubteOwnerAktionen('ruhend').freigeben).toBe(false);
+  });
+  test('Owner: erledigt → ruhend wird mit 409 abgewiesen, Status bleibt, Protokoll „abgewiesen“', async () => {
+    let fehler: any = null;
+    try { await akte.ereignis('Privat-Erledigt-Owner', { art: 'ruhend', text: 'Brief vom Amt abwarten', datum: '2027-02-01' }, 'dashboard:biko', u); }
+    catch (e) { fehler = e; }
+    expect(fehler?.status ?? fehler?.code).toBeDefined();
+    expect(String(fehler?.message)).toMatch(/nicht zulässig/);
+    expect((await db.query(`SELECT status FROM sek_vorgaenge WHERE id = 'v-0000006a'`)).rows[0].status).toBe('erledigt');
+    expect((await protokoll('v-0000006a')).map((x: any) => x.modus)).toEqual(['abgewiesen']);
+    const d: any = await akte.detail('Privat-Erledigt-Owner');
+    expect(d.aktionen.aufwecken).toBe(true);
+    expect(d.aktionen.ruhend).toBe(false);
   });
 });

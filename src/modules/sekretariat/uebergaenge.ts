@@ -138,6 +138,16 @@ interface Abfrage { query: (sql: string, params?: unknown[]) => Promise<{ rows: 
 export const PROTOKOLL_AKTEUR = 'uebergaenge';
 
 /**
+ * Welche Owner-Knöpfe sind beim aktuellen Status erlaubt? (Umbau Stufe 2, Schreiber 7/8: Das Dashboard zeigt einen
+ * Statusknopf nur, wenn die Tabelle den Übergang für den Owner zulässt — eine Quelle für Knopf und Prüfung.)
+ * Pflichtangaben (Termin, Bedingung) prüft das Formular; hier zählt nur die Tabellenzeile.
+ */
+export function erlaubteOwnerAktionen(status: Status): { wartet: boolean; ruhend: boolean; erledigt: boolean; aufwecken: boolean; freigeben: boolean } {
+  const darf = (nach: Status) => UEBERGAENGE.some((u) => u.von === status && u.nach === nach && (u.akteure as string[]).includes('owner'));
+  return { wartet: darf('wartet'), ruhend: darf('ruhend'), erledigt: darf('erledigt'), aufwecken: darf('offen'), freigeben: darf('freigegeben') };
+}
+
+/**
  * STUFE 2 = VERBINDLICH, Schreiber für Schreiber (Owner-Freigabe 14.12.2026 17:40 „1. wird programmiert …“).
  * Steht die Quelle eines Schreibers hier, wird ein Wechsel, den die Tabelle nicht erlaubt, ABGEWIESEN:
  * Der Status und seine Begleitfelder bleiben wie vorher, alle übrigen Änderungen des Schreibers gelten.
@@ -151,6 +161,8 @@ export const VERBINDLICH: string[] = [
   'warten.wecken',               // 11: Erwartetes eingetroffen / Termin erreicht
   'warten.lastschrift',          // 12: angekündigte Lastschrift → wartet
   'ruhen.wecken',                // 13: Bedingung erfüllt / Wiedervorlage
+  'akte.ereignis',               // 7: Owner/cc im Dashboard (erledigt, ruhend, wartet, aufwecken)
+  'akte.freigeben',              // 8: Owner-Freigabe → freigegeben
 ];
 export function istVerbindlich(quelle: string): boolean {
   return VERBINDLICH.some((p) => quelle === p || quelle.startsWith(`${p}:`) || quelle.startsWith(`${p}.`));
@@ -224,13 +236,15 @@ export async function protokolliereUebergang(c: Abfrage, p: {
  */
 export async function pruefeVorSchreiben(c: Abfrage, p: {
   kennung: string; von: VonStatus; nach: Status; akteur: Akteur; quelle: string; v?: Partial<Vorgang> | null; jetzt?: string; inTransaktion?: boolean;
-}): Promise<{ pruefung: Pruefung; abgewiesen: boolean; protokolliere: () => Promise<void> } | null> {
+}): Promise<{ pruefung: Pruefung; abgewiesen: boolean; protokolliere: (o?: { nachRollback?: boolean }) => Promise<void> } | null> {
   if (p.von === p.nach) return null;
   const r = await pruefeImBetrieb(c, p);
   const verbindlich = istVerbindlich(p.quelle);
   const abgewiesen = !r.erlaubt && verbindlich;
   return { pruefung: r, abgewiesen,
-    protokolliere: () => protokolliereUebergang(c, p, r, abgewiesen ? 'abgewiesen' : verbindlich ? 'verbindlich' : 'beobachtung') };
+    /* nachRollback: der Aufrufer hat seine Transaktion schon zurückgerollt (Abweisung mit 409) — dann ohne SAVEPOINT. */
+    protokolliere: (o) => protokolliereUebergang(c, o?.nachRollback ? { ...p, inTransaktion: false } : p, r,
+      abgewiesen ? 'abgewiesen' : verbindlich ? 'verbindlich' : 'beobachtung') };
 }
 
 /**

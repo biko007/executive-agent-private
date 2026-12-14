@@ -19,7 +19,7 @@
 import { pruefePflichtdaten, bestaetigungPasst, type Pflichtfeld, type PflichtElement } from './pflichtdaten.js';
 import { ruhenBedingung, RuhenFehler, type RuhenBedingung } from './ruhen.js';
 import { wartenBedingung, WartenFehler, setzeWarten, type WartenBedingung } from './warten.js';
-import { beobachteUebergang, PROTOKOLL_AKTEUR } from './uebergaenge.js';
+import { pruefeVorSchreiben, erlaubteOwnerAktionen, PROTOKOLL_AKTEUR } from './uebergaenge.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -145,6 +145,8 @@ export interface ListenZeile {
   bezuege: Array<{ art: string; titel: string }>;
   /** „wartet“ mit Termin: worauf und bis wann (Liste „Wartet“, nach Termin sortiert). */
   warten: { worauf: string; termin: string } | null;
+  /** Stufe 2: welche Statusknöpfe die Übergangstabelle dem Owner hier erlaubt (Dashboard zeigt nur diese). */
+  aktionen: ReturnType<typeof erlaubteOwnerAktionen>;
 }
 
 /** In welche Ansicht gehört ein Vorgang? (Eine Zuordnung, damit Zähler und Listen übereinstimmen.) */
@@ -203,6 +205,7 @@ export async function liste(f: ListenFilter = {}, jetzt = new Date()) {
     betrag: betragVon.get(v.kennung) ?? null, absender: v.absender ?? null, schritt: schritt ?? null,
     ansicht: ansichtVon(v.status, v.vorschlag, schritt?.status ?? null, !!v.warten),
     warten: v.status === 'wartet' && v.warten ? { worauf: v.warten.worauf, termin: v.warten.termin } : null,
+    aktionen: erlaubteOwnerAktionen(v.status),
     erstellt: v.erstellt,
     delegiert: (v as any).delegiert ? (({ an, name, seit, benachrichtigt }: Delegation) => ({ an, name, seit, benachrichtigt }))((v as any).delegiert) : null,
     bezuege: bezuegeVon.get(v.kennung) ?? [],
@@ -303,6 +306,8 @@ export async function detail(schluessel: string) {
   const schreiben = bezugsschreiben(el.rows.map((r) => r.daten));
   return {
     vorgang: { ...v, vorschlagText: VORSCHLAG_TEXT[v.vorschlag] ?? v.vorschlag, stand: f.updatedAt },
+    /* Stufe 2: Statusknöpfe aus der Übergangstabelle (eine Quelle für Knopf und Prüfung). */
+    aktionen: erlaubteOwnerAktionen(v.status),
     /* Owner 11.12.2026: wo steht die Frist, wann wird erinnert, was passiert danach (fristinfo.ts). */
     fristInfo: vorgangFristInfo(v as any, new Date().toISOString().slice(0, 10)),
     schreiben: schreiben ? { kennung: schreiben.kennung, typ: schreiben.typ, quelle: schreiben.quelle, titel: schreiben.titel, von: schreiben.von, datum: schreiben.datum } : null,
@@ -381,12 +386,19 @@ export async function ereignis(schluessel: string, e: EreignisEingabe, akteur: s
     /* Owner 14.12.2026 „a und b“ (b3): Ein Owner-Kommentar löst die Einzelprüfung aus — als Kontext, nie als cc-Auftrag. */
     const ownerKommentar = e.art === 'kommentar' && kanal !== 'agent' && akteur !== 'cc';
     if (ownerKommentar) kommentarMerker(v, text, zeit);
+    /* Umbau Stufe 2 (Schreiber 7): vor dem Schreiben gegen die Übergangstabelle prüfen. Kanal „agent“ ist cc, alles
+       andere der Owner. Ein unzulässiger Wechsel wird mit 409 abgewiesen; das Protokoll bleibt (nach dem ROLLBACK). */
+    const pruefung = await pruefeVorSchreiben(c as any, { kennung: v.kennung, von: vorher, nach: v.status,
+      akteur: kanal === 'agent' || akteur === 'cc' ? 'cc' : 'owner', quelle: `akte.ereignis:${e.art}`, v, jetzt: zeit, inTransaktion: true });
+    if (pruefung?.abgewiesen) {
+      await c.query('ROLLBACK');
+      await pruefung.protokolliere({ nachRollback: true });
+      throw new AkteFehler(409, 'UEBERGANG_UNZULAESSIG', `${vorher} → ${v.status} ist nicht zulässig: ${pruefung.pruefung.verstoesse.join('; ')}`);
+    }
     await c.query(
       `UPDATE sek_vorgaenge SET status = $2, frist = $3, daten = $4::jsonb, updated_at = now() WHERE id = $1`,
       [v.kennung, v.status, v.frist && /^\d{4}-\d{2}-\d{2}/.test(v.frist) ? v.frist.slice(0, 10) : null, JSON.stringify(v)]);
-    /* Umbauplan Stufe 1: Wechsel nur beobachten. Kanal „agent“ ist cc, alles andere der Owner (Dashboard, Telegram). */
-    await beobachteUebergang(c as any, { kennung: v.kennung, von: vorher, nach: v.status, akteur: kanal === 'agent' || akteur === 'cc' ? 'cc' : 'owner',
-      quelle: `akte.ereignis:${e.art}`, v, jetzt: zeit, inTransaktion: true });
+    await pruefung?.protokolliere();
     await c.query(
       `INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7)`,
       [v.kennung, dbArt, kanal, akteur, text || null,
@@ -605,8 +617,15 @@ export async function freigeben(schluessel: string, schrittId: number, token: st
     const vorFreigabe = v.status;
     v.status = 'freigegeben';
     v.aktualisiert = zeit;
+    /* Umbau Stufe 2 (Schreiber 8): Freigabe nur aus offen/wartet (Tabelle); sonst 409, nichts übergeben (ROLLBACK). */
+    const uebergang = await pruefeVorSchreiben(c as any, { kennung, von: vorFreigabe, nach: 'freigegeben', akteur: 'owner', quelle: 'akte.freigeben', v, jetzt: zeit, inTransaktion: true });
+    if (uebergang?.abgewiesen) {
+      await c.query('ROLLBACK');
+      await uebergang.protokolliere({ nachRollback: true });
+      throw new AkteFehler(409, 'UEBERGANG_UNZULAESSIG', `Freigabe aus „${vorFreigabe}“ ist nicht zulässig: ${uebergang.pruefung.verstoesse.join('; ')}`);
+    }
     await c.query(`UPDATE sek_vorgaenge SET status = 'freigegeben', daten = $2::jsonb, updated_at = now() WHERE id = $1`, [kennung, JSON.stringify(v)]);
-    await beobachteUebergang(c as any, { kennung, von: vorFreigabe, nach: 'freigegeben', akteur: 'owner', quelle: 'akte.freigeben', v, jetzt: zeit, inTransaktion: true });
+    await uebergang?.protokolliere();
 
     /* Datei zuletzt, atomar (tmp → .txt): Der Prompt-Eingang greift nur .txt. */
     fs.mkdirSync(u.inboxDir, { recursive: true });
