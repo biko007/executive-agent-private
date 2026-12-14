@@ -87,6 +87,14 @@ export interface Vorgang {
    * zum Vorgang weckt ihn (verarbeite).
    */
   status: 'offen' | 'wartet' | 'ruhend' | 'freigegeben' | 'erledigt' | 'abgelegt';
+  /**
+   * Umbau Stufe 2 (14.12.2026): Ein automatisches Wecken/Wiederöffnen, das die Übergangstabelle nur wegen des
+   * Vorrangs (Owner-Entscheidung < 24 h) abgewiesen hat. Der Stundenlauf holt es nach, wenn die Sperre abgelaufen
+   * ist und der Owner seitdem nicht selbst entschieden hat (`zurueckgestellt.ts`). So geht keine Post verloren.
+   */
+  zurueckgestellt?: { nach: 'offen'; zeit: string; quelle: string; akteur: string; grund: string };
+  /** Neue Post während eines laufenden cc-Auftrags (Stufe 2: öffnet den Vorgang nicht mehr, steht am Auftrag). */
+  waehrendAuftrag?: Array<{ zeit: string; element: string; titel: string }>;
   /** Zuletzt durch neue Post wieder geöffnet (Owner 03.12.2026). */
   wiedereroeffnet?: { zeit: string; element: string; vorherVerweis: string | null };
   wartetAuf?: string;
@@ -591,14 +599,15 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
        Monatsstapel, das Dokumenten-Register meldete die Datei als neu, der erledigte Vorgang öffnete sich mit
        „Beleg ablegen“ wieder und der Owner bekam dieselbe Freigabe ein zweites Mal. */
     const eigen = eigeneAblage(v, e);
-    /* Punkt 1 (Owner 10.12.2026): Auch „freigegeben“ hat einen Ausgang. Kommt während der cc-Arbeit neue Post
-       zum Vorgang, ist er wieder offen — der laufende Auftrag sperrt eine zweite Freigabe weiter (Schritt
-       „übergeben“, stelleSchritteSicher), seine Rückmeldung kommt trotzdem an (rueckmeldung.ts). */
+    /* Umbau Stufe 2 (Übergangstabelle, Plan 2b): Neue Post während eines laufenden cc-Auftrags öffnet den
+       Vorgang NICHT mehr (bis 14.12.2026: Punkt 1 vom 10.12. → offen). Sie steht als neue Tatsache am Auftrag
+       (`waehrendAuftrag`); der Report kommt an und setzt „Ergebnis prüfen“, der Ablauf ohne Report folgt in Stufe 4. */
     /* „wartet“ mit Termin (Owner 11.12.2026): Post zum Vorgang ist das erwartete Ereignis oder ändert die Lage → Ergebnis prüfen. */
     if (v.status === 'wartet' && v.warten && b.relevant && !eigen) beendeWarten(v, `Neue Post: ${e.titel.slice(0, 100)}`, zeit, false);
     if (v.status === 'freigegeben' && b.relevant && !eigen) {
-      v.status = 'offen';
-      v.geweckt = { zeit, grund: `Neue Post während der Freigabe: ${e.titel.slice(0, 100)}`, bedingung: null };
+      const liste = v.waehrendAuftrag ?? [];
+      if (!liste.some((x) => x.element === e.kennung)) liste.push({ zeit, element: e.kennung, titel: e.titel.slice(0, 120) });
+      v.waehrendAuftrag = liste.slice(-20);
     }
     if (v.status === 'erledigt' && b.relevant && !eigen) {
       v.wiedereroeffnet = { zeit, element: e.kennung, vorherVerweis: v.verweis ?? null };

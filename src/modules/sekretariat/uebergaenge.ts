@@ -146,6 +146,7 @@ export const PROTOKOLL_AKTEUR = 'uebergaenge';
 export const VERBINDLICH: string[] = [
   'zahlungsabgleich.anwenden',   // 14: Zahlungsabgleich, Buchung nachziehen, Schlussregel, Bewegung zuordnen, Aktenprüfung, Kalender
   'rueckmeldung',                // 9: cc-Report (report, wartet, entwurf, report-ok)
+  'lauf',                        // 1–6: Stundenlauf (neue Post: anlegen, wecken, wiederöffnen; nachholen)
 ];
 export function istVerbindlich(quelle: string): boolean {
   return VERBINDLICH.some((p) => quelle === p || quelle.startsWith(`${p}:`) || quelle.startsWith(`${p}.`));

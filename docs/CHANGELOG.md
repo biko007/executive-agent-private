@@ -10,6 +10,7 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 - Mechanik: `uebergaenge.ts` `VERBINDLICH`, `pruefeVorSchreiben` (vor dem Schreiben, Protokoll danach), `stelleStatusWiederHer`; `speicher.ts` weist ab, `aendereVorgang` meldet `beiAbweisung`.
 - Schreiber 14 `anwenden`: verbindlich; abgewiesener Abschluss → Schritt „Abschluss vorgeschlagen“ (Aktenprüfung schließt nicht mehr selbst).
 - Schreiber 9 `rueckmeldung`: alle vier Statuswege über `statusDurchReport` (prüfen → schreiben → protokollieren); Gate akzeptiert `pruefeVorSchreiben` als Prüfung.
+- Schreiber 1–6 `lauf`: verbindlich; neue Post bei freigegebenem Vorgang → `waehrendAuftrag` statt offen; vom Vorrang gesperrtes Wecken → `zurueckgestellt`, nachgeholt durch `zurueckgestellt.ts` im Stundenlauf.
 
 ## 14.12.2026 — Sekretariat: eigene Yahoo-Antworten ohne Verlauf erkannt
 

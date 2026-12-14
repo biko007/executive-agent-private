@@ -110,7 +110,7 @@ beforeAll(async () => {
   akte = await import('../akte.js');
   sp = await import('../speicher.js');
   db = await import('../../../shared/db/index.js');
-  await sp.schreibeAlles(db as any, { vorgaenge: [vorgang('v-0000001a', 'Privat-Beobachtet'), vorgang('v-0000001b', 'Privat-Aktenpruefung'), vorgang('v-0000002a', 'Privat-Verbindlich14'), vorgang('v-0000002b', 'Privat-Zahlung14'), vorgang('v-0000003a', 'Privat-Ruhend9', { status: 'ruhend', ruhen: { bedingung: 'x', wiedervorlage: '2027-01-10' } })], elemente: {} } as any);
+  await sp.schreibeAlles(db as any, { vorgaenge: [vorgang('v-0000001a', 'Privat-Beobachtet'), vorgang('v-0000001b', 'Privat-Aktenpruefung'), vorgang('v-0000002a', 'Privat-Verbindlich14'), vorgang('v-0000002b', 'Privat-Zahlung14'), vorgang('v-0000004a', 'Privat-Erledigt-Vorrang', { status: 'erledigt' }), vorgang('v-0000004b', 'Privat-Freigegeben-Post', { status: 'freigegeben' }), vorgang('v-0000004c', 'Privat-Erledigt-Nachholen', { status: 'erledigt' }), vorgang('v-0000003a', 'Privat-Ruhend9', { status: 'ruhend', ruhen: { bedingung: 'x', wiedervorlage: '2027-01-10' } })], elemente: {} } as any);
 }, 60000);
 afterAll(async () => { delete process.env.SEKRETARIAT_SPEICHER; await db?.closePool?.(); await cleanup?.(); fs.rmSync(wurzel, { recursive: true, force: true }); });
 
@@ -188,5 +188,48 @@ describe('Stufe 2 verbindlich: Schreiber 9 (cc-Report)', () => {
     expect((await protokoll('v-0000003a')).map((x: any) => x.modus)).toEqual(['abgewiesen']);
     const t = (await db.query(`SELECT text FROM sek_ereignisse WHERE vorgang = 'v-0000003a' AND akteur = 'sekretariat'`)).rows[0].text;
     expect(t).toMatch(/cc-Report wollte ruhend → erledigt; nicht übernommen/);
+  });
+});
+
+describe('Stufe 2 verbindlich: Schreiber 1–6 (Stundenlauf) und Nachholen', () => {
+  const vor = (h: number) => new Date(Date.now() - h * 3600_000).toISOString();
+  test('Vorrang: neue Post 23 h nach Owner-Abschluss bleibt erledigt, Wecken wird zurückgestellt; Nachholen wartet', async () => {
+    await db.query(`INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ('v-0000004a','statuswechsel','dashboard','biko','Erledigt','{}'::jsonb,$1)`, [vor(23)]);
+    await sp.aendereVorgang(u.zustand, 'v-0000004a', (x) => { x.status = 'offen'; x.wiedereroeffnet = { zeit: vor(0), element: 'e-1', vorherVerweis: null }; }, { akteur: 'stundenlauf', quelle: 'lauf' });
+    const d = (await db.query(`SELECT status, daten FROM sek_vorgaenge WHERE id = 'v-0000004a'`)).rows[0];
+    expect(d.status).toBe('erledigt');
+    expect(d.daten.zurueckgestellt?.nach).toBe('offen');
+    const { zurueckgestellteNachholen } = await import('../zurueckgestellt.js');
+    const r = await zurueckgestellteNachholen({ zustand: u.zustand });
+    expect(r.nachgeholt).toEqual([]);
+    expect(r.offen).toBe(1);   // Sperre noch aktiv, Merker bleibt
+    expect((await db.query(`SELECT daten FROM sek_vorgaenge WHERE id = 'v-0000004a'`)).rows[0].daten.zurueckgestellt?.nach).toBe('offen');
+  });
+
+  test('Sperre abgelaufen (Owner vor 25 h): Wecken nachgeholt, Merker weg', async () => {
+    await db.query(`INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ('v-0000004c','statuswechsel','dashboard','biko','Erledigt','{}'::jsonb,$1)`, [vor(25)]);
+    await sp.aendereVorgang(u.zustand, 'v-0000004c', (x) => { x.zurueckgestellt = { nach: 'offen', zeit: vor(1), quelle: 'lauf', akteur: 'stundenlauf', grund: 'Neue Post' }; }, { akteur: 'stundenlauf', quelle: 'lauf' });
+    const { zurueckgestellteNachholen } = await import('../zurueckgestellt.js');
+    expect((await zurueckgestellteNachholen({ zustand: u.zustand })).nachgeholt).toEqual(['v-0000004c']);
+    const d = (await db.query(`SELECT status, daten FROM sek_vorgaenge WHERE id = 'v-0000004c'`)).rows[0];
+    expect(d.status).toBe('offen');
+    expect(d.daten.zurueckgestellt).toBeUndefined();
+    expect(d.daten.geweckt.grund).toBe('Neue Post (nachgeholt nach Owner-Sperre)');
+  });
+
+  test('Owner entscheidet nach dem Zurückstellen: Merker verworfen, Status bleibt', async () => {
+    await new Promise((r) => setTimeout(r, 5));
+    await db.query(`INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ('v-0000004a','vermerk','dashboard','biko','gesehen','{}'::jsonb,now())`);
+    const { zurueckgestellteNachholen } = await import('../zurueckgestellt.js');
+    expect((await zurueckgestellteNachholen({ zustand: u.zustand })).verworfen).toEqual(['v-0000004a']);
+    const d = (await db.query(`SELECT status, daten FROM sek_vorgaenge WHERE id = 'v-0000004a'`)).rows[0];
+    expect(d.status).toBe('erledigt');
+    expect(d.daten.zurueckgestellt).toBeUndefined();
+  });
+
+  test('Stundenlauf darf freigegeben → offen nicht: abgewiesen', async () => {
+    await sp.aendereVorgang(u.zustand, 'v-0000004b', (x) => { x.status = 'offen'; }, { akteur: 'stundenlauf', quelle: 'lauf' });
+    expect((await db.query(`SELECT status FROM sek_vorgaenge WHERE id = 'v-0000004b'`)).rows[0].status).toBe('freigegeben');
+    expect((await protokoll('v-0000004b')).map((x: any) => x.modus)).toEqual(['abgewiesen']);
   });
 });
