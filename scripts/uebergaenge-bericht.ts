@@ -7,6 +7,7 @@
  *
  *   bun run scripts/uebergaenge-bericht.ts [--tage 7]     Zusammenfassung je Übergang, Verstöße mit Beispielen
  *   bun run scripts/uebergaenge-bericht.ts --schaubild    Mermaid-Schaubild aus der Tabelle (für das Systemhandbuch)
+ *   Gesondert: Wechsel durch cc über Kanal „agent“ (Owner-Entscheidung offen, 14.12.2026).
  */
 import { query, closePool } from '../src/shared/db/index.js';
 import { PROTOKOLL_AKTEUR, uebergaengeMermaid } from '../src/modules/sekretariat/uebergaenge.js';
@@ -42,4 +43,8 @@ for (const [k, e] of [...je.entries()].sort((a, b) => b[1].verstoesse - a[1].ver
   console.log(`${e.verstoesse ? '✗' : '✓'} ${k}: ${e.n}×${e.verstoesse ? `, davon ${e.verstoesse} Verstoß` : ''} — ${[...e.quellen].join(', ')}`);
   for (const b of e.beispiele) console.log(`    ${b}`);
 }
+/* Owner 14.12.2026: „cc setzt Status über Kanal agent“ ist nicht entschieden — gesondert ausweisen (Anzahl, Beispiele). */
+const agent = rows.filter((r) => r.daten?.akteur === 'cc' && String(r.daten?.quelle ?? '').startsWith('akte.ereignis'));
+console.log(`\ncc über Kanal „agent“ (akte.ereignis): ${agent.length} Wechsel — Owner-Entscheidung offen`);
+for (const r of agent.slice(0, 10)) console.log(`    ${r.vorgang}: ${r.daten.von} → ${r.daten.nach} (${r.daten.quelle}) ${new Date(r.zeit).toISOString().slice(0, 16)}`);
 await closePool();

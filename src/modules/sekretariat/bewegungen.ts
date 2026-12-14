@@ -25,6 +25,30 @@ import type { Vorgang } from './lauf.js';
 export const SCHWELLE_EUR = 100;
 export const FENSTER_TAGE = 30;
 export const KARTENAUSGLEICH = ['KARTENABRECHNUNG', 'UEBERTRAG'];
+/**
+ * Kartenausgleich der Volksbank-Kreditkarten (Owner 14.12.2026 11:50: „Kartenausgleich kann cc selbst aus den
+ * Bankumsätzen sehen … müsste alles nachvollziehbar sein“; Befund report-owner-entscheidungen-umbau-20261214T1105Z).
+ * Die FinTS-Zeilen tragen keinen transaction_code, darum zählte der Ausgleich bis hierher als „Geld ohne Akte“
+ * (z. B. 5.892,60 € am 01.12.2026 auf …0001 und dieselbe Summe als Gutschrift auf der Karte …6047).
+ * Je Karte die Ende-zu-Ende-Referenz der monatlichen Lastschrift, belegt seit 31.10.2024:
+ *   Visa …6047 und Mastercard …7303 → eingezogen von Volksbank …0001 (52 Zeilen),
+ *   Visa …6411 (Claudia, zahlt Owner) → eingezogen von VR-Giro …0028 (23 Zeilen).
+ * Bewusst je Karte und nicht allgemein „KKV/KKM“: Nur Karten, deren Einzelumsätze importiert sind, sind ausgeglichen —
+ * die Abrechnung einer nicht importierten Karte ist die einzige Spur ihrer Ausgaben und bleibt offen.
+ * Mastercard …3125 ist nicht dabei: Ihre LSV-Lastschrift kommt von keinem importierten Konto; auf dem Kartenkonto
+ * ist der Ausgleich schon als KARTENABRECHNUNG/UEBERTRAG markiert.
+ */
+export const KARTEN_LASTSCHRIFT: { karte: string; konto: string; eref: string }[] = [
+  { karte: 'Visa …6047', konto: 'Volksbank …0001', eref: 'KKV64390130003484012500' },
+  { karte: 'Mastercard …7303', konto: 'Volksbank …0001', eref: 'KKM64390130003484013300' },
+  { karte: 'Visa …6411', konto: 'VR-Giro …0028', eref: 'KKV64390130023866411200' },
+];
+/** Gegenbuchung auf dem Kartenkonto: „Abrechnung vom 20.11.2026 Visa Hauptkarte“ (nur auf den drei Kartenkonten belegt). */
+const KARTENSEITE = /^Abrechnung vom \d{2}\.\d{2}\.\d{4} (Visa|MC) Hauptkarte/i;
+export function istKartenausgleich(b: Pick<Bewegung, 'zweck' | 'betrag'>): boolean {
+  if (b.betrag < 0 && KARTEN_LASTSCHRIFT.some((k) => b.zweck.includes(`EREF: ${k.eref}`))) return true;
+  return b.betrag > 0 && KARTENSEITE.test(b.zweck.trim());
+}
 
 export interface Bewegung {
   id: number; datum: string; betrag: number; konto: string; gegenueber: string; zweck: string; ibanGegen: string; code: string;
@@ -51,6 +75,7 @@ export function einordnen(b: Bewegung, z: { vorgang: Set<number>; gebucht: Set<n
   if (z.miete.has(b.id)) return 'miete';
   if (z.kontoKennung && SPIEGEL_KONTEN.includes(z.kontoKennung)) return 'wallet-ausgleich';
   if (KARTENAUSGLEICH.includes(b.code)) return 'kartenausgleich';
+  if (istKartenausgleich(b)) return 'kartenausgleich';
   if (b.ibanGegen && z.eigeneIbans.has(b.ibanGegen)) return 'eigene-konten';
   /* Nur im abgedeckten Zeitraum: davor fehlt die Wallet-Seite, dann bleibt die Bankzeile die einzige Spur. */
   for (const w of WALLETS) {

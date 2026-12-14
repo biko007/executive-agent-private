@@ -3,7 +3,7 @@
  * 04.–14.12.2026 (Ist-Dokument „Vorgangsverwaltung bikosoc – Logik Ist“, Abschnitt „Beobachtete Fehlerbilder“)
  * als Messlatte. Jeder Fall prüft das gewünschte Verhalten an der Stelle, die es heute entscheidet.
  *
- * Grün = behoben und gegen Rückfall gesichert. `test.todo` = noch offen; die Stufe steht im Namen. Offene Fälle
+ * Grün = behoben und gegen Rückfall gesichert (Fall 6 seit 14.12.2026 11:50, Owner-Entscheidung Kartenausgleich). `test.todo` = noch offen; die Stufe steht im Namen. Offene Fälle
  * werden NICHT als grün ausgegeben (C8) — sie sind die Arbeitsliste der folgenden Stufen.
  *
  * Grenze ehrlich benannt: „Ende zu Ende“ heißt hier von der Tatsache (Post, Umsatz, Datei, Owner-Klick) bis zu
@@ -55,7 +55,19 @@ describe('Fehlerbilder Dezember 2026', () => {
     expect(schlussGrund(v)).not.toBeNull();
   });
 
-  test.todo('6 (11.12.) Kartenausgleich Visa/MC: Abrechnungskonto aus den Stammdaten statt Annahme — Owner-Klärung offen, danach Stufe 6');
+  test('6 (11.12.) Kartenausgleich Visa …6047/MC …7303 von …0001 und Visa …6411 von …0028 ist keine offene Bewegung (Owner 14.12.2026 11:50)', () => {
+    const bank = { id: 2, datum: '2026-12-01', betrag: -5892.6, konto: 'Volksbank …0001', gegenueber: 'Volksbank Schwarzwald-Donau- Neckar eG',
+      zweck: 'VISA Abrechnung EREF: KKV64390130003484012500 MREF: DZ0141003484012520170224 CRED', ibanGegen: '', code: '' };
+    const karte = { ...bank, id: 3, betrag: 5892.6, konto: 'Kreditkarte Visa (…6047)', gegenueber: '', zweck: 'Abrechnung vom 20.11.2026 Visa Hauptkarte ' };
+    expect(einordnen(bank, leer())).toBe('kartenausgleich');
+    expect(einordnen(karte, leer())).toBe('kartenausgleich');
+    expect(einordnen({ ...bank, zweck: 'MASTERCARD Abrechnung EREF: KKM64390130003484013300 MREF: DZ01410034840133201702' }, leer())).toBe('kartenausgleich');
+    expect(einordnen({ ...bank, konto: 'VR-Giro …0028', zweck: 'VISA Abrechnung EREF: KKV64390130023866411200 MREF: DZ0141023866411220200214' }, leer())).toBe('kartenausgleich');
+    /* Abrechnung einer nicht importierten Karte bleibt die einzige Spur ihrer Ausgaben: offen. */
+    expect(einordnen({ ...bank, zweck: 'VISA Abrechnung EREF: KKV64390130009999999900' }, leer())).toBe('offen');
+    /* Eine Kartenzahlung mit ähnlichem Text ist kein Ausgleich. */
+    expect(einordnen({ ...karte, betrag: -5892.6 }, leer())).toBe('offen');
+  });
 
   test('7 (10.12.) Ruhen nur mit Bedingung und Wiedervorlage — sonst kommt der Vorgang nie zurück', () => {
     expect(() => ruhenBedingung('', '2027-01-10', ZEIT)).toThrow();
