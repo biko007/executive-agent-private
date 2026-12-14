@@ -9,6 +9,7 @@
  *   GET  /api/sekretariat/vorgaenge?ansicht=&objekt=&mandant=&vorschlag=&frist_bis=&wartetage=&q=&sortierung=alt|neu
  *   GET  /api/sekretariat/vorgaenge/<kurz|kennung>
  *   POST /api/sekretariat/vorgaenge/<k>/ereignis              { art, text?, datum? }
+ *   POST /api/sekretariat/vorgaenge/<k>/buchung-bestaetigen   Buchungsvorschlag der Belegautomatik buchen (Variante A, 14.12.2026)
  *   POST /api/sekretariat/vorgaenge/<k>/schritte/<id>/vorschau
  *   POST /api/sekretariat/vorgaenge/<k>/schritte/<id>/freigeben  Header X-Approval-Token, Body aus der Vorschau
  *   POST /api/sekretariat/vorgaenge/<k>/schritte/<id>/ablehnen   { grund }
@@ -32,7 +33,7 @@ import { objektNachziehen } from './einzelpruefung.js';
 import { BezugFehler, bezugListe, bezugZuordnen, bezugEntfernen, bezugUmbenennen, bezugZusammenfuehren } from './bezug.js';
 import { chronik, chronikMarkdown } from './chronik.js';
 import { abschlussSetzen } from './abschluss.js';
-import { autoBuchungen, rueckgaengig } from './belegautomatik.js';
+import { autoBuchungen, rueckgaengig, vorschlagBuchen, autoSchluesse } from './belegautomatik.js';
 import { zahlungsliste } from './zahlungslauf.js';
 import { bewegungenOhneVorgang, bewegungZuordnen, vorschlagEntscheiden } from './bewegungen.js';
 import { privatausgaben, regelSetzen } from './privatausgaben.js';
@@ -144,7 +145,7 @@ export function registerSekretariatHttpRoutes(api: any) {
           return true;
         }
         /* Belegautomatik (Owner-Plan 07.12.2026): automatisch gebuchte Rechnungen der letzten 60 Tage. */
-        if (methode === 'GET' && pfad === '/api/sekretariat/buchungen-auto') { json(res, 200, { buchungen: await autoBuchungen(60) }); return true; }
+        if (methode === 'GET' && pfad === '/api/sekretariat/buchungen-auto') { json(res, 200, { buchungen: await autoBuchungen(60), schluesse: await autoSchluesse(60) }); return true; }
         /* Zahlungslauf (Owner 09.12.2026): zu leistende Zahlungen, nur lesend. */
         if (methode === 'GET' && pfad === '/api/sekretariat/zahlungen') { json(res, 200, await zahlungsliste()); return true; }
         /* Punkt 2 (Owner 10.12.2026): Bewegungen > 100 € der letzten 30 Tage ohne Vorgang. */
@@ -185,6 +186,13 @@ export function registerSekretariatHttpRoutes(api: any) {
           const r = await abschlussSetzen(am[1], (await leseKoerper(req))?.text, actor, u.zustand);
           await auditLog({ actor, module: 'sekretariat', action: 'vorgang.vermerk', entityType: 'vorgang', entityId: am[1], source: 'dashboard' });
           json(res, 200, r);
+          return true;
+        }
+        /* Variante A (Stufe 7): Buchungsvorschlag am Vorgang bestätigen — gleiche Prüfungen wie die Automatik. */
+        const bvm = pfad.match(new RegExp(`^/api/sekretariat/vorgaenge/${SCHLUESSEL}/buchung-bestaetigen$`));
+        if (bvm) {
+          const r = await vorschlagBuchen(u.zustand, bvm[1], actor);
+          json(res, r.ok ? 200 : 409, r.ok ? r : { error: r.grund, code: 'VORSCHLAG_NICHT_BUCHBAR' });
           return true;
         }
         /* Automatische Buchung zurücknehmen: archiviert, löscht nicht; Audit in rueckgaengig(). */

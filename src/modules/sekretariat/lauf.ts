@@ -120,7 +120,11 @@ export interface Vorgang {
     /** Zeitpunkt, zu dem der Vorgang die Buchung übernommen hat (zahlungsabgleich.ts, buchungenNachziehen). */
     nachgezogen?: string;
     /** Herkunft: fehlt = Belegautomatik; `bikosoc` = in bikosoc gebucht, vom Vorgang erkannt (rueckkanaele.ts, 09.12.2026). */
-    quelle?: 'bikosoc' };
+    quelle?: 'bikosoc';
+    /** Variante A (Stufe 7): bestätigbarer Buchungsvorschlag (belegautomatik.ts alsVorschlag/vorschlagBuchen). */
+    vorschlag?: { element: string; objekt: string; buchung: unknown; bankvorschlag?: number };
+    /** Owner hat den Vorschlag bestätigt (Zeit) — zählt für die Schlussregel als Owner-Entscheidung. */
+    bestaetigt?: string };
   /** Owner hat selbst geantwortet (gesendet.ts); Vorgang wartet auf die Gegenseite. */
   eigeneAntwort?: { zeit: string; element: string; postfach: string; vorherSchritt: string };
   /** „wartet“ mit Termin (warten.ts, Owner 11.12.2026): worauf, bis wann; fehlt beim alten Bestand „wartet“. */

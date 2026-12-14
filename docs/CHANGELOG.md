@@ -4,6 +4,12 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 14.12.2026 — Umbau Stufe 7: Variante A für Belegautomatik und Schlussregel
+
+- Belegautomatik bucht selbst nur maschinell belegte Beträge (ZUGFeRD/Text mit Rechenprüfung) mit Regel-Kostenart und ohne Owner-Ereignis in 24 h; sonst Vorschlag mit „Buchen“ (`alsVorschlag`, `vorschlagBuchen`, `buchungAusfuehren`, Route `…/buchung-bestaetigen`).
+- Automatische Abschlüsse nur unter 10.000 € und ohne unbestätigte KI-Kostenart (`schlussVorbehalt`, in `zahlungsabgleich.anwenden` und Schlussregel); Tagesliste „Automatisch geschlossen“ mit „Wieder öffnen“ (`autoSchluesse`).
+- Tests: `belegautomatik.test.ts` (KI-Fälle über Bestätigung, 5 neue), `schlussregel.test.ts`, Dashboard `sekretariat-variante-a.test.mjs`.
+
 ## 14.12.2026 — Umbau Stufe 6: Zahlungsabgleich mit harten Sperren
 
 - `sperren.ts` (Mandant aus Kontoinhaber/Stammdaten, Immobilienkonto nur für Objekte, eine Betragsregel), `zahlungsfaelle.ts` (Teil-, Sammelzahlung, Rücklastschrift), `fakten.ts` (belegte Geschäftsfakten, Aktenansicht).

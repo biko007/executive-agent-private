@@ -57,6 +57,10 @@ export function schlussGrund(v: Pick<Vorgang, 'status' | 'titel' | 'kurz' | 'nae
   return 'Zahlung und Buchung stehen, Beträge passen';
 }
 
+/* Variante A (Stufe 7): SCHLUSS_GRENZE und schlussVorbehalt stehen in sperren.ts (auch anwenden() nutzt sie). */
+export { SCHLUSS_GRENZE, schlussVorbehalt } from './sperren.js';
+import { schlussVorbehalt } from './sperren.js';
+
 const euro = (b: number) => `${b.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
 
 /** Schlusstext: was gebucht, was bezahlt, wo abgelegt — und wohin eine offene Kostenart-Frage gewandert ist. */
@@ -84,6 +88,17 @@ export async function schlussAbgleich(o: AbgleichOptionen): Promise<{ geprueft: 
   for (const { daten: v } of rows) {
     const grund = schlussGrund(v);
     if (!grund) continue;
+    /* Variante A (Stufe 7): verfehlt der Vorgang eine Bedingung, wird der Abschluss ein Vorschlag — einmal. */
+    const vorbehalt = schlussVorbehalt(v);
+    if (vorbehalt) {
+      if (String(v.naechsterSchritt ?? '').startsWith('Abschluss vorgeschlagen')) continue;
+      if (o.trocken) { log(`[trocken] Schluss-Vorschlag ${v.kurz ?? v.kennung}: ${vorbehalt}`); continue; }
+      const t = schlussText(v);
+      await anwenden(o.zustand, v, { naechsterSchritt: `Abschluss vorgeschlagen (${vorbehalt}) – bitte „Erledigt“ bestätigen. ${t.naechsterSchritt}`.slice(0, 1500), kurzfassung: t.kurzfassung },
+        false, `Abschluss vorgeschlagen: ${grund}; ${vorbehalt}`, () => {}, zeit, 'schlussregel');
+      log(`[sekretariat] Schluss-Vorschlag ${v.kurz ?? v.kennung}: ${vorbehalt}`);
+      continue;
+    }
     if (o.trocken) { log(`[trocken] Schluss ${v.kurz ?? v.kennung}: ${grund}`); erledigt.push(v.kennung); continue; }
     await anwenden(o.zustand, v, schlussText(v), true, `Abschluss nach fester Regel: ${grund}`, () => {}, zeit, 'schlussregel');
     await auditLog({ actor: 'system', module: 'sekretariat', action: 'vorgang.schlussregel', entityType: 'vorgang', entityId: v.kennung,

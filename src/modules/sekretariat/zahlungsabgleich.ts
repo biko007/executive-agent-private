@@ -30,7 +30,7 @@ import { KURZFASSUNG_REGEL, kurzfassungKuerzen } from './schema.js';
 import { kostenUsd, type KiClient } from './ki.js';
 import type { Vorgang } from './lauf.js';
 import { teilzahlungFinden, sammelzahlungenFinden, ruecklastschriftFinden } from './zahlungsfaelle.js';
-import { mandantPasst, vorgangMandant, kontoMandant, ladeObjektTraeger, centGleich, type KontoMandant, type VorgangMandant, type ObjektTraeger } from './sperren.js';
+import { schlussVorbehalt, mandantPasst, vorgangMandant, kontoMandant, ladeObjektTraeger, centGleich, type KontoMandant, type VorgangMandant, type ObjektTraeger } from './sperren.js';
 
 export interface Umsatz {
   id: number; datum: string; betrag: number; gegenueber: string; ibanEnde: string; text: string; konto: string;
@@ -384,9 +384,13 @@ export async function anwenden(zustand: string, v: Vorgang, neu: { naechsterSchr
      Owner hat in den letzten 24 h entschieden), bleibt der Status; Schritt und Fakten gelten trotzdem. Ein
      abgewiesener Abschluss wird zum Vorschlag an den Owner statt still zu verschwinden. */
   let abgewiesen: string[] | null = null;
+  /* Variante A (Stufe 7): Ein automatischer Abschluss (KI-Neubewertung nach Zahlung/Buchung, Schlussregel, Kalender)
+     schließt nur unter den Bedingungen von A — sonst wird er ein Vorschlag wie bei einer Abweisung durch die Tabelle. */
+  let vorbehalt: string | null = null;
   await aendereVorgang(zustand, v.kennung, (x) => {
     setze(x);
-    x.naechsterSchritt = neu.naechsterSchritt;
+    if (erledigt && akteur !== 'owner') { vorbehalt = schlussVorbehalt(x); if (vorbehalt) erledigt = false; }
+    x.naechsterSchritt = vorbehalt ? `Abschluss vorgeschlagen (${vorbehalt}) – bitte „Erledigt“ bestätigen. ${neu.naechsterSchritt}`.slice(0, 1500) : neu.naechsterSchritt;
     x.kurzfassung = neu.kurzfassung;
     /* Warten auf diese Zahlung ist vorbei. Ruhende Vorgänge bleiben ruhend (Owner-Entscheidung). */
     if (x.status === 'wartet' && x.warten) beendeWarten(x, vermerk, zeit, false);   // „wartet“ mit Termin (warten.ts): eingetroffen

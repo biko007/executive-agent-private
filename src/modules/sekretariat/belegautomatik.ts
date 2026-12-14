@@ -381,6 +381,8 @@ export interface Pruefung {
     positionen: Array<Position & { cost_category_id: number }>;
   };
   vorhandeneBuchung?: number;
+  /** Variante A (Stufe 7): fertige Buchung, die eine Bedingung verfehlt — Vorschlag zum Bestätigen statt Buchung. */
+  vorschlag?: Pruefung['buchung'];
   bankvorschlag?: number;
   /** KI aufgerufen (für Kostendeckel und Kostenprotokoll) */
   kiKosten?: number;
@@ -475,10 +477,14 @@ export async function pruefeBeleg(e: ElementStand, regeln: AusgabenRegel[], kiZu
         const rp = d ? rechenpruefung({ brutto: betrag }, d) : null;
         if (rp) grundFest = rp;
         else {
-          const p = await abschliessen(basis, propertyId, {
+          const p0 = await abschliessen(basis, propertyId, {
             lieferant: k.lieferant, nr, datum, betrag, grundlage: k.grundlage + objektGrund, ki: false, pruefen: false, lesart: d?.lesart,
             positionen: [{ kostenart: k.kostenart, umlagefaehig: k.umlagefaehig, betrag, von: datum, bis: datum, cost_category_id: katId }],
           });
+          /* Variante A (Owner 14.12.2026): selbst gebucht wird nur ein maschinell belegter Betrag — eingebettete
+             Rechnungsdaten (ZUGFeRD) oder Text mit Rechenprüfung. Original nicht lesbar oder nur Bildabschrift → Vorschlag. */
+          const belegt = d && (d.lesart === 'zugferd' || d.lesart === 'text');
+          const p = belegt ? p0 : alsVorschlag(p0, d ? 'Betrag nur aus der Bildabschrift (Scan)' : 'Original nicht lesbar, Betrag nur aus der Bewertung');
           return d?.kostenUsd ? { ...p, kiKosten: d.kostenUsd } : p;
         }
       }
@@ -515,14 +521,36 @@ export async function pruefeBeleg(e: ElementStand, regeln: AusgabenRegel[], kiZu
   const schon = await buchungMitNummer(propertyId, a.rechnungsnummer);
   if (schon) return { ...basis, ergebnis: 'bereits-gebucht', grund: `Rechnung ${a.rechnungsnummer} ist bereits gebucht`, vorhandeneBuchung: schon, kiKosten };
   const idNach = new Map(kats.map((k) => [k.code, k.id]));
-  const p = await abschliessen(basis, propertyId, {
+  const p0 = await abschliessen(basis, propertyId, {
     lieferant: a.lieferant, nr: a.rechnungsnummer, datum: a.rechnungsdatum, betrag: a.brutto,
     lesart: d.lesart,
     grundlage: (a.sicher ? `KI aus dem Rechnungstext${a.hinweis ? ` (${a.hinweis})` : ''}` : `KI unsicher — Kostenart prüfen${a.hinweis ? ` (${a.hinweis})` : ''}`) + objektGrund,
     ki: true, pruefen: !a.sicher,
     positionen: a.positionen.map((x) => ({ ...x, cost_category_id: idNach.get(x.kostenart)! })),
   });
-  return { ...p, kiKosten };
+  /* Variante A (Owner 14.12.2026): Kostenart aus einer Regel, nicht von der KI — die KI-Lesung wird ein Vorschlag. */
+  return { ...alsVorschlag(p0, a.sicher ? 'Kostenart von der KI' : 'Kostenart von der KI, unsicher'), kiKosten };
+}
+
+/**
+ * Variante A (Umbau Stufe 7, Owner-Entscheidung 14.12.2026 „Variante A für Belegautomatik UND Schlussregel“):
+ * Eine Buchung, die alle Prüfungen bestanden hat, aber eine der Bedingungen von A verfehlt (Betrag nicht maschinell
+ * belegt, Kostenart von der KI, Owner-Ereignis < 24 h), wird ein Vorschlag mit „Buchen“-Knopf statt einer Buchung.
+ */
+export function alsVorschlag(p: Pruefung, warum: string): Pruefung {
+  if (p.ergebnis !== 'buchen' || !p.buchung) return p;
+  const b = p.buchung;
+  const euro = (n: number) => n.toFixed(2).replace('.', ',') + ' €';
+  return { ...p, ergebnis: 'offen', vorschlag: b, buchung: undefined,
+    grund: `Vorschlag (${warum}): ${b.positionen.map((x) => x.kostenart).join(' + ')}, ${euro(b.betrag)}, Rechnung ${b.nr} — bitte „Buchen“ bestätigen · ${p.grund}` };
+}
+
+/** Owner hat in den letzten 24 h am Vorgang gehandelt (gleiche Abfrage wie der Vorrang der Übergangstabelle). */
+export async function ownerKuerzlich(vorgang: string, jetzt = new Date()): Promise<boolean> {
+  const { rows } = await query(
+    `SELECT 1 FROM sek_ereignisse WHERE vorgang = $1 AND kanal IN ('dashboard','telegram') AND zeit > $2::timestamptz - interval '24 hours' LIMIT 1`,
+    [vorgang, jetzt.toISOString()]);
+  return rows.length > 0;
 }
 
 async function kostenartId(code: string): Promise<number | null> {
@@ -819,6 +847,24 @@ export async function autoBuchungen(tage: number): Promise<Array<{
   }));
 }
 
+/**
+ * Tagesliste der Automatik (Variante A, Stufe 7): automatisch geschlossene Vorgänge (Schlussregel, Zahlungsabgleich,
+ * Buchung nachziehen) der letzten `tage` Tage — mit aktuellem Status, damit „Wieder öffnen“ angeboten werden kann.
+ */
+export async function autoSchluesse(tage: number): Promise<Array<{ vorgang: string; kurz: string | null; titel: string; zeit: string; text: string; status: string }>> {
+  const { rows } = await query<any>(
+    /* Quelle ist das Übergangsprotokoll (uebergaenge.ts protokolliereUebergang): jeder Statuswechsel auf
+       „erledigt“, den nicht der Owner ausgelöst hat und den die Tabelle nicht abgewiesen hat. */
+    `SELECT e.vorgang, v.kurz, v.daten->>'titel' AS titel, e.zeit, e.daten->>'akteur' AS akteur, v.daten->>'verweis' AS verweis, v.status
+       FROM sek_ereignisse e JOIN sek_vorgaenge v ON v.id = e.vorgang
+      WHERE e.art = 'vermerk' AND e.akteur = 'uebergaenge' AND e.daten->>'nach' = 'erledigt'
+        AND e.daten->>'akteur' <> 'owner' AND coalesce(e.daten->>'modus', '') <> 'abgewiesen'
+        AND e.zeit > now() - make_interval(days => $1)
+      ORDER BY e.zeit DESC LIMIT 200`, [tage]);
+  return rows.map((r) => ({ vorgang: r.vorgang, kurz: r.kurz, titel: r.titel ?? '', zeit: new Date(r.zeit).toISOString(),
+    text: `${r.akteur}${r.verweis ? `: ${String(r.verweis).slice(0, 240)}` : ''}`, status: r.status }));
+}
+
 /* ── Lauf ───────────────────────────────────────────────────────────────────── */
 
 export interface LaufErgebnis { geprueft: number; gebucht: number; bereits: number; offen: number; fehler: number; zeilen: Pruefung[]; kiAufrufe: number; kostenUsd: number }
@@ -880,6 +926,8 @@ export async function belegautomatik(o: {
       else if (frueher) p = { ...p, ergebnis: 'offen', grund: `dieselbe Rechnung ist auch Objekt ${frueher.toUpperCase()} zugeordnet — Objekt prüfen` };
       else geplant.set(k, p.objekt!);
     }
+    /* Variante A: Owner-Ereignis in den letzten 24 h → nicht selbst buchen, sondern vorschlagen. */
+    if (p.ergebnis === 'buchen' && p.vorgang && await ownerKuerzlich(p.vorgang)) p = alsVorschlag(p, 'Sie haben in den letzten 24 h am Vorgang entschieden');
     if (p.kiKosten != null) { erg.kiAufrufe++; erg.kostenUsd = Math.round((erg.kostenUsd + p.kiKosten) * 10000) / 10000; }
     erg.zeilen.push(p);
     if (p.ergebnis === 'offen') erg.offen++;
@@ -890,34 +938,14 @@ export async function belegautomatik(o: {
       let marke: NonNullable<Vorgang['buchung']>;
       const zeit = new Date().toISOString();
       if (p.ergebnis === 'buchen') {
-        const b = p.buchung!;
-        let ablage: { pfad: string | null; grund: string };
-        const dokZustand = o.dokZustand ?? path.join(path.dirname(o.zustand), 'doc-register');
-        const vermerken = (x: { id?: string; hash: string; pfad: string }) => vermerkeEigeneAblage(dokZustand, {
-          zeit: new Date().toISOString(), quelle: 'sharepoint', id: x.id, hash: x.hash, pfad: x.pfad,
-          vorgang: e.vorgang, durch: 'belegautomatik', anlass: `Rechnung ${b.nr}`,
-        });
-        try { ablage = await ablegen(e, p.objekt!, b.lieferant, b.nr, b.datum, o.hochladen ?? graphHochladen, o.trocken ? undefined : vermerken); } catch (err: any) {
-          ablage = { pfad: null, grund: `Ablage fehlgeschlagen: ${String(err?.message ?? err).slice(0, 80)}` };
-        }
-        const gebucht = await buchen(p, ablage.pfad);
-        if (gebucht.neu) erg.gebucht++; else erg.bereits++;
-        if (p.bankvorschlag && gebucht.neu) {
-          await verwirf(p.bankvorschlag, `durch Rechnungsbuchung #${gebucht.ids.join(', #')} erfasst (Belegautomatik)`, AKTEUR).catch(() => {});
-        }
-        const euro = (n: number) => n.toFixed(2).replace('.', ',') + ' €';
-        const arten = b.positionen.map((x) => `${x.kostenart}${b.positionen.length > 1 ? ` ${euro(x.betrag)}` : ''}${x.umlagefaehig ? '' : ' (nicht umlagefähig)'}`).join(' + ');
-        marke = {
-          status: 'gebucht', zeit, buchungId: gebucht.ids[0], betrag: b.betrag, kostenart: b.positionen.map((x) => x.kostenart).join(' + '),
-          ablage: ablage.pfad ?? undefined, ki: b.ki, pruefen: b.pruefen,
-          text: `${ablage.pfad ? '✓ abgelegt' : `Ablage offen (${ablage.grund})`} · ✓ gebucht: ${arten}, ${euro(b.betrag)}, Rechnung ${b.nr}`
-            + (b.pruefen ? ' · Kostenart bitte in der NK-Abrechnung prüfen (KI unsicher)' : b.ki ? ' · Kostenart von der KI' : '')
-            + (b.lesart === 'zugferd' ? ' · Betrag aus den eingebetteten Rechnungsdaten (ZUGFeRD)' : b.lesart === 'bild' ? ' · Scan: Betrag aus der Bildabschrift, im Beleg geprüft' : ''),
-        };
+        const r = await buchungAusfuehren(e, p, { zustand: o.zustand, dokZustand: o.dokZustand, hochladen: o.hochladen }, zeit);
+        if (r.neu) erg.gebucht++; else erg.bereits++;
+        marke = r.marke;
       } else if (p.ergebnis === 'bereits-gebucht') {
         marke = { status: 'gebucht', zeit, buchungId: p.vorhandeneBuchung, text: `✓ ${p.grund}` };
       } else {
-        marke = { status: 'offen', zeit, text: `Nicht automatisch gebucht: ${p.grund}`, ki: p.kiKosten != null };
+        marke = { status: 'offen', zeit, text: `Nicht automatisch gebucht: ${p.grund}`, ki: p.kiKosten != null,
+          ...(p.vorschlag ? { vorschlag: { element: e.kennung, objekt: p.objekt!, buchung: p.vorschlag, ...(p.bankvorschlag ? { bankvorschlag: p.bankvorschlag } : {}) } } : {}) };
       }
       if (p.vorgang) {
         await aendereVorgang(o.zustand, p.vorgang, (v) => {
@@ -936,6 +964,62 @@ export async function belegautomatik(o: {
     }
   }
   return erg;
+}
+
+/** Ablegen und buchen einer geprüften Buchung — gemeinsam für die Automatik und den bestätigten Vorschlag (Stufe 7). */
+export async function buchungAusfuehren(e: ElementStand, p: Pruefung, o: { zustand: string; dokZustand?: string; hochladen?: Hochladen }, zeit: string):
+  Promise<{ marke: NonNullable<Vorgang['buchung']>; neu: boolean; ids: number[] }> {
+  const b = p.buchung!;
+  let ablage: { pfad: string | null; grund: string };
+  const dokZustand = o.dokZustand ?? path.join(path.dirname(o.zustand), 'doc-register');
+  const vermerken = (x: { id?: string; hash: string; pfad: string }) => vermerkeEigeneAblage(dokZustand, {
+    zeit: new Date().toISOString(), quelle: 'sharepoint', id: x.id, hash: x.hash, pfad: x.pfad,
+    vorgang: e.vorgang, durch: 'belegautomatik', anlass: `Rechnung ${b.nr}`,
+  });
+  try { ablage = await ablegen(e, p.objekt!, b.lieferant, b.nr, b.datum, o.hochladen ?? graphHochladen, vermerken); } catch (err: any) {
+    ablage = { pfad: null, grund: `Ablage fehlgeschlagen: ${String(err?.message ?? err).slice(0, 80)}` };
+  }
+  const gebucht = await buchen(p, ablage.pfad);
+  if (p.bankvorschlag && gebucht.neu) {
+    await verwirf(p.bankvorschlag, `durch Rechnungsbuchung #${gebucht.ids.join(', #')} erfasst (Belegautomatik)`, AKTEUR).catch(() => {});
+  }
+  const euro = (n: number) => n.toFixed(2).replace('.', ',') + ' €';
+  const arten = b.positionen.map((x) => `${x.kostenart}${b.positionen.length > 1 ? ` ${euro(x.betrag)}` : ''}${x.umlagefaehig ? '' : ' (nicht umlagefähig)'}`).join(' + ');
+  const marke: NonNullable<Vorgang['buchung']> = {
+    status: 'gebucht', zeit, buchungId: gebucht.ids[0], betrag: b.betrag, kostenart: b.positionen.map((x) => x.kostenart).join(' + '),
+    ablage: ablage.pfad ?? undefined, ki: b.ki, pruefen: b.pruefen,
+    text: `${ablage.pfad ? '✓ abgelegt' : `Ablage offen (${ablage.grund})`} · ✓ gebucht: ${arten}, ${euro(b.betrag)}, Rechnung ${b.nr}`
+      + (b.pruefen ? ' · Kostenart bitte in der NK-Abrechnung prüfen (KI unsicher)' : b.ki ? ' · Kostenart von der KI' : '')
+      + (b.lesart === 'zugferd' ? ' · Betrag aus den eingebetteten Rechnungsdaten (ZUGFeRD)' : b.lesart === 'bild' ? ' · Scan: Betrag aus der Bildabschrift, im Beleg geprüft' : ''),
+  };
+  return { marke, neu: gebucht.neu, ids: gebucht.ids };
+}
+
+/**
+ * Owner bestätigt einen Vorschlag (Variante A, Stufe 7): dieselben Schlussprüfungen noch einmal (Doppelbuchung,
+ * NK-Jahr, zurückgenommen) — die Lage kann sich seit dem Vorschlag geändert haben —, dann ablegen und buchen wie die
+ * Automatik. Die Buchung steht danach in „Automatisch gebucht“ mit „Rückgängig“.
+ */
+export async function vorschlagBuchen(zustand: string, vorgang: string, actor: string, o: { hochladen?: Hochladen; dokZustand?: string } = {}):
+  Promise<{ ok: true; buchungId: number } | { ok: false; grund: string }> {
+  const { rows } = await query<{ daten: Vorgang }>(`SELECT daten FROM sek_vorgaenge WHERE id = $1 OR kurz = $1 ORDER BY (id = $1) DESC LIMIT 1`, [vorgang]);
+  const v = rows[0]?.daten;
+  const vs = v?.buchung?.status === 'offen' ? v.buchung.vorschlag : undefined;
+  if (!v || !vs) return { ok: false, grund: 'Kein Buchungsvorschlag am Vorgang' };
+  const { rows: el } = await query<{ daten: ElementStand }>(`SELECT daten FROM sek_elemente WHERE id = $1`, [vs.element]);
+  if (!el[0]) return { ok: false, grund: 'Beleg nicht mehr in der Akte' };
+  const e = el[0].daten;
+  const b = vs.buchung as NonNullable<Pruefung['buchung']>;
+  const basis: Pruefung = { element: e.kennung, vorgang: v.kennung, objekt: vs.objekt, titel: e.titel, ergebnis: 'nicht-betroffen', grund: '' };
+  const { property_id, ...ohne } = b;
+  const p = await abschliessen(basis, property_id, { ...ohne, grundlage: `${b.grundlage} (vom Owner bestätigt)` });
+  if (p.ergebnis !== 'buchen') return { ok: false, grund: p.grund };
+  const zeit = new Date().toISOString();
+  const r = await buchungAusfuehren(e, p, { zustand, dokZustand: o.dokZustand, hochladen: o.hochladen }, zeit);
+  await aendereVorgang(zustand, v.kennung, (x) => { x.buchung = { ...r.marke, bestaetigt: zeit }; }, { abbild: true, akteur: 'owner', quelle: 'belegautomatik.vorschlag' });
+  await audit.log({ actor, module: 'sekretariat', action: 'buchung.vorschlag-bestaetigt', entityType: 'vorgang', entityId: v.kennung,
+    after: { buchung: r.ids, betrag: b.betrag, nr: b.nr }, source: 'dashboard' });
+  return { ok: true, buchungId: r.ids[0] };
 }
 
 /* ── Buchungsvorschläge aus Bankumsätzen ────────────────────────────────────── */

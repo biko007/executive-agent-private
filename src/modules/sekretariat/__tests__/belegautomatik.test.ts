@@ -44,6 +44,14 @@ const vorgang = (kennung: string, elemente: string[]): any => ({
   vorschlag: 'a', naechsterSchritt: 'Beleg ablegen', begruendung: 'x', elemente,
 });
 const keinUpload: any = async () => { throw new Error('darf nicht hochladen'); };
+/* Variante A (Stufe 7): Der feste Weg bucht nur einen maschinell belegten Betrag. Der Belegdatensatz (wie ihn
+   belegLesen ablegt) macht das Original im Test „als Text lesbar“, mit dem Bruttobetrag darin. */
+function lesbar(kennung: string, betrag: number) {
+  const ordner = path.join(zustand, 'belegdaten');
+  fs.mkdirSync(ordner, { recursive: true });
+  const gedruckt = betrag.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  fs.writeFileSync(path.join(ordner, `${kennung}.json`), JSON.stringify({ lesart: 'text', text: `${'Rechnung '.repeat(20)}\nGesamtbetrag ${gedruckt} EUR`, eingebettet: null, kostenUsd: 0, zeit: 'x' }));
+}
 
 async function schreibe(vorgaenge: any[], elemente: any[]) {
   const sp = await import('../speicher.js');
@@ -147,6 +155,7 @@ describe('Buchen gegen die Datenbank', () => {
       [vorgang('v-b0000001', ['d-b0000001']), vorgang('v-b0000002', ['m-b0000002'])],
       [beleg('d-b0000001', 'v-b0000001'),
         beleg('m-b0000002', 'v-b0000002', { typ: 'mail', titel: 'WG: Rechnung Nr. 206999', beleg: 'm-b0000002 (m365)', betraege: [], nummern: ['206999'] })]);
+    lesbar('d-b0000001', 1905.14);
     const r1 = await ba.belegautomatik({ zustand, hochladen: keinUpload });
     expect(r1.gebucht).toBe(1);
     const b = await buchungen();
@@ -175,6 +184,7 @@ describe('Buchen gegen die Datenbank', () => {
       ['d-b0000016', { nummern: ['RE 206995'], titel: 'MG24 Koch Brennstoffe RE 206995.pdf' }, /Rechnungsdatum/],
       ['d-b0000017', { nummern: ['RE 206994'], titel: '2026-12-04_MG24 Koch Brennstoffe RE 206994.pdf', betraege: [{ betrag: 1905.14, bezeichnung: 'Gesamtbetrag' }] }, /schon gebucht/],
     ];
+    lesbar('d-b0000017', 1905.14);
     const vg = faelle.map(([e], i) => vorgang(`v-b00001${i}0`, [e]));
     await schreibe(vg, faelle.map(([e, x], i) => beleg(e, `v-b00001${i}0`, x)));
     const r = await ba.belegautomatik({ zustand, trocken: true });
@@ -191,6 +201,7 @@ describe('Buchen gegen die Datenbank', () => {
   test('Trockenlauf bucht nichts und ändert keinen Vorgang', async () => {
     await schreibe([vorgang('v-b0000020', ['d-b0000020'])],
       [beleg('d-b0000020', 'v-b0000020', { titel: '2026-12-05_MG24 Koch Brennstoffe RE 207000.pdf', nummern: ['RE 207000'], betraege: [{ betrag: 1500, bezeichnung: 'Gesamtbetrag' }] })]);
+    lesbar('d-b0000020', 1500);
     const r = await ba.belegautomatik({ zustand, trocken: true });
     expect(r.zeilen.find((z) => z.element === 'd-b0000020')!.ergebnis).toBe('buchen');
     expect(await buchungen()).toHaveLength(1);
@@ -315,6 +326,11 @@ describe('KI-Kostenart (Owner 07.12.2026)', () => {
     expect(ohneKi.zeilen.find((z) => z.element === 'd-b0000040')!.grund).toMatch(/verschiedenen Kostenarten/);
     const r = await ba.belegautomatik({ zustand, hochladen: keinUpload, ki: kiMit(antwort(), 'd-b0000040') });
     expect(r.kiAufrufe).toBe(1);
+    // Variante A: Kostenart von der KI → Vorschlag, nichts gebucht, bis der Owner „Buchen“ bestätigt
+    expect(r.zeilen.find((z) => z.element === 'd-b0000040')).toMatchObject({ ergebnis: 'offen', grund: expect.stringMatching(/^Vorschlag \(Kostenart von der KI\)/) });
+    expect((await db.query(`SELECT 1 FROM expense_bookings WHERE source_key = 'auto-sek:mg24:re26115980'`)).rows).toHaveLength(0);
+    expect((await vorgangDaten('v-b0000040')).buchung).toMatchObject({ status: 'offen', vorschlag: { element: 'd-b0000040', objekt: 'mg24' } });
+    expect(await ba.vorschlagBuchen(zustand, 'v-b0000040', 'owner', { hochladen: keinUpload })).toMatchObject({ ok: true });
     const b = (await db.query<any>(`SELECT * FROM expense_bookings WHERE source_key = 'auto-sek:mg24:re26115980'`)).rows[0];
     expect(b).toMatchObject({ umlagefaehig: false, amount_gross: '531.63', invoice_number: 'RE 26115980' });
     expect(b.notes).toMatch(/Kostenart KI/);
@@ -332,6 +348,7 @@ describe('KI-Kostenart (Owner 07.12.2026)', () => {
       [beleg('d-b0000050', 'v-b0000050', { titel: '2026-11-16_JB Stadtwerke 12-00 MG24.pdf', beleg: 'sharepoint:/6-Marktgasse 24/2-Rechnungen/2026-11-16_JB Stadtwerke.pdf', nummern: ['Rechnungsnummer 0001-ARV-2026-99999'],
         betraege: [{ betrag: 2353.01, bezeichnung: 'Gesamtbetrag brutto' }, { betrag: -210, bezeichnung: 'abzüglich angeforderte Abschläge' }] })]);
     await ba.belegautomatik({ zustand, hochladen: keinUpload, ki: kiMit(jahr, 'd-b0000050') });
+    expect(await ba.vorschlagBuchen(zustand, 'v-b0000050', 'owner', { hochladen: keinUpload })).toMatchObject({ ok: true });
     const pos = (await db.query<any>(`SELECT * FROM expense_bookings WHERE source_key LIKE 'auto-sek:mg24:0001arv202699999%' ORDER BY source_key`)).rows;
     expect(pos.map((x: any) => x.source_key)).toEqual(['auto-sek:mg24:0001arv202699999:p1', 'auto-sek:mg24:0001arv202699999:p2', 'auto-sek:mg24:0001arv202699999:p3']);
     expect(pos.map((x: any) => Number(x.amount_gross))).toEqual([1214.01, 1005.1, 133.9]);
@@ -360,6 +377,8 @@ describe('KI-Kostenart (Owner 07.12.2026)', () => {
       [beleg('d-b0000060', 'v-b0000060', { titel: '2026-12-05_MG24 ISTA Servicerechnung.pdf', beleg: 'sharepoint:/6-Marktgasse 24/2-Rechnungen/2026-12-05_ISTA.pdf', nummern: ['Rechnungsnummer 046799999'], betraege: [{ betrag: 256.53, bezeichnung: 'Rechnungsbetrag brutto' }] })]);
     await ba.belegautomatik({ zustand, hochladen: keinUpload, ki: kiMit(antwort({ rechnungsnummer: '046799999', brutto: 256.53, sicher: false,
       positionen: [{ kostenart: 'heizung', umlagefaehig: true, betrag: 256.53, von: '2026-01-01', bis: '2026-12-31' }] }), 'd-b0000060') });
+    expect((await vorgangDaten('v-b0000060')).buchung.grund ?? (await vorgangDaten('v-b0000060')).buchung.text).toMatch(/KI, unsicher/);
+    expect(await ba.vorschlagBuchen(zustand, 'v-b0000060', 'owner', { hochladen: keinUpload })).toMatchObject({ ok: true });
     const b = (await db.query<any>(`SELECT * FROM expense_bookings WHERE source_key = 'auto-sek:mg24:046799999'`)).rows[0];
     expect(b.umlagefaehig).toBe(false);
     expect(b.notes).toMatch(/Kostenart prüfen/);
@@ -405,8 +424,10 @@ describe('KI-Kostenart (Owner 07.12.2026)', () => {
     const r = await ba.belegautomatik({ zustand, hochladen: keinUpload, ki, nurElemente: ['m-b0000090'] });
     expect(r.geprueft).toBe(1);
     const z = r.zeilen[0];
-    expect(z).toMatchObject({ objekt: 's28', ergebnis: 'buchen' });
+    expect(z).toMatchObject({ objekt: 's28', ergebnis: 'offen' });
+    expect(z.vorschlag).toBeDefined();
     expect(z.grund).toMatch(/Lieferadresse/);
+    expect(await ba.vorschlagBuchen(zustand, 'v-b0000090', 'owner', { hochladen: keinUpload })).toMatchObject({ ok: true });
     const b = (await db.query<any>(`SELECT * FROM expense_bookings WHERE source_key = 'auto-sek:s28:ohnenr20261104'`)).rows[0];
     expect(b).toMatchObject({ amount_gross: '4860.00', umlagefaehig: true, invoice_number: 'ohne Nr. 2026-11-04' });
   });
@@ -418,8 +439,9 @@ describe('KI-Kostenart (Owner 07.12.2026)', () => {
       [beleg('d-b00000a0', 'v-b00000a0', { titel: '2026-10-16_MG24 Vodafone.pdf', beleg: 'sharepoint:/6-Marktgasse 24/2-Rechnungen/vf-10.pdf', nummern: [], betraege: [] }),
         beleg('d-b00000a1', 'v-b00000a1', { titel: '2026-11-17_MG24 Vodafone.pdf', beleg: 'sharepoint:/6-Marktgasse 24/2-Rechnungen/vf-11.pdf', nummern: [], betraege: [] })]);
     await ba.belegautomatik({ zustand, hochladen: keinUpload, ki: kiMit(monat('VF-OKT-1', '2026-10-01', '2026-10-31', '2026-10-16'), 'd-b00000a0') });
+    expect(await ba.vorschlagBuchen(zustand, 'v-b00000a0', 'owner', { hochladen: keinUpload })).toMatchObject({ ok: true });
     const r = await ba.belegautomatik({ zustand, hochladen: keinUpload, ki: kiMit(monat('VF-NOV-1', '2026-11-01', '2026-11-30', '2026-11-17'), 'd-b00000a1') });
-    expect(r.zeilen.find((z) => z.element === 'd-b00000a1')!.ergebnis).toBe('buchen');
+    expect(r.zeilen.find((z) => z.element === 'd-b00000a1')!.vorschlag).toBeDefined();   // kein Doppel: buchbarer Vorschlag
 
     // Ersatzrechnung: gleicher Betrag wie die schon gebuchte Reparatur RE 26115980 (531,63 €), andere Kostenart
     await schreibe([vorgang('v-b00000a2', ['d-b00000a2'])],
@@ -436,8 +458,9 @@ describe('KI-Kostenart (Owner 07.12.2026)', () => {
       [beleg('d-b00000b0', 'v-b00000b0', { titel: '2026-08-17_MG24 SWT Zähler 1.pdf', beleg: 'sharepoint:/6-Marktgasse 24/2-Rechnungen/z1.pdf', nummern: [], betraege: [] }),
         beleg('d-b00000b1', 'v-b00000b1', { titel: '2026-08-17_MG24 SWT Zähler 2.pdf', beleg: 'sharepoint:/6-Marktgasse 24/2-Rechnungen/z2.pdf', nummern: [], betraege: [] })]);
     await ba.belegautomatik({ zustand, hochladen: keinUpload, ki: kiMit(strom('ARV-Z1', 263.48), 'd-b00000b0') });
+    expect(await ba.vorschlagBuchen(zustand, 'v-b00000b0', 'owner', { hochladen: keinUpload })).toMatchObject({ ok: true });
     const r = await ba.belegautomatik({ zustand, hochladen: keinUpload, ki: kiMit(strom('ARV-Z2', 560.05), 'd-b00000b1') });
-    expect(r.zeilen.find((z) => z.element === 'd-b00000b1')!.ergebnis).toBe('buchen');   // andere Rechnungsnummer: zweiter Zähler
+    expect(r.zeilen.find((z) => z.element === 'd-b00000b1')!.vorschlag).toBeDefined();   // andere Rechnungsnummer: zweiter Zähler
 
     // Handbuchung ohne Rechnungsnummer im selben Zeitraum: könnte dieselbe Abrechnung sein → offen
     await db.query(`INSERT INTO expense_bookings (source_key, property_id, cost_category_id, vendor_name, service_period_start, service_period_end, amount_gross, umlagefaehig)
@@ -467,7 +490,7 @@ describe('KI-Kostenart (Owner 07.12.2026)', () => {
     const richtig = falsch.replace('1.876,08', '1.875,98');
     const ok = holz({ brutto: 1875.98, netto: 1576.45, ust: 299.53, positionen: [{ kostenart: 'instandhaltung', umlagefaehig: false, betrag: 1875.98, von: '2026-10-21', bis: '2026-10-21' }] });
     r = await ba.belegautomatik({ zustand, trocken: true, ki: mitText(ok, richtig), nurElemente: ['m-b00000c0'] });
-    expect(r.zeilen[0].ergebnis).toBe('buchen');
+    expect(r.zeilen[0].vorschlag).toBeDefined();   // richtig gelesen → buchbarer Vorschlag (Kostenart von der KI)
   });
 
   test('Belegdatensatz: ein PDF wird einmal gelesen, danach aus dem Datensatz (keine zweite Bildabschrift)', async () => {
@@ -483,3 +506,80 @@ describe('KI-Kostenart (Owner 07.12.2026)', () => {
   });
 });
 
+describe('Variante A (Umbau Stufe 7, Owner 14.12.2026)', () => {
+  test('Fester Weg: Original nicht lesbar oder nur Bildabschrift → Vorschlag; Text mit Betrag → Buchung', async () => {
+    const koch = (e: string, nr: string, betrag: number) => beleg(e, `v-${e.slice(2)}`, { titel: `2026-12-07_MG24 Koch Brennstoffe RE ${nr}.pdf`, nummern: [`RE ${nr}`], betraege: [{ betrag, bezeichnung: 'Gesamtbetrag' }] });
+    await schreibe([vorgang('v-b00000e0', ['d-b00000e0']), vorgang('v-b00000e1', ['d-b00000e1']), vorgang('v-b00000e2', ['d-b00000e2'])],
+      [koch('d-b00000e0', '300001', 1111.11), koch('d-b00000e1', '300002', 1222.22), koch('d-b00000e2', '300003', 1333.33)]);
+    // e0: kein Datensatz, Original nicht abrufbar; e1: Scan (Bildabschrift); e2: Text mit Betrag
+    const ordner = path.join(zustand, 'belegdaten');
+    fs.mkdirSync(ordner, { recursive: true });
+    fs.writeFileSync(path.join(ordner, 'd-b00000e1.json'), JSON.stringify({ lesart: 'bild', text: `${'RECHNUNG '.repeat(20)} Gesamtbetrag 1.222,22 EUR`, eingebettet: null, kostenUsd: 0, zeit: 'x' }));
+    lesbar('d-b00000e2', 1333.33);
+    const r = await ba.belegautomatik({ zustand, hochladen: keinUpload, nurElemente: ['d-b00000e0', 'd-b00000e1', 'd-b00000e2'] });
+    const z = (e: string) => r.zeilen.find((x) => x.element === e)!;
+    expect(z('d-b00000e0')).toMatchObject({ ergebnis: 'offen', grund: expect.stringMatching(/^Vorschlag \(Original nicht lesbar/) });
+    expect(z('d-b00000e1')).toMatchObject({ ergebnis: 'offen', grund: expect.stringMatching(/^Vorschlag \(Betrag nur aus der Bildabschrift/) });
+    expect(z('d-b00000e2').ergebnis).toBe('buchen');
+    expect((await db.query(`SELECT invoice_number FROM expense_bookings WHERE invoice_number LIKE '30000%' ORDER BY 1`)).rows.map((x: any) => x.invoice_number)).toEqual(['300003']);
+    expect((await vorgangDaten('v-b00000e0')).buchung).toMatchObject({ status: 'offen', vorschlag: { element: 'd-b00000e0' } });
+    // Bestätigen bucht genau einmal; zweites Bestätigen findet keinen Vorschlag mehr
+    expect(await ba.vorschlagBuchen(zustand, 'v-b00000e0', 'owner', { hochladen: keinUpload })).toMatchObject({ ok: true });
+    expect((await vorgangDaten('v-b00000e0')).buchung).toMatchObject({ status: 'gebucht', bestaetigt: expect.any(String) });
+    expect(await ba.vorschlagBuchen(zustand, 'v-b00000e0', 'owner', { hochladen: keinUpload })).toMatchObject({ ok: false });
+    expect((await db.query(`SELECT 1 FROM expense_bookings WHERE invoice_number = '300001'`)).rows).toHaveLength(1);
+    const audit = await db.query<any>(`SELECT * FROM audit_log WHERE action = 'buchung.vorschlag-bestaetigt' AND entity_id = 'v-b00000e0'`);
+    expect(audit.rows).toHaveLength(1);
+  });
+
+  test('Owner-Ereignis in den letzten 24 h → Vorschlag statt Buchung', async () => {
+    await schreibe([vorgang('v-b00000f0', ['d-b00000f0'])],
+      [beleg('d-b00000f0', 'v-b00000f0', { titel: '2026-12-07_MG24 Koch Brennstoffe RE 300010.pdf', nummern: ['RE 300010'], betraege: [{ betrag: 1444.44, bezeichnung: 'Gesamtbetrag' }] })]);
+    lesbar('d-b00000f0', 1444.44);
+    await db.query(`INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text) VALUES ('v-b00000f0', 'kommentar', 'dashboard', 'owner', 'erst prüfen')`);
+    const r = await ba.belegautomatik({ zustand, hochladen: keinUpload, nurElemente: ['d-b00000f0'] });
+    expect(r.zeilen[0]).toMatchObject({ ergebnis: 'offen', grund: expect.stringMatching(/in den letzten 24 h/) });
+    expect((await db.query(`SELECT 1 FROM expense_bookings WHERE invoice_number = '300010'`)).rows).toHaveLength(0);
+  });
+
+  test('Vorschlag bestätigen prüft neu: inzwischen von Hand gebucht → nicht doppelt', async () => {
+    await schreibe([vorgang('v-b00000f1', ['d-b00000f1'])],
+      [beleg('d-b00000f1', 'v-b00000f1', { titel: '2026-12-07_MG24 Koch Brennstoffe RE 300020.pdf', nummern: ['RE 300020'], betraege: [{ betrag: 1555.55, bezeichnung: 'Gesamtbetrag' }] })]);
+    await ba.belegautomatik({ zustand, hochladen: keinUpload, nurElemente: ['d-b00000f1'] });   // nicht lesbar → Vorschlag
+    expect((await vorgangDaten('v-b00000f1')).buchung.vorschlag).toBeDefined();
+    await db.query(`INSERT INTO expense_bookings (source_key, property_id, cost_category_id, vendor_name, invoice_number, invoice_date, service_period_start, service_period_end, amount_gross, umlagefaehig)
+                    VALUES ('hand-300020', (SELECT id FROM properties WHERE code = 'mg24'), (SELECT id FROM cost_categories WHERE code = 'heizung'), 'Koch', '300020', '2026-12-07', '2026-12-07', '2026-12-07', 1555.55, true)`);
+    const b = await ba.vorschlagBuchen(zustand, 'v-b00000f1', 'owner', { hochladen: keinUpload });
+    expect(b.ok).toBe(false);
+    expect((await db.query(`SELECT 1 FROM expense_bookings WHERE invoice_number = '300020'`)).rows).toHaveLength(1);
+  });
+
+  test('Tagesliste: automatische Abschlüsse aus dem Übergangsprotokoll, Owner-Abschlüsse und Abweisungen nicht', async () => {
+    await schreibe([vorgang('v-b00000f2', []), vorgang('v-b00000f3', []), vorgang('v-b00000f4', [])], []);
+    const vermerk = (v: string, akteur: string, modus = 'verbindlich') => db.query(
+      `INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten) VALUES ($1,'vermerk','system','uebergaenge','offen → erledigt',$2::jsonb)`,
+      [v, JSON.stringify({ von: 'offen', nach: 'erledigt', akteur, quelle: 'x', erlaubt: true, verstoesse: [], modus })]);
+    await vermerk('v-b00000f2', 'schlussregel');
+    await vermerk('v-b00000f3', 'owner');
+    await vermerk('v-b00000f4', 'zahlungsabgleich', 'abgewiesen');
+    const l = await ba.autoSchluesse(60);
+    expect(l.map((x) => x.vorgang).filter((x) => x.startsWith('v-b00000f'))).toEqual(['v-b00000f2']);
+    expect(l.find((x) => x.vorgang === 'v-b00000f2')).toMatchObject({ kurz: 'K-v-b00000f2', text: expect.stringMatching(/^schlussregel/) });
+  });
+  test('Automatischer Abschluss ab 10.000 € oder mit KI-Kostenart wird ein Vorschlag (anwenden)', async () => {
+    const za = await import('../zahlungsabgleich.js');
+    const zahlung = (betrag: number) => ({ betrag, datum: '2026-12-10', konto: 'x', gegenpartei: 'Koch', umsatz: 1 });
+    await schreibe([{ ...vorgang('v-b00000f5', []), zahlung: zahlung(12_000) }, { ...vorgang('v-b00000f6', []), zahlung: zahlung(800) },
+      { ...vorgang('v-b00000f7', []), zahlung: zahlung(800), buchung: { status: 'gebucht', text: 'x', zeit: 'x', ki: true } }], []);
+    const zeit = new Date().toISOString();
+    for (const k of ['v-b00000f5', 'v-b00000f6', 'v-b00000f7']) {
+      await za.anwenden(zustand, await vorgangDaten(k), { naechsterSchritt: 'Nichts mehr zu tun.', kurzfassung: 'bezahlt' }, true, 'Zahlung eingegangen', () => {}, zeit, 'schlussregel');
+    }
+    expect(await vorgangDaten('v-b00000f5')).toMatchObject({ status: 'offen', naechsterSchritt: expect.stringMatching(/^Abschluss vorgeschlagen \(Betrag ab 10\.000 €\)/) });
+    expect((await vorgangDaten('v-b00000f6')).status).toBe('erledigt');
+    expect(await vorgangDaten('v-b00000f7')).toMatchObject({ status: 'offen', naechsterSchritt: expect.stringMatching(/KI/) });
+    // Owner schließt immer selbst
+    await za.anwenden(zustand, await vorgangDaten('v-b00000f5'), { naechsterSchritt: 'Nichts mehr zu tun.', kurzfassung: 'bezahlt' }, true, 'Owner', () => {}, zeit, 'owner');
+    expect((await vorgangDaten('v-b00000f5')).status).toBe('erledigt');
+  });
+});

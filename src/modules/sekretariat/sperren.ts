@@ -88,3 +88,18 @@ export async function ladeObjektTraeger(q: (sql: string) => Promise<{ rows: Arra
     throw e;
   }
 }
+
+/** Grenze wie die Belegautomatik (AUTO_GRENZE): darüber schließt die Regel nicht selbst. */
+export const SCHLUSS_GRENZE = 10_000;
+
+/**
+ * Variante A (Umbau Stufe 7, Owner-Entscheidung 14.12.2026): Die Schlussregel schließt selbst nur, wenn der Betrag
+ * unter 10.000 € liegt und die Kostenart der Buchung aus einer Regel stammt (oder Sie den Vorschlag bestätigt haben).
+ * Ein Owner-Ereignis der letzten 24 h sperrt der Vorrang der Übergangstabelle (Abschluss wird dort zum Vorschlag).
+ * Rein: Grund für den Vorbehalt oder null.
+ */
+export function schlussVorbehalt(v: Pick<Vorgang, 'zahlung' | 'buchung'>): string | null {
+  if (v.zahlung && Math.abs(v.zahlung.betrag) >= SCHLUSS_GRENZE) return `Betrag ab ${SCHLUSS_GRENZE.toLocaleString('de-DE')} €`;
+  if (v.buchung?.ki && !v.buchung.bestaetigt) return 'Kostenart der Buchung von der KI';
+  return null;
+}
