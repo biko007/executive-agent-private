@@ -59,7 +59,9 @@ export function vorgangMandant(v: Pick<Vorgang, 'objekt' | 'mandant'>, objekte: 
   /* „abc-raum“ gehört zum Objekt „abc“: Kürzel vor dem ersten Bindestrich. */
   const owner = objekte.get(o) ?? objekte.get(o.split('-')[0]);
   if (!owner) return { traeger: 'unbekannt', objektVorgang: false };
-  const traeger: Traeger = owner === 'personal' ? 'personal' : owner === 'la_perla_gmbh' ? 'la_perla_gmbh' : 'unbekannt';
+  /* Seit 14.12.2026 gibt es mit GP9 (Büro Take-off GewerbePark 9, owner 'saengerheim') ein Objekt einer weiteren Gesellschaft. */
+  const traeger: Traeger = owner === 'personal' ? 'personal' : owner === 'la_perla_gmbh' ? 'la_perla_gmbh'
+    : owner === 'saengerheim' ? 'saengerheim' : owner === 'bikolino' ? 'bikolino' : 'unbekannt';
   return { traeger, objektVorgang: true };
 }
 

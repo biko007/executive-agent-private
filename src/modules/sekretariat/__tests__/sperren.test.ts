@@ -29,6 +29,11 @@ describe('(a) Mandant', () => {
     expect(kontoMandant('La Perla GmbH', 202).immobilienKonto).toBe(true);
     expect(kontoMandant('Jürgen Bickel', 107).immobilienKonto).toBe(false);
     expect(kontoMandant('Jürgen Bickel', null).immobilienKonto).toBe(false);
+    // Objekt einer Gesellschaft (GP9 = Sängerheim, Owner 14.12.2026): Träger aus dem Objekt, nicht „unbekannt“
+    const gp9 = vorgangMandant({ objekt: 'GP9' } as any, new Map([['gp9', 'saengerheim']]));
+    expect(gp9.traeger).toBe('saengerheim');
+    expect(mandantPasst(kontoMandant('Sängerheim Holding GmbH', 3), gp9)).toBe(true);
+    expect(mandantPasst(kontoMandant('Jürgen Bickel', 107), gp9)).toBe(false);
     expect(vorgangMandant({ objekt: 'N24', mandant: undefined }, objekte)).toEqual({ traeger: 'la_perla_gmbh', objektVorgang: true });
     expect(vorgangMandant({ objekt: 'abc-raum', mandant: undefined }, objekte)).toEqual({ traeger: 'personal', objektVorgang: true });
     expect(vorgangMandant({ objekt: null, mandant: 'FoTA' }, objekte).traeger).toBe('unbekannt');

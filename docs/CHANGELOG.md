@@ -8,6 +8,11 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 - Migration `sekretariat/003_schritt_zustaende.sql` (CHECK erweitert, Spalte `ruht_von`); `stelleSchritteSicher` weckt ruhende Schritte; `auftraegeAblaufen` (24 h); Tabellenzeile freigegeben → offen auch Terminüberwachung. Test `umbau-rot.test.ts`.
 
+## 14.12.2026 — Objekt GP9 (Büro Take-off GewerbePark 9, Sängerheim)
+
+- Owner am Terminal: „Objekt GP9 anlegen.“ Angelegt über `POST /api/assets/properties` (owner `saengerheim`, commercial, Fernwärme), Vertragsdaten 014/2024 in der Objektnotiz; bewusst kein `leases`-Eintrag (Sängerheim ist Mieterin, nicht Vermieterin).
+- `sperren.ts` `vorgangMandant`: Objekt-owner `saengerheim`/`bikolino` → gleichnamiger Träger statt „unbekannt“ (sonst nie ein Zahlungsvorschlag für GP9-Vorgänge).
+
 ## 14.12.2026 — Konten umbenannt, kein Verhalten mehr am Namen
 
 - Owner 19:32: alle Konten nach „Bank · Inhaber · Zweck · Endziffern“ (Liste je Konto vom Owner), …0109 und …0702 archiviert; Weg `renameAccount`/`archiveAccount` mit Audit.
