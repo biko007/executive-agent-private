@@ -18,6 +18,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { speichereKorrektur, wendeAn, type Korrektur } from '../src/modules/sekretariat/index.js';
 import { ladeStand, sichereStand } from '../src/modules/sekretariat/speicher.js';
+import { ergaenzeKorrekturStatus } from '../src/modules/sekretariat/uebergaenge.js';
 import { closePool } from '../src/shared/db/index.js';
 
 const ZUSTAND = path.join(os.homedir(), '.openclaw', 'workspace', 'artifacts', 'personal', 'sekretariat');
@@ -36,6 +37,11 @@ const fehlend: string[] = [];
 for (const k of roh.korrekturen) {
   const mitZeit = { ...k, zeit };
   if (!wendeAn(stand.vorgaenge, mitZeit, zeit)) fehlend.push(k.aenderung!.vorgang);
+  else if (k.aenderung?.status) {
+    /* Umbau Stufe 2: Status der Korrektur tabellenfest machen (wartet → mit Termin). */
+    const ziel = stand.vorgaenge.find((x) => x.kennung === k.aenderung!.vorgang || x.kurz === k.aenderung!.vorgang);
+    if (ziel) ergaenzeKorrekturStatus(ziel as any, k.aenderung.status, zeit);
+  }
   speichereKorrektur(ZUSTAND, mitZeit);
 }
 
@@ -46,6 +52,8 @@ for (const kennung of roh.nachbewerten ?? []) {
   delete stand.elemente[kennung];
   zurueck.push(kennung);
 }
-await sichereStand(ZUSTAND, stand, { akteur: 'korrektur', quelle: 'sekretariat-korrektur' });
+/* Umbau Stufe 2: Die Übergangstabelle gilt auch hier — ein Status ohne Ausgang (z. B. ruhend ohne Bedingung) wird
+   abgewiesen; die übrigen Felder der Korrektur gelten. `abgewiesen` nennt die betroffenen Vorgänge. */
+const ergebnis = await sichereStand(ZUSTAND, stand, { akteur: 'korrektur', quelle: 'sekretariat-korrektur' });
 await closePool();
-console.log(JSON.stringify({ korrekturen: roh.korrekturen.length, fehlend, nachbewerten: zurueck, sicherung: stempel }));
+console.log(JSON.stringify({ korrekturen: roh.korrekturen.length, fehlend, nachbewerten: zurueck, sicherung: stempel, abgewiesen: ergebnis.abgewiesen ?? [] }));

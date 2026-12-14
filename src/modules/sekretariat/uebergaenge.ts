@@ -138,6 +138,26 @@ interface Abfrage { query: (sql: string, params?: unknown[]) => Promise<{ rows: 
 export const PROTOKOLL_AKTEUR = 'uebergaenge';
 
 /**
+ * Korrektur (Schreiber 15) mit der Tabelle in Einklang bringen, bevor gespeichert wird: Begleitfelder eines verlassenen
+ * Zustands entfernen und „wartet“ ohne Termin einen Termin geben (künftige Frist, sonst 14 Tage) — statt einen Zustand
+ * ohne Ausgang zu schreiben (Befund v-155237c8, 14.12.2026). Steht hier und nicht in korrektur.ts, weil jene Datei
+ * zum KI-Stand gehört (regression.ts) und dies keine KI-Logik ist.
+ */
+export function ergaenzeKorrekturStatus(v: Record<string, any>, status: string | undefined, zeit: string): void {
+  if (!status) return;
+  if (status !== 'wartet') { delete v.warten; }
+  delete v.ruhen;   // Korrektur kennt kein „ruhend“ (nur offen/wartet/erledigt)
+  if (status === 'wartet' && !v.warten?.termin) {
+    const heute = zeit.slice(0, 10);
+    const plus14 = new Date(Date.parse(heute + 'T12:00:00Z') + 14 * 86400_000).toISOString().slice(0, 10);
+    const frist = typeof v.frist === 'string' && v.frist.slice(0, 10) > heute ? v.frist.slice(0, 10) : null;
+    const worauf = String(v.wartetAuf ?? '').trim() || 'Rückmeldung der Gegenseite';
+    v.warten = { worauf: worauf.slice(0, 500), termin: frist ?? plus14, seit: zeit, betrag: null, worte: [], quelle: 'cc' };
+    v.wartetAuf = v.warten.worauf;
+  }
+}
+
+/**
  * Welche Owner-Knöpfe sind beim aktuellen Status erlaubt? (Umbau Stufe 2, Schreiber 7/8: Das Dashboard zeigt einen
  * Statusknopf nur, wenn die Tabelle den Übergang für den Owner zulässt — eine Quelle für Knopf und Prüfung.)
  * Pflichtangaben (Termin, Bedingung) prüft das Formular; hier zählt nur die Tabellenzeile.
@@ -163,6 +183,7 @@ export const VERBINDLICH: string[] = [
   'ruhen.wecken',                // 13: Bedingung erfüllt / Wiedervorlage
   'akte.ereignis',               // 7: Owner/cc im Dashboard (erledigt, ruhend, wartet, aufwecken)
   'akte.freigeben',              // 8: Owner-Freigabe → freigegeben
+  'sekretariat-korrektur',       // 15: Korrekturskript (Owner/cc), Pflichtangaben gelten auch hier
 ];
 export function istVerbindlich(quelle: string): boolean {
   return VERBINDLICH.some((p) => quelle === p || quelle.startsWith(`${p}:`) || quelle.startsWith(`${p}.`));

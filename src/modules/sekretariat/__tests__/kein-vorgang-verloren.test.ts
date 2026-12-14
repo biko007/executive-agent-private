@@ -18,6 +18,7 @@
  */
 import { describe, expect, test, beforeAll, afterAll } from 'bun:test';
 import fs from 'node:fs';
+import { erlaubteOwnerAktionen } from '../uebergaenge.js';
 import os from 'node:os';
 import path from 'node:path';
 import pg from 'pg';
@@ -131,7 +132,12 @@ function knopfWiederOeffnen(): (v: any) => boolean {
   const s = fs.readFileSync(dashboardJs, 'utf-8');
   const m = s.match(/\$\{([^{}]+?) \? `<button[^`]*data-art="aufwecken"[^`]*>Wieder öffnen<\/button>`/);
   if (!m) throw new Error('Knopf „Wieder öffnen“ im Dashboard nicht gefunden');
-  return new Function('v', `return !!(${m[1]});`) as (v: any) => boolean;
+  /* Umbau Stufe 2: Der Knopf hängt zusätzlich an der Übergangstabelle (sekDarf + aktionen aus erlaubteOwnerAktionen) —
+     geprüft wird Dashboard und Tabelle zusammen, so wie der Owner den Knopf sieht. */
+  const a = s.indexOf('function sekDarf');
+  const sekDarf = new Function(s.slice(a, s.indexOf('\n}\n', a) + 2) + '\nreturn sekDarf;')();
+  const f = new Function('v', 'd', 'sekDarf', `return !!(${m[1]});`);
+  return (v: any) => f(v, { aktionen: erlaubteOwnerAktionen(v.status) }, sekDarf) as boolean;
 }
 const geschlossen = (status: string) => !['offen', 'freigegeben'].includes(status);  // offen/freigegeben sind offen, nichts zu öffnen
 

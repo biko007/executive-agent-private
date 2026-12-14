@@ -244,7 +244,8 @@ describe('Stufe 2 verbindlich: Schreiber 10–13', () => {
   test('warten.wecken, warten.lastschrift, ruhen.wecken, gesendet sind verbindlich', async () => {
     const { istVerbindlich } = await import('../uebergaenge.js');
     for (const q of ['gesendet', 'warten.wecken', 'warten.lastschrift', 'ruhen.wecken', 'lauf.nachholen', 'rueckmeldung.report-ok']) expect(istVerbindlich(q)).toBe(true);
-    expect(istVerbindlich('sekretariat-korrektur')).toBe(false);   // Schreiber 15 folgt als letzter
+    expect(istVerbindlich('sekretariat-korrektur')).toBe(true);
+    expect(istVerbindlich('test')).toBe(false);
   });
   test('ruhen.wecken unter Vorrang: bleibt ruhend, Merker gesetzt', async () => {
     await sp.schreibeAlles(db as any, { vorgaenge: [...(await sp.ladeStand(u.zustand)).vorgaenge,
@@ -279,5 +280,20 @@ describe('Stufe 2 verbindlich: Schreiber 7/8 (Dashboard)', () => {
     const d: any = await akte.detail('Privat-Erledigt-Owner');
     expect(d.aktionen.aufwecken).toBe(true);
     expect(d.aktionen.ruhend).toBe(false);
+  });
+});
+
+describe('Stufe 2 verbindlich: Schreiber 15 (Korrektur)', () => {
+  test('Korrektur auf wartet ohne Termin: Termin abgeleitet (Frist bzw. +14 Tage)', async () => {
+    const { wendeAn } = await import('../korrektur.js');
+    const { ergaenzeKorrekturStatus } = await import('../uebergaenge.js');
+    const vs: any[] = [{ kennung: 'v-k1', kurz: 'K1', status: 'offen', frist: '2026-12-01' }, { kennung: 'v-k2', kurz: 'K2', status: 'offen', frist: '2027-01-05' }];
+    wendeAn(vs, { aenderung: { vorgang: 'v-k1', status: 'wartet', wartetAuf: 'Rechnung Big-LinX' } } as any, '2026-12-14T17:00:00.000Z');
+    wendeAn(vs, { aenderung: { vorgang: 'v-k2', status: 'wartet' } } as any, '2026-12-14T17:00:00.000Z');
+    for (const v of vs) ergaenzeKorrekturStatus(v, 'wartet', '2026-12-14T17:00:00.000Z');
+    expect(vs[0].warten).toMatchObject({ worauf: 'Rechnung Big-LinX', termin: '2026-12-28' });
+    expect(vs[1].warten.termin).toBe('2027-01-05');
+    const { pruefeUebergang } = await import('../uebergaenge.js');
+    expect(pruefeUebergang({ von: 'offen', nach: 'wartet', akteur: 'korrektur', v: vs[0] }).erlaubt).toBe(true);
   });
 });
