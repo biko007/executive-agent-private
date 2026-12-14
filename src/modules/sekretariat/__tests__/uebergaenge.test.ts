@@ -297,3 +297,16 @@ describe('Stufe 2 verbindlich: Schreiber 15 (Korrektur)', () => {
     expect(pruefeUebergang({ von: 'offen', nach: 'wartet', akteur: 'korrektur', v: vs[0] }).erlaubt).toBe(true);
   });
 });
+
+describe('Stufe 3: Anzeigeregel', () => {
+  test('Schrittzustände statt Vorgangsstatus', () => {
+    expect(akte.anzeigeVon('offen', { art: 'freigabe', status: 'offen' })).toBe('Wartet auf Ihre Freigabe');
+    expect(akte.anzeigeVon('offen', { art: 'freigabe', status: 'pruefen' })).toBe('Ergebnis prüfen');
+    expect(akte.anzeigeVon('wartet', { art: 'freigabe', status: 'pruefen' }, true)).toBe('wartet');   // zeigt sich nach dem Wecken wieder
+    expect(akte.anzeigeVon('wartet', { art: 'freigabe', status: 'pruefen' }, false)).toBe('Ergebnis prüfen');
+    expect(akte.anzeigeVon('offen', { art: 'aufgabe', status: 'offen' })).toBe('Entwurf erstellt – bitte senden');
+    expect(akte.anzeigeVon('offen', { art: 'rueckfrage', status: 'offen' })).toBe('Was stattdessen?');
+    expect(akte.anzeigeVon('freigegeben', { art: 'freigabe', status: 'uebergeben' })).toBe('cc arbeitet');
+    expect(akte.anzeigeVon('offen', null)).toBe('offen');
+  });
+});

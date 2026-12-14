@@ -206,7 +206,7 @@ export function registerSekretariatHttpRoutes(api: any) {
         const dgm = pfad.match(new RegExp(`^/api/sekretariat/vorgaenge/${SCHLUESSEL}/delegieren$`));
         if (dgm) {
           const body = await leseKoerper(req);
-          json(res, 200, await delegieren(dgm[1], { an: body?.an ?? null, benachrichtigen: !!body?.benachrichtigen }, actor, u.zustand));
+          json(res, 200, await delegieren(dgm[1], { an: body?.an ?? null, benachrichtigen: !!body?.benachrichtigen, termin: typeof body?.termin === 'string' ? body.termin : null }, actor, u.zustand));
           return true;
         }
         /* Baustein 3 (Owner 13.12.2026): „Zahlung gefunden? ja/nein“ zum Beinahe-Treffer eines Vorgangs. */

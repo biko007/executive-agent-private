@@ -4,6 +4,12 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 14.12.2026 — Umbau Stufe 3a: Vorgang ↔ Schritt (ohne Migration)
+
+- Entwurf gefunden → Schritt erledigt, Vorgang offen mit Aufgabe „Entwurf senden“; Versand erledigt sie (`rueckmeldung.ts`, `gesendet.ts`, `stelleSchritteSicher`).
+- Ablehnen → Rückfrage „Was stattdessen?“ + Einzelprüfung; Delegieren → Nachfrage-Frist; Anzeigeregel `anzeigeVon` (Liste/Detail `anzeige`); Dashboard-Marken.
+- Schrittzustände „ruht“/„fehlgeschlagen“: Migration 003, rote Zone, gebündelt mit Stufe 4.
+
 ## 14.12.2026 — Umbau Stufe 2: Übergangstabelle verbindlich, Schreiber für Schreiber
 
 - **Freigabe:** Owner 14.12.2026 17:40 „1. wird programmiert und wir programmieren bis zum Ziel ohne Unterbrechung!“ (Stufen 2–7 ohne Zwischenhalt).

@@ -125,9 +125,21 @@ describe('Delegieren', () => {
     expect(alle.filterwerte.personen.find((p: any) => p.wert === 'thomas')?.anzahl).toBe(1);
   });
 
+  test('Umbau Stufe 3: Delegieren legt die Nachfrage als Frist an (Standard 7 Tage, eigener Termin geht vor)', async () => {
+    const r = await dg.delegieren('MG24-Rechnung-A', { an: 'doris', termin: '2099-01-15' }, 'dashboard:biko', zustand, stubs().d);
+    expect(r.delegiert?.termin).toBe('2099-01-15');
+    const { rows } = await db.query(`SELECT daten FROM sek_vorgaenge WHERE id = 'v-000000d1'`);
+    const offen = (rows[0].daten.fristen ?? []).filter((f: any) => f.quelle === 'delegation' && !f.erledigt);
+    expect(offen.map((f: any) => `${f.termin}|${f.was}`)).toEqual(['2099-01-15|Nachfragen bei Doris Hilsenbeck: erledigt?']);
+    expect(dg.delegationTermin(undefined, '2026-12-14T10:00:00Z')).toBe('2026-12-21');
+    expect(dg.delegationTermin('2026-12-01', '2026-12-14T10:00:00Z')).toBe('2026-12-21');
+  });
+
   test('Aufheben und unbekannte Person', async () => {
     const r = await dg.delegieren('MG24-Rechnung-A', { an: null }, 'dashboard:biko', zustand, stubs().d);
     expect(r.delegiert).toBeNull();
+    const { rows } = await db.query(`SELECT daten FROM sek_vorgaenge WHERE id = 'v-000000d1'`);
+    expect((rows[0].daten.fristen ?? []).filter((f: any) => f.quelle === 'delegation' && !f.erledigt)).toEqual([]);   // Nachfrage erledigt
     expect((await ereignisse('v-000000d1')).at(-1).text).toBe('Delegation an Doris Hilsenbeck aufgehoben');
     await expect(dg.delegieren('MG24-Rechnung-A', { an: 'fremder' }, 'dashboard:biko', zustand, stubs().d)).rejects.toThrow('Unbekannt');
   });

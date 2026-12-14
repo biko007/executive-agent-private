@@ -224,8 +224,9 @@ export async function eigeneAntworten(d: EigeneAntwortenDeps): Promise<{ gepruef
         const erl = await d.query(`UPDATE sek_schritte SET status = 'erloschen', updated_at = now()
                                      WHERE vorgang = $1 AND art = 'freigabe' AND status = 'offen' RETURNING id`, [z.vorgang]);
         /* Ein cc-Ergebnis „Entwurf prüfen und senden“ ist mit dem Versand erledigt. */
+        /* Umbau Stufe 3: auch die Owner-Aufgabe „Entwurf senden“ (rueckmeldung.ts) ist mit dem Versand erledigt. */
         const geprueft = await d.query(`UPDATE sek_schritte SET status = 'erledigt', updated_at = now()
-                                     WHERE vorgang = $1 AND status = 'pruefen' RETURNING id`, [z.vorgang]);
+                                     WHERE vorgang = $1 AND (status = 'pruefen' OR (art = 'aufgabe' AND status = 'offen' AND inhalt->>'typ' = 'senden')) RETURNING id`, [z.vorgang]);
         await d.query(`INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ($1,'statuswechsel','system','stundenlauf',$2,$3::jsonb,$4)`,
           [z.vorgang, `Eigene Mail erkannt (${z.postfach}, ${berlin(z.zeit)} Berlin) — ${v.wartetAuf}`
             + (erl.rows.length ? '; offene Freigabe erloschen' : '') + (geprueft.rows.length ? '; Ergebnis mit dem Versand erledigt' : ''),

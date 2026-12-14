@@ -165,15 +165,20 @@ describe('Freigabe', () => {
 });
 
 describe('Ablehnen, Anweisung, Erledigt, Wiedervorlage', () => {
-  test('Ablehnen nur mit Begründung; danach kein neuer Schritt, bis eine Anweisung kommt', async () => {
+  test('Ablehnen nur mit Begründung; danach keine neue Freigabe, aber die Rückfrage „Was stattdessen?“, bis eine Anweisung kommt', async () => {
     const id = await offenerSchritt('MG24-Termin-B');
     expect(await fehlerCode(akte.ablehnen('MG24-Termin-B', id, ' ', owner, u))).toBe('GRUND_FEHLT');
     await akte.ablehnen('MG24-Termin-B', id, 'Erst Rückruf abwarten', owner, u);
     await akte.stelleSchritteSicher();
     let d = await akte.detail('MG24-Termin-B');
-    expect(d!.schritte.filter((s: any) => s.status === 'offen').length).toBe(0);
+    /* Umbau Stufe 3 (Plan 2c): Ablehnen hinterlässt sofort einen Folgeschritt (Rückfrage an den Owner), keine Freigabe. */
+    expect(d!.schritte.filter((s: any) => s.status === 'offen').map((s: any) => s.art)).toEqual(['rueckfrage']);
+    expect(d!.vorgang.naechsterSchritt).toMatch(/^Vorschlag abgelehnt \(„Erst Rückruf abwarten“\)\. Was stattdessen\?/);
+    expect(d!.vorgang.einzelpruefung?.anlass).toBe('kommentar');   // neuer Vorschlag aus der Einzelprüfung
+    expect((await akte.liste({ ansicht: 'fuer-sie' })).vorgaenge.map((v) => v.kurz)).toContain('MG24-Termin-B');
     await akte.ereignis('MG24-Termin-B', { art: 'anweisung', text: 'Bitte kürzer und mit Terminvorschlag 15.12.' }, 'owner', u);
     d = await akte.detail('MG24-Termin-B');
+    expect(d!.schritte.filter((s: any) => s.art === 'rueckfrage').map((s: any) => s.status)).toEqual(['erledigt']);
     const neu = d!.schritte.find((s: any) => s.status === 'offen');
     expect(neu).toBeTruthy();
     const v = await akte.vorschau('MG24-Termin-B', neu.id, owner);
@@ -211,7 +216,7 @@ describe('Ablehnen, Anweisung, Erledigt, Wiedervorlage', () => {
 });
 
 describe('Rückmeldung aus dem cc-Report', () => {
-  test('Report mit Auftragsnummer → prüfen; Entwurf im Postfach → erledigt mit Nachweis', async () => {
+  test('Report mit Auftragsnummer → prüfen; Entwurf im Postfach → Schritt erledigt, Vorgang offen mit „Entwurf senden“', async () => {
     const { rueckmeldungen } = await import('../rueckmeldung.js');
     const d = await akte.detail('MG24-Termin-A');
     const auftrag = d!.zeitleiste.find((z: any) => z.art === 'uebergabe')!.auftragNr;
@@ -237,10 +242,15 @@ describe('Rückmeldung aus dem cc-Report', () => {
     entwurfDa = true;
     r = await rueckmeldungen({ specDir: spec, zustand: u.zustand, entwurfSuche: suche });
     expect(r).toEqual({ ergebnisse: 0, abgeschlossen: 1 });
+    /* Umbau Stufe 3 (Plan 2c, Owner-Freigabe 14.12.2026 17:40): Der Entwurf schließt nur den Schritt. Der Vorgang
+       bleibt offen mit der Owner-Aufgabe „Entwurf senden“ in „Für Sie“; keine neue Freigabe (kein zweiter Entwurf). */
     const e = await akte.detail('MG24-Termin-A');
-    expect(e!.vorgang.status).toBe('erledigt');
-    expect(e!.vorgang.verweis).toContain('Ihr Termin am 10.12.');
-    expect(e!.zeitleiste.some((z: any) => z.art === 'abschluss')).toBe(true);
+    expect(e!.vorgang.status).toBe('offen');
+    expect(e!.vorgang.naechsterSchritt).toMatch(/Entwurf „Ihr Termin am 10\.12\.“ liegt in .* – bitte prüfen und senden/);
+    expect(e!.schritte.map((x: any) => `${x.art}:${x.status}`)).toEqual(['freigabe:erledigt', 'aufgabe:offen']);
+    expect(e!.zeitleiste.some((z: any) => z.art === 'vermerk' && /Entwurf erstellt/.test(z.text))).toBe(true);
+    expect(await akte.stelleSchritteSicher()).toBe(0);
+    expect((await akte.liste({ ansicht: 'fuer-sie' })).vorgaenge.map((v) => v.kurz)).toContain('MG24-Termin-A');
     r = await rueckmeldungen({ specDir: spec, zustand: u.zustand, entwurfSuche: suche });   // wiederholbar, nichts doppelt
     expect(r).toEqual({ ergebnisse: 0, abgeschlossen: 0 });
   });
@@ -324,10 +334,12 @@ describe('Freigabe für Belege (Art a, Owner 09.12.2026, Starlink abc-raum)', ()
     await sp.aendereVorgang(u.zustand, 'v-0000000e', (x) => { x.vorschlag = 'a'; x.status = 'wartet'; });
     await akte.stelleSchritteSicher();
     const d = await akte.detail('MG24-Ruhend-E');
-    expect(d!.schritte.filter((s: any) => s.status === 'offen').length).toBe(0);
-    await sp.aendereVorgang(u.zustand, 'v-0000000e', (x) => { x.status = 'offen'; });   // Gegenprobe: offen → Schritt
+    /* Seit Stufe 3 hinterlässt das Ablehnen im Testaufbau eine Rückfrage; hier zählen nur Freigaben. */
+    const freigaben = (x: any) => x!.schritte.filter((s: any) => s.status === 'offen' && s.art === 'freigabe').length;
+    expect(freigaben(d)).toBe(0);
+    await sp.aendereVorgang(u.zustand, 'v-0000000e', (x) => { x.status = 'offen'; x.naechsterSchritt = 'Beleg ablegen und buchen'; });   // Gegenprobe: offen + neuer Schritt → Freigabe
     await akte.stelleSchritteSicher();
-    expect((await akte.detail('MG24-Ruhend-E'))!.schritte.filter((s: any) => s.status === 'offen').length).toBe(1);
+    expect(freigaben(await akte.detail('MG24-Ruhend-E'))).toBe(1);
   });
 });
 

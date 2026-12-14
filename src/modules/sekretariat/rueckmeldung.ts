@@ -23,6 +23,7 @@ import { schreibeAbbild } from './speicher.js';
 import { ENTWURF_ARTEN } from './auftrag.js';
 import type { Vorgang } from './lauf.js';
 import { pruefeVorSchreiben } from './uebergaenge.js';
+import { canonicalHash } from '../../util/canonical.js';
 import { setzeWarten, wartenBedingung, wartenTermin, type WartenBedingung } from './warten.js';
 
 /** `owner_aufgabe: nein` + `wartet_auf:` → Text, sonst null. Fehlt `owner_aufgabe`, gilt „ja“ (bisheriges Verhalten). */
@@ -217,26 +218,28 @@ export async function rueckmeldungen(o: RueckmeldungOptionen): Promise<{ ergebni
         await c.query('BEGIN');
         const upd = await c.query(`UPDATE sek_schritte SET status = 'erledigt', updated_at = now() WHERE id = $1 AND status = 'pruefen'`, [p.schritt]);
         if (upd.rowCount === 1) {
+          /* Umbau Stufe 3 (Plan 2c): Ein Entwurf schließt nur den Schritt „Entwurf erstellen“, nicht den Vorgang.
+             Der Vorgang bleibt offen mit der Owner-Aufgabe „Entwurf senden“ (Schritt art 'aufgabe', typ 'senden');
+             der Versand selbst (gesendet.ts) erledigt sie und setzt „wartet auf Antwort“ mit Termin. Bis 14.12.2026
+             schloss der gefundene Entwurf den Vorgang — die gesendete Antwort aber setzte „wartet“: angeglichen. */
           const { rows } = await c.query('SELECT daten FROM sek_vorgaenge WHERE id = $1 FOR UPDATE', [p.vorgang]);
           const v: Vorgang = rows[0].daten;
-          const vorAbschluss = v.status;
-          v.status = 'erledigt';
-          v.verweis = verweis;
+          v.naechsterSchritt = `Entwurf „${k.betreff}“ liegt in ${postfach} – bitte prüfen und senden.`;
           v.aktualisiert = zeit;
-          if (vorAbschluss !== 'erledigt' && !(await statusDurchReport(c as any, p.vorgang, v, vorAbschluss, 'rueckmeldung.entwurf', zeit, p.schritt))) {
-            await c.query('COMMIT');
-            continue;
-          }
+          await c.query(`UPDATE sek_vorgaenge SET daten = $2::jsonb, updated_at = now() WHERE id = $1`, [p.vorgang, JSON.stringify(v)]);
+          const aufgabe = { typ: 'senden', betreff: k.betreff, postfach, mailId: treffer.id, report: k.datei ?? null, naechsterSchritt: v.naechsterSchritt };
+          await c.query(`INSERT INTO sek_schritte (vorgang, art, inhalt, inhalt_hash) VALUES ($1, 'aufgabe', $2::jsonb, $3)`,
+            [p.vorgang, JSON.stringify(aufgabe), canonicalHash(aufgabe)]);
           await c.query(
-            `INSERT INTO sek_ereignisse (vorgang, schritt, art, kanal, akteur, text, daten, zeit) VALUES ($1,$2,'abschluss','system','sekretariat',$3,$4::jsonb,$5)`,
-            [p.vorgang, p.schritt, verweis, JSON.stringify({ postfach, betreff: k.betreff, mailId: treffer.id, erstellt: treffer.erstellt ?? null, report: k.datei }), zeit]);
+            `INSERT INTO sek_ereignisse (vorgang, schritt, art, kanal, akteur, text, daten, zeit) VALUES ($1,$2,'vermerk','system','sekretariat',$3,$4::jsonb,$5)`,
+            [p.vorgang, p.schritt, `Entwurf erstellt: ${verweis} – wartet auf Ihren Versand`, JSON.stringify({ postfach, betreff: k.betreff, mailId: treffer.id, erstellt: treffer.erstellt ?? null, report: k.datei }), zeit]);
           abgeschlossen++;
         }
         await c.query('COMMIT');
       } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
-      await auditLog({ actor: 'system', module: 'sekretariat', action: 'vorgang.abschluss', entityType: 'vorgang', entityId: p.vorgang,
+      await auditLog({ actor: 'system', module: 'sekretariat', action: 'vorgang.entwurf-erstellt', entityType: 'vorgang', entityId: p.vorgang,
         after: { schritt: p.schritt, postfach, report: k.datei }, source: 'rueckmeldung' });
-      log(`[sekretariat] ${p.vorgang} abgeschlossen: ${verweis}`);
+      log(`[sekretariat] ${p.vorgang} Entwurf erstellt, wartet auf Versand: ${verweis}`);
     }
   }
   // 3. Ausführungsschritte (Art a/b/d, Owner 09.12.2026): kein Entwurf zu suchen — Report mit status ok schließt ab.

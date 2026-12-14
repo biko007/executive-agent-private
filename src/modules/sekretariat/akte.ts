@@ -102,6 +102,12 @@ export async function stelleSchritteSicher(): Promise<number> {
         AND (v.status = 'offen' OR v.vorschlag IN ('c','e'))   -- a/b/d: „wartet“ (z. B. auf Lastschrift) ist nichts freizugeben
         AND NOT (v.status = 'wartet' AND v.daten ? 'eigeneAntwort')   -- Owner hat selbst geantwortet (gesendet.ts)
         AND NOT (v.status = 'wartet' AND v.daten ? 'warten')          -- wartet mit Termin (warten.ts): nichts freizugeben
+        /* Umbau Stufe 3: Eine offene Owner-Aufgabe („Entwurf senden“) ist der nächste Schritt — keine neue Freigabe,
+           sonst gäbe der Owner einen zweiten Entwurf frei. */
+        AND NOT EXISTS (SELECT 1 FROM sek_schritte s WHERE s.vorgang = v.id AND s.art = 'aufgabe' AND s.status = 'offen')
+        /* Nach Ablehnen: Die Rückfrage „Was stattdessen?“ ist selbst nichts zum Freigeben — erst ein neuer Schritt. */
+        AND NOT (coalesce(v.daten->>'naechsterSchritt', '') LIKE 'Vorschlag abgelehnt („%'
+                 AND EXISTS (SELECT 1 FROM sek_schritte s WHERE s.vorgang = v.id AND s.art = 'rueckfrage' AND s.status = 'offen'))
         AND NOT EXISTS (SELECT 1 FROM sek_schritte s WHERE s.vorgang = v.id AND s.art = 'freigabe'
                           AND (s.status IN ('offen','uebergeben')
                                OR (s.status = 'abgelehnt' AND s.updated_at >= v.updated_at)))
@@ -113,6 +119,8 @@ export async function stelleSchritteSicher(): Promise<number> {
     const inhalt = freigabeInhalt(r.daten);
     await query(`INSERT INTO sek_schritte (vorgang, art, inhalt, inhalt_hash) VALUES ($1, 'freigabe', $2::jsonb, $3)`,
       [r.id, JSON.stringify(inhalt), canonicalHash(inhalt)]);
+    /* Umbau Stufe 3: Ein neuer Vorschlag beantwortet die offene Rückfrage „Was stattdessen?“ (nach Ablehnen). */
+    await query(`UPDATE sek_schritte SET status = 'erledigt', updated_at = now() WHERE vorgang = $1 AND art = 'rueckfrage' AND status = 'offen'`, [r.id]);
   }
   return rows.length;
 }
@@ -147,6 +155,27 @@ export interface ListenZeile {
   warten: { worauf: string; termin: string } | null;
   /** Stufe 2: welche Statusknöpfe die Übergangstabelle dem Owner hier erlaubt (Dashboard zeigt nur diese). */
   aktionen: ReturnType<typeof erlaubteOwnerAktionen>;
+  /** Stufe 3: Anzeigezustand aus Vorgang und Schritt (anzeigeVon). */
+  anzeige: string;
+}
+
+/**
+ * Anzeigeregel (Umbau Stufe 3, Plan 2c): „Wartet auf Ihre Freigabe“, „Ergebnis prüfen“, „Entwurf erstellt“ sind
+ * Schrittzustände, keine Vorgangsstatus. Eine feste Regel leitet die Anzeige aus Vorgang und offenem Schritt ab —
+ * Liste, Detail und Dashboard zeigen dasselbe.
+ */
+export function anzeigeVon(status: string, schritt: { art: string; status: string } | null, mitTermin = false): string {
+  if (status === 'erledigt') return 'erledigt';
+  if (status === 'abgelegt') return 'abgelegt';
+  if (status === 'ruhend') return 'ruht';
+  if (status === 'wartet' && mitTermin) return 'wartet';
+  if (schritt?.status === 'pruefen') return 'Ergebnis prüfen';
+  if (status === 'freigegeben' || schritt?.status === 'uebergeben') return 'cc arbeitet';
+  if (schritt?.status === 'offen' && schritt.art === 'aufgabe') return 'Entwurf erstellt – bitte senden';
+  if (schritt?.status === 'offen' && schritt.art === 'rueckfrage') return 'Was stattdessen?';
+  if (schritt?.status === 'offen') return 'Wartet auf Ihre Freigabe';
+  if (status === 'wartet') return 'wartet (ohne Termin)';
+  return 'offen';
 }
 
 /** In welche Ansicht gehört ein Vorgang? (Eine Zuordnung, damit Zähler und Listen übereinstimmen.) */
@@ -206,6 +235,7 @@ export async function liste(f: ListenFilter = {}, jetzt = new Date()) {
     ansicht: ansichtVon(v.status, v.vorschlag, schritt?.status ?? null, !!v.warten),
     warten: v.status === 'wartet' && v.warten ? { worauf: v.warten.worauf, termin: v.warten.termin } : null,
     aktionen: erlaubteOwnerAktionen(v.status),
+    anzeige: anzeigeVon(v.status, schritt ?? null, !!v.warten),
     erstellt: v.erstellt,
     delegiert: (v as any).delegiert ? (({ an, name, seit, benachrichtigt }: Delegation) => ({ an, name, seit, benachrichtigt }))((v as any).delegiert) : null,
     bezuege: bezuegeVon.get(v.kennung) ?? [],
@@ -308,6 +338,8 @@ export async function detail(schluessel: string) {
     vorgang: { ...v, vorschlagText: VORSCHLAG_TEXT[v.vorschlag] ?? v.vorschlag, stand: f.updatedAt },
     /* Stufe 2: Statusknöpfe aus der Übergangstabelle (eine Quelle für Knopf und Prüfung). */
     aktionen: erlaubteOwnerAktionen(v.status),
+    /* Stufe 3: Anzeigezustand (jüngster offener/übergebener/zu prüfender Schritt, wie in der Liste). */
+    anzeige: anzeigeVon(v.status, [...sch.rows].reverse().find((x: any) => ['offen', 'uebergeben', 'pruefen'].includes(x.status)) ?? null, !!v.warten),
     /* Owner 11.12.2026: wo steht die Frist, wann wird erinnert, was passiert danach (fristinfo.ts). */
     fristInfo: vorgangFristInfo(v as any, new Date().toISOString().slice(0, 10)),
     schreiben: schreiben ? { kennung: schreiben.kennung, typ: schreiben.typ, quelle: schreiben.quelle, titel: schreiben.titel, von: schreiben.von, datum: schreiben.datum } : null,
@@ -419,6 +451,8 @@ export async function ereignis(schluessel: string, e: EreignisEingabe, akteur: s
         await c.query(`INSERT INTO sek_schritte (vorgang, art, inhalt, inhalt_hash) VALUES ($1, 'freigabe', $2::jsonb, $3)`,
           [v.kennung, JSON.stringify(inhalt), canonicalHash(inhalt)]);
       }
+      /* Umbau Stufe 3: Die Anweisung beantwortet eine offene Rückfrage „Was stattdessen?“. */
+      await c.query(`UPDATE sek_schritte SET status = 'erledigt', updated_at = now() WHERE vorgang = $1 AND art = 'rueckfrage' AND status = 'offen'`, [v.kennung]);
     }
     await c.query('COMMIT');
     nachher = v;
@@ -659,15 +693,29 @@ export async function ablehnen(schluessel: string, schrittId: number, grund: str
     const schritt = await ladeSchritt(c, kennung, schrittId, true);
     if (!schritt || schritt.status !== 'offen') throw new AkteFehler(409, 'SCHRITT_NICHT_OFFEN', `Schritt ist ${schritt?.status ?? 'unbekannt'}`);
     await c.query(`UPDATE sek_schritte SET status = 'abgelehnt', updated_at = now() WHERE id = $1`, [schrittId]);
+    const zeit = (u.jetzt ?? new Date()).toISOString();
     await c.query(
       `INSERT INTO sek_ereignisse (vorgang, schritt, art, kanal, akteur, text, zeit) VALUES ($1,$2,'ablehnung','dashboard',$3,$4,$5)`,
-      [kennung, schrittId, s.actor, text, (u.jetzt ?? new Date()).toISOString()]);
+      [kennung, schrittId, s.actor, text, zeit]);
+    /* Umbau Stufe 3 (Plan 2c): Ablehnen hinterlässt keinen Vorgang ohne nächsten Schritt mehr. Sofort ein Folgeschritt
+       „Was stattdessen?“ (Rückfrage an den Owner, bleibt in „Für Sie“), und die Begründung geht wie ein Owner-Kommentar
+       in die Einzelprüfung: Deren neuer Vorschlag wird freigebbar und erledigt die Rückfrage (stelleSchritteSicher). */
+    const { rows: vr } = await c.query('SELECT daten FROM sek_vorgaenge WHERE id = $1 FOR UPDATE', [kennung]);
+    const v: Vorgang = vr[0].daten;
+    const frage = { typ: 'stattdessen', abgelehnt: schrittId, grund: text, vorher: v.naechsterSchritt };
+    await c.query(`INSERT INTO sek_schritte (vorgang, art, inhalt, inhalt_hash) VALUES ($1, 'rueckfrage', $2::jsonb, $3)`,
+      [kennung, JSON.stringify(frage), canonicalHash(frage)]);
+    v.naechsterSchritt = `Vorschlag abgelehnt („${text.slice(0, 160)}“). Was stattdessen? – Anweisung geben, neuen Vorschlag abwarten oder „Erledigt“.`;
+    kommentarMerker(v, `Owner hat den Vorschlag abgelehnt: ${text}`, zeit);
+    v.aktualisiert = zeit;
+    await c.query(`UPDATE sek_vorgaenge SET daten = $2::jsonb, updated_at = now() WHERE id = $1`, [kennung, JSON.stringify(v)]);
     await c.query('COMMIT');
   } catch (err) {
     await c.query('ROLLBACK').catch(() => {});
     throw err;
   } finally { c.release(); }
   await auditLog({ actor: s.actor, module: 'sekretariat', action: 'vorgang.ablehnung', entityType: 'vorgang', entityId: kennung,
-    after: { schritt: schrittId }, source: 'dashboard' });
+    after: { schritt: schrittId, folgeschritt: 'rueckfrage' }, source: 'dashboard' });
+  await anstossen(s.actor).catch(() => {});   // neuer Vorschlag aus der Einzelprüfung (wie beim Owner-Kommentar)
   return { ok: true };
 }

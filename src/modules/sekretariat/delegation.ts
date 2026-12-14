@@ -41,6 +41,15 @@ export interface Delegation {
   /** Betreff des Entwurfs (nur mit Benachrichtigung) — daran erkennt der Owner ihn im Postfach. */
   entwurf?: string;
   akteur: string;
+  /** Umbau Stufe 3 (Plan 2c): Nachfragetermin. An diesem Tag steht „Nachfragen bei …“ als Frist im Briefing. */
+  termin?: string;
+}
+
+/** Nachfragetermin: gültiges Datum nach heute, sonst 7 Tage. */
+export function delegationTermin(eingabe: string | undefined | null, zeit: string): string {
+  const heute = zeit.slice(0, 10);
+  if (eingabe && /^\d{4}-\d{2}-\d{2}$/.test(eingabe) && eingabe > heute) return eingabe;
+  return new Date(Date.parse(heute + 'T12:00:00Z') + 7 * 86400_000).toISOString().slice(0, 10);
 }
 
 export class DelegationFehler extends Error {
@@ -116,7 +125,7 @@ const standardSchreiben = async (elemente: ElementStand[]) => {
  * Delegieren (an = Person) oder Delegation aufheben (an = null).
  * Gibt die neue Delegation zurück; mit Benachrichtigung auch den Betreff des Entwurfs.
  */
-export async function delegieren(schluessel: string, eingabe: { an: string | null; benachrichtigen?: boolean },
+export async function delegieren(schluessel: string, eingabe: { an: string | null; benachrichtigen?: boolean; termin?: string | null },
   akteur: string, zustand: string, d: DelegationAbhaengigkeiten = {}): Promise<{ ok: true; delegiert: Delegation | null; hinweis?: string }> {
   const an = eingabe.an ? String(eingabe.an).toLowerCase() : null;
   if (an && !DELEGATION_SCHLUESSEL.includes(an as DelegationPerson)) throw new DelegationFehler(400, 'PERSON_UNBEKANNT', `Unbekannt: ${an}`);
@@ -129,7 +138,7 @@ export async function delegieren(schluessel: string, eingabe: { an: string | nul
   let hinweis: string | undefined;
   if (an) {
     const p = DELEGATION_PERSONEN[an as DelegationPerson];
-    neu = { an: an as DelegationPerson, name: p.name, seit: zeit, benachrichtigt: !!eingabe.benachrichtigen, akteur };
+    neu = { an: an as DelegationPerson, name: p.name, seit: zeit, benachrichtigt: !!eingabe.benachrichtigen, akteur, termin: delegationTermin(eingabe.termin, zeit) };
     if (eingabe.benachrichtigen) {
       const { rows: el } = await query<{ daten: ElementStand }>('SELECT daten FROM sek_elemente WHERE id = ANY($1::text[])', [v0.elemente ?? []]);
       let schreiben: Awaited<ReturnType<NonNullable<DelegationAbhaengigkeiten['schreiben']>>> = null;
@@ -152,9 +161,17 @@ export async function delegieren(schluessel: string, eingabe: { an: string | nul
     const v: Vorgang & { delegiert?: Delegation } = r[0].daten;
     const vorher = v.delegiert ?? null;
     if (neu) v.delegiert = neu; else delete v.delegiert;
+    /* Umbau Stufe 3: Delegieren mit Folgeschritt. Der Nachfragetermin wird eine eigene Frist (Briefing „Jetzt handeln“,
+       Terminüberwachung); eine frühere Nachfrage-Frist dieses Vorgangs ist damit erledigt — auch beim Aufheben. */
+    const fristen = (Array.isArray(v.fristen) ? v.fristen : []) as any[];
+    for (const f of fristen) if (f && f.quelle === 'delegation' && !f.erledigt) f.erledigt = zeit;
+    if (neu?.termin) fristen.push({ termin: neu.termin, was: `Nachfragen bei ${neu.name}: erledigt?`, angelegt: zeit, quelle: 'delegation' });
+    v.fristen = fristen as any;
+    const kuenftig = fristen.filter((f) => f && !f.erledigt && f.termin >= zeit.slice(0, 10)).map((f) => String(f.termin).slice(0, 10));
+    if (neu?.termin && (!v.frist || v.frist < zeit.slice(0, 10) || neu.termin < v.frist)) v.frist = [...kuenftig].sort()[0] ?? v.frist;
     await c.query('UPDATE sek_vorgaenge SET daten = $2::jsonb, updated_at = now() WHERE id = $1', [v.kennung, JSON.stringify(v)]);
     const text = neu
-      ? `Delegiert an ${neu.name} — ${neu.benachrichtigt ? `mit Benachrichtigung (Entwurf „${neu.entwurf}“ bei Hans Dampf, noch nicht gesendet)` : 'ohne Benachrichtigung'}`
+      ? `Delegiert an ${neu.name}, Nachfrage ${neu.termin} — ${neu.benachrichtigt ? `mit Benachrichtigung (Entwurf „${neu.entwurf}“ bei Hans Dampf, noch nicht gesendet)` : 'ohne Benachrichtigung'}`
       : `Delegation${vorher ? ` an ${vorher.name}` : ''} aufgehoben`;
     await c.query(`INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ($1,'entscheidung','dashboard',$2,$3,$4::jsonb,$5)`,
       [v.kennung, akteur, text, JSON.stringify({ delegation: neu, vorher }), zeit]);
