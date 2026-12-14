@@ -219,17 +219,18 @@ Postfächer (M365 juergen.bickel@, data@, hans.dampf@, **rechnung@** seit 29.11.
 - **Gate:** `uebergaenge-gate.test.ts` — kein direktes `UPDATE sek_vorgaenge SET status` ohne Beobachtung, jeder Speicheraufruf nennt seinen Akteur, und das Schaubild unten ist das aus der Tabelle erzeugte (`--schaubild`).
 - **Stufe 2 (nach der Beobachtungswoche):** Die Prüfung wird Schreiber für Schreiber verbindlich; Knöpfe erscheinen nur bei erlaubtem Übergang. Bewusst nicht in der Tabelle, weil der Code es heute anders macht und die Beobachtung es zählen soll: neue Post öffnet einen laufenden Auftrag (Ziel: Auftrag läuft weiter), Abschluss durch die Aktenprüfung (Ziel: sie prüft nur), „wartet“ nach eigener gesendeter Antwort ohne Termin.
 
-**Owner-Entscheidungen zum Umbau (14.12.2026 11:50, wörtlich: „Kalendereinträge dürfen vorgang schließen, Variante A für Belegautomatik (vorläufig) …“):**
+**Owner-Entscheidungen zum Umbau (14.12.2026 11:50 und 12:11, wörtlich 11:50: „Kalendereinträge dürfen vorgang schließen, Variante A für Belegautomatik (vorläufig) …“):**
 - **Kalendertermin schließt Vorgang:** bestätigt, die Tabellenzeile mit Akteur `kalender` bleibt erlaubt.
 - **Belegautomatik: Variante A (vorläufig)** — sie bucht weiter selbst, künftig nur unter den harten Bedingungen aus Umbauplan Abschnitt 6 (Betrag maschinell belegt, Mandant aus Stammdaten, Kostenart aus Regel, Betrag < 10.000 €, kein Owner-Ereignis in 24 h, Tagesliste mit „Rückgängig“). Umsetzung ist Stufe 7 und noch **nicht freigegeben**; bis dahin bucht sie wie bisher.
-- **Schlussregel: offen** (keine Entscheidung) — läuft unverändert.
-- **cc setzt Status über Kanal „agent“: offen** — der Zwischenbericht vor Stufe 2 weist Anzahl und Beispiele gesondert aus.
+- **Schlussregel: Variante A (vorläufig, Test)** — Owner 14.12.2026 12:11 (wörtlich: „bei der Schlussregel bin ich mir unsicher was es bedeutet, aber wir nehmen auch hier mal vorläufig A und testen damit“). Gleiche harten Bedingungen wie bei der Belegautomatik; Umsetzung Stufe 7, **nicht freigegeben**, bis dahin unverändert.
+- **cc setzt Status über Kanal „agent“: erlaubt** — Owner 14.12.2026 12:11 („Cc darf über agent selbst status setzen“). Tabellenzeilen mit Akteur `cc`, kein Regelverstoß.
+- **Test von Variante A:** `scripts/uebergaenge-bericht.ts` zeigt je eine Zeile für Belegautomatik (Buchungen `auto-sek:…`) und Schlussregel (Abschlüsse „nach fester Regel“) seit Teststart 14.12.2026 — Anzahl, Beispiele, Fehlgriffe (zurückgenommen bzw. vom Owner wieder geöffnet).
 
 **Abweichungen Handbuch ↔ Code, richtiggestellt am 14.12.2026 (Umbauplan Abschnitt 4):**
 - **„Ergebnis prüfen“ ist kein Vorgangsstatus**, sondern der Schrittzustand `pruefen` (`sek_schritte`); der Vorgang steht dabei auf „offen“ oder „wartet“.
 - **„Altbestand > 30 Tage → ruhend“ gibt es im Betrieb nicht.** Es lief einmal bei der Übernahme in die Datenbank (`scripts/migrate-sekretariat-json.ts`, 03.12.2026). Daher stammen die ruhenden Vorgänge ohne Bedingung; die Tabelle zählt sie als „kein Ausgang“.
 - **Kalendertermin schließt:** Steht der verlangte Termin im Kalender (`rueckkanaele.ts` `termineAbgleichen`), schließt `anwenden` den Vorgang, wenn sonst nichts offen ist. Tabellenzeile: Akteur `kalender` darf offen/freigegeben/wartet → erledigt.
-- **cc setzt Status auch direkt:** über `akte.ts` `ereignis` mit Kanal „agent“ (Akteur cc), z. B. „erledigt“ oder „wartet“. Tabellenzeilen mit Akteur `cc`.
+- **cc setzt Status auch direkt:** über `akte.ts` `ereignis` mit Kanal „agent“ (Akteur cc), z. B. „erledigt“ oder „wartet“. Tabellenzeilen mit Akteur `cc` (vom Owner am 14.12.2026 bestätigt).
 - **Zahlungsabgleich weckt auch „wartet“ ohne Termin**, wenn `wartetAuf` ein Zahlungswort enthält oder leer ist (Altregel `ZAHLUNG_WORT` in `anwenden`). Tabellenzeile wartet → offen (Akteur `zahlungsabgleich`); „wartet ohne Termin“ selbst ist ein Verstoß (kein Ausgang).
 - **Abschluss durch die Aktenprüfung:** siehe deren Absatz oben; keine Tabellenzeile.
 - **Entwurf im Postfach schließt den Vorgang, eigene gesendete Antwort setzt „wartet“:** uneinheitlich. Der Abschluss läuft als Akteur cc (erlaubt); das Warten nach eigener Antwort hat keinen Termin und zählt deshalb als Verstoß. Angleichung ist Stufe 3.
