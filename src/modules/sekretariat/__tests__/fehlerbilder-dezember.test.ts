@@ -50,10 +50,10 @@ describe('Fehlerbilder Dezember 2026', () => {
     const v: any = { kennung: 'v-1e1a727f', kurz: 'Privat-Getraenkerechnung-ZischFrisch', titel: 'Getränkerechnung Zisch Frisch', objekt: 'privat',
       naechsterSchritt: 'Lastschrift abwarten.', erstellt: '2026-12-01T00:00:00Z' };
     const m = merkmaleVon(v, [{ vorgang: v.kennung, datum: '2026-12-01', von: 'Zisch Frisch', betraege: [{ betrag: 100.7 }] }], objekte);
-    const umsatz = (id: number, betrag: number, gegenueber: string, inhaber: string, konto: string) =>
-      ({ id, datum: '2026-12-11', betrag, gegenueber, ibanEnde: '', text: 'Lastschrift', konto, mandant: kontoMandant(inhaber, konto) });
-    const miet = umsatz(1, -100.7, 'Zisch Frisch Getränke', 'Jürgen Bickel', 'Immobilien Bickel — Mietkonto');
-    const milkau = umsatz(2, -143.42, 'Milkau Frischemaerkte KG', 'Jürgen Bickel', 'Volksbank — VR-Giro M (…0028)');
+    const umsatz = (id: number, betrag: number, gegenueber: string, inhaber: string, konto: string, kontoId: number) =>
+      ({ id, datum: '2026-12-11', betrag, gegenueber, ibanEnde: '', text: 'Lastschrift', konto, kontoId, mandant: kontoMandant(inhaber, kontoId) });
+    const miet = umsatz(1, -100.7, 'Zisch Frisch Getränke', 'Jürgen Bickel', 'KSK · JB · Miete & Privat · 9268', 7);
+    const milkau = umsatz(2, -143.42, 'Milkau Frischemaerkte KG', 'Jürgen Bickel', 'VOBA · JB · Operativ Privat · 0028', 107);
     expect(findeZahlung(m, [miet, milkau], new Set(), '2026-12-14')).toBeNull();
     expect(beinaheTreffer(m, [miet, milkau], new Set(), '2026-12-14')).toBeNull();
   });

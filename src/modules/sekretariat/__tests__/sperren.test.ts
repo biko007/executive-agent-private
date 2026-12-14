@@ -11,9 +11,9 @@ import { bedingungErfuellt, ruhenBedingung } from '../ruhen.js';
 import { geschaeftsfakten } from '../fakten.js';
 
 const objekte = new Map([['mg24', 'personal'], ['n24', 'la_perla_gmbh'], ['abc', 'personal']]);
-const GIRO = kontoMandant('Jürgen Bickel', 'Volksbank — VR-Giro M (…0028)');
-const MIET = kontoMandant('Jürgen Bickel', 'Immobilien Bickel — Mietkonto');
-const LAPERLA = kontoMandant('La Perla GmbH', 'La Perla GmbH — Geschäftsgiro');
+const GIRO = kontoMandant('Jürgen Bickel', 107);       // VOBA …0028
+const MIET = kontoMandant('Jürgen Bickel', 7);          // KSK …9268, ohne Eintrag als gemischt
+const LAPERLA = kontoMandant('La Perla GmbH', 4);
 const u = (id: number, datum: string, betrag: number, gegenueber: string, text = '', mandant = GIRO, konto = 'Giro'): Umsatz =>
   ({ id, datum, betrag, gegenueber, ibanEnde: '', text, konto, mandant });
 const m = (teil: Partial<Merkmale>): Merkmale => ({ kennung: 'v-1', betraege: new Map(), richtung: 'aus', worte: [], ibanEnden: [], ...teil });
@@ -21,9 +21,14 @@ const HEUTE = '2026-12-14';
 
 describe('(a) Mandant', () => {
   test('Kontoinhaber und Stammdaten', () => {
-    expect(kontoMandant(null, 'Revolut Giro').traeger).toBe('personal');
-    expect(kontoMandant('Sängerheim Holding GmbH', 'x').traeger).toBe('saengerheim');
-    expect(kontoMandant('Fremde AG', 'x').traeger).toBe('unbekannt');
+    expect(kontoMandant(null, 534).traeger).toBe('personal');
+    expect(kontoMandant('Sängerheim Holding GmbH', 3).traeger).toBe('saengerheim');
+    expect(kontoMandant('Fremde AG', 99).traeger).toBe('unbekannt');
+    // Immobilienkonto nach ID, nie nach Name (Owner 14.12.2026: Konten umbenannt)
+    expect(kontoMandant('Jürgen Bickel', 6).immobilienKonto).toBe(true);
+    expect(kontoMandant('La Perla GmbH', 202).immobilienKonto).toBe(true);
+    expect(kontoMandant('Jürgen Bickel', 107).immobilienKonto).toBe(false);
+    expect(kontoMandant('Jürgen Bickel', null).immobilienKonto).toBe(false);
     expect(vorgangMandant({ objekt: 'N24', mandant: undefined }, objekte)).toEqual({ traeger: 'la_perla_gmbh', objektVorgang: true });
     expect(vorgangMandant({ objekt: 'abc-raum', mandant: undefined }, objekte)).toEqual({ traeger: 'personal', objektVorgang: true });
     expect(vorgangMandant({ objekt: null, mandant: 'FoTA' }, objekte).traeger).toBe('unbekannt');
@@ -38,10 +43,10 @@ describe('(a) Mandant', () => {
     expect(mandantPasst(GIRO, mg24)).toBe(true);
     expect(mandantPasst(GIRO, n24)).toBe(false);
     expect(mandantPasst(LAPERLA, n24)).toBe(true);
-    expect(mandantPasst(kontoMandant('Fremde AG', ''), privat)).toBe(false);   // unbekannt → fail-closed
+    expect(mandantPasst(kontoMandant('Fremde AG', null), privat)).toBe(false);   // unbekannt → fail-closed
   });
   test('Gemischtes Konto (Owner 14.12.2026 19:27, KSK …9268): privat und eigene Objekte ja, fremde Rechtsträger nie', () => {
-    const GEMISCHT = kontoMandant('Jürgen Bickel', 'Immobilien Bickel — Mietkonto', true);
+    const GEMISCHT = kontoMandant('Jürgen Bickel', 7, true);
     const privat = vorgangMandant({ objekt: 'privat', mandant: undefined }, objekte);
     expect(GEMISCHT).toEqual({ traeger: 'personal', immobilienKonto: false });
     expect(mandantPasst(GEMISCHT, privat)).toBe(true);
@@ -50,7 +55,7 @@ describe('(a) Mandant', () => {
     expect(mandantPasst(GEMISCHT, vorgangMandant({ objekt: null, mandant: 'bikolino' }, objekte))).toBe(false);
     expect(mandantPasst(GEMISCHT, vorgangMandant({ objekt: null, mandant: 'familie' }, objekte))).toBe(false);
     // Stromkonten bleiben reine Objektkonten (Befund 14.12.2026: nur Mieter-Strom und Gebühren)
-    expect(kontoMandant('Bickel / Jürgen', 'Stromkonto MG24 (…8621)').immobilienKonto).toBe(true);
+    expect(kontoMandant('Bickel / Jürgen', 6).immobilienKonto).toBe(true);
     // Abgleich: privater Vorgang, exakter Betrag vom gemischten Konto → Treffer; La-Perla-Vorgang → kein Treffer
     const umsatz = u(7, '2026-12-11', -100.70, 'Zisch Frisch Getränke', 'Lastschrift', GEMISCHT);
     const betraege = new Map([[10070, { frueh: '2026-12-01', spaet: '2026-12-01' }]]);
@@ -137,6 +142,13 @@ describe('(d) Teilzahlung, Sammelzahlung, Rücklastschrift', () => {
     expect(ruecklastschriftFinden(z, [{ ...rl, text: 'Gutschrift' }], new Set())).toBeNull();
     expect(ruecklastschriftFinden(z, [{ ...rl, konto: 'Mietkonto' }], new Set())).toBeNull();
     expect(ruecklastschriftFinden(z, [{ ...rl, datum: '2027-03-01' }], new Set())).toBeNull();
+
+    // Konto umbenannt (Owner 14.12.2026): Zahlung trägt den alten Namen, der Umsatz den neuen — gleiche Konto-ID zählt
+    const ursprung = { ...u(1, '2026-12-01', -100.7, 'Zisch'), konto: 'VOBA · JB · Operativ Privat · 0028', kontoId: 107 };
+    const zAlt = { ...z, konto: 'Volksbank — VR-Giro M (…0028)' };
+    const rlNeu = { ...rl, konto: 'VOBA · JB · Operativ Privat · 0028', kontoId: 107 };
+    expect(ruecklastschriftFinden(zAlt, [ursprung, rlNeu], new Set())?.id).toBe(5);
+    expect(ruecklastschriftFinden(zAlt, [ursprung, { ...rlNeu, kontoId: 7 }], new Set())).toBeNull();   // anderes Konto
   });
 });
 

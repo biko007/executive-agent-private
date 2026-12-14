@@ -167,9 +167,9 @@ describe('Stundenlauf', () => {
   test('Stufe 6 (a): Mietkonto zahlt nie für einen privaten Vorgang (mit Stammdaten)', async () => {
     await db.query(`CREATE TABLE IF NOT EXISTS properties (code text, owner text)`);
     await db.query(`INSERT INTO properties (code, owner) VALUES ('mg24', 'personal')`);
-    await db.query(`INSERT INTO banking_accounts (id, institution_id, iban, display_name, owner_name) VALUES (2, 1, 'DE00000000000000009999', 'Immobilien Bickel — Mietkonto', 'Jürgen Bickel')`);
+    await db.query(`INSERT INTO banking_accounts (id, institution_id, iban, display_name, owner_name) VALUES (7, 1, 'DE00000000000000009268', 'KSK · JB · Miete & Privat · 9268', 'Jürgen Bickel')`);
     await db.query(`INSERT INTO banking_transactions (account_id, bank_transaction_id, booking_date, amount, currency, counterparty_name, reference, raw_payload, imported_at)
-                    VALUES (2, 'm1', '2026-12-20', -85.45, 'EUR', 'Zisch-Frisch GmbH', 'Rechnung_2616176', '{}', '2026-12-20T09:00:00Z')`);
+                    VALUES (7, 'm1', '2026-12-20', -85.45, 'EUR', 'Zisch-Frisch GmbH', 'Rechnung_2616176', '{}', '2026-12-20T09:00:00Z')`);
     await za.zahlungsabgleich({ zustand: u.zustand, jetzt: new Date('2026-12-20T10:00:00Z') });
     const d: any = await akte.detail('Privat-Zisch-Lastschrift');
     expect(d.vorgang.zahlung).toBeUndefined();
@@ -180,7 +180,7 @@ describe('Stundenlauf', () => {
   test('Gemischtes Konto (Owner 14.12.2026 19:27, KSK …9268): als gemischt eingetragen zahlt es den privaten Vorgang', async () => {
     await db.query(`CREATE TABLE IF NOT EXISTS system_settings (key text PRIMARY KEY, value jsonb NOT NULL)`);
     await db.query(`INSERT INTO system_settings (key, value) VALUES ('banking_gemischte_konten', $1::jsonb)`,
-      [JSON.stringify([{ id: 2, ende: '9999', grund: 'Test: Mieteingänge und Privatausgaben' }])]);
+      [JSON.stringify([{ id: 7, ende: '9268', grund: 'Test: Mieteingänge und Privatausgaben' }])]);
     await za.zahlungsabgleich({ zustand: u.zustand, jetzt: new Date('2026-12-20T11:00:00Z') });
     const d: any = await akte.detail('Privat-Zisch-Lastschrift');
     expect(d.vorgang.zahlung).toMatchObject({ betrag: -85.45, datum: '2026-12-20' });

@@ -8,6 +8,11 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 - Migration `sekretariat/003_schritt_zustaende.sql` (CHECK erweitert, Spalte `ruht_von`); `stelleSchritteSicher` weckt ruhende Schritte; `auftraegeAblaufen` (24 h); Tabellenzeile freigegeben → offen auch Terminüberwachung. Test `umbau-rot.test.ts`.
 
+## 14.12.2026 — Konten umbenannt, kein Verhalten mehr am Namen
+
+- Owner 19:32: alle Konten nach „Bank · Inhaber · Zweck · Endziffern“ (Liste je Konto vom Owner), …0109 und …0702 archiviert; Weg `renameAccount`/`archiveAccount` mit Audit.
+- Vorher am Namen, jetzt an ID/Endziffern/Kontotyp: Immobilienkonten (`sperren.ts`), Rücklastschrift gleiches Konto (`zahlungsfaelle.ts`), Karten zuerst (`abruf-nach-verbinden.ts`), Zahlungslauf-Ausschluss (`zahlungslauf.ts`), Dashboard-Gruppe Immobilien.
+
 ## 14.12.2026 — Gemischtes Konto KSK …9268 (Korrektur Stufe 6)
 
 - Owner 19:27: Das Mietkonto …9268 dient auch Privatausgaben. Einstellung `banking_gemischte_konten` (system_settings), `sperren.ts` `ladeGemischteKonten`; Abgleich, Rückwärtsprüfung und Rückblick lesen sie. Andere Rechtsträger bleiben gesperrt; Stromkonten unverändert.

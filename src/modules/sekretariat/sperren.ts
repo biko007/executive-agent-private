@@ -25,7 +25,14 @@ export interface VorgangMandant { traeger: Traeger; objektVorgang: boolean }
 
 /** Kontoinhaber → Rechtsträger. Ohne Inhaber (Revolut, PayPal) = Owner persönlich (Arbeitsannahme: beide Konten
  *  laufen auf Herrn Bickel, Stand banking_accounts 14.12.2026). */
-export function kontoMandant(inhaber: string | null | undefined, anzeige: string | null | undefined, gemischt = false): KontoMandant {
+/**
+ * Immobilienkonten nach banking_accounts.id, nicht nach Bezeichnung (Owner 14.12.2026 19:32: alle Konten werden
+ * umbenannt — kein Verhalten darf vom Namen abhängen): KSK …8621 Mieterstrom MG24, KSK …9268 Miete & Privat
+ * (zusätzlich gemischt, siehe ladeGemischteKonten), KSK …5844 Mieterstrom N24.
+ */
+export const IMMOBILIEN_KONTEN: ReadonlySet<number> = new Set([6, 7, 202]);
+
+export function kontoMandant(inhaber: string | null | undefined, kontoId: number | null | undefined, gemischt = false): KontoMandant {
   const i = String(inhaber ?? '').trim();
   const traeger: Traeger = !i ? 'personal'
     : /la\s*perla/i.test(i) ? 'la_perla_gmbh'
@@ -33,8 +40,8 @@ export function kontoMandant(inhaber: string | null | undefined, anzeige: string
     : /s(ä|ae)ngerheim/i.test(i) ? 'saengerheim'
     : /bickel/i.test(i) ? 'personal'
     : 'unbekannt';
-  /* Gemischtes Konto (Owner 14.12.2026): trotz „Mietkonto“ im Namen kein reines Immobilienkonto. */
-  return { traeger, immobilienKonto: !gemischt && /mietkonto|stromkonto/i.test(String(anzeige ?? '')) };
+  /* Gemischtes Konto (Owner 14.12.2026): kein reines Immobilienkonto. */
+  return { traeger, immobilienKonto: !gemischt && kontoId != null && IMMOBILIEN_KONTEN.has(Number(kontoId)) };
 }
 
 /** Objektkürzel (klein) → properties.owner ('personal', 'la_perla_gmbh'). */

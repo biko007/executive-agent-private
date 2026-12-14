@@ -34,6 +34,8 @@ import { schlussVorbehalt, mandantPasst, vorgangMandant, kontoMandant, ladeObjek
 
 export interface Umsatz {
   id: number; datum: string; betrag: number; gegenueber: string; ibanEnde: string; text: string; konto: string;
+  /** banking_accounts.id (Owner 14.12.2026: Konten umbenannt — Vergleiche über die ID, nicht den Namen). */
+  kontoId?: number;
   /** Stufe 6 (a): Rechtsträger des Kontos (sperren.ts kontoMandant). Alle Betriebsaufrufer setzen ihn. */
   mandant?: KontoMandant;
 }
@@ -460,7 +462,8 @@ export async function zahlungsabgleich(o: AbgleichOptionen): Promise<{ geprueft:
   const umsaetze: Umsatz[] = roh.map((r) => ({
     id: Number(r.id), datum: new Date(r.booking_date).toISOString().slice(0, 10), betrag: Number(r.amount),
     gegenueber: r.counterparty_name ?? '', ibanEnde: (r.counterparty_iban ?? '').replace(/\s/g, '').slice(-4), text: r.reference ?? '', konto: r.konto ?? 'Bankkonto',
-    mandant: kontoMandant(r.inhaber, r.konto, gemischt.has(Number(r.konto_id))),
+    kontoId: r.konto_id != null ? Number(r.konto_id) : undefined,
+    mandant: kontoMandant(r.inhaber, r.konto_id != null ? Number(r.konto_id) : null, gemischt.has(Number(r.konto_id))),
   }));
 
   const vergeben = new Set<number>(vorgaenge.map((r) => r.daten.zahlung?.umsatz).filter((x): x is number => typeof x === 'number'));

@@ -221,6 +221,13 @@ export function bildeListe(vorgaenge: Vorgang[], heute: string, konten: Array<{ 
   };
 }
 
+/**
+ * Konten, die nie „vermutetes Zahlungskonto“ für eine Überweisung sind: Karten, Darlehen, Wallets. Nach Kontotyp und
+ * banking_accounts.id, nicht nach Bezeichnung (Owner 14.12.2026: alle Konten umbenannt). IDs ohne passenden Kontotyp:
+ * 134 VOBA Visa …6047, 135 VOBA Mastercard …7303, 137 VOBA Visa …6411 (Claudia), 534 Revolut.
+ */
+export const KEIN_ZAHLUNGSKONTO = [134, 135, 137, 534];
+
 /** Liste aus der Akte und den Kontoständen (Dashboard, Briefing). */
 export async function zahlungsliste(jetzt = new Date()): Promise<Zahlungsliste> {
   const heute = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Berlin' }).format(jetzt);
@@ -234,8 +241,8 @@ export async function zahlungsliste(jetzt = new Date()): Promise<Zahlungsliste> 
   const h = await query<{ name: string; iban: string; datum: Date; inhaber: string | null }>(
     `SELECT t.counterparty_name AS name, a.iban, t.booking_date AS datum, a.owner_name AS inhaber FROM banking_transactions t JOIN banking_accounts a ON a.id = t.account_id
       WHERE t.amount < 0 AND t.counterparty_name IS NOT NULL AND a.iban IS NOT NULL AND a.status = 'active' AND COALESCE(a.account_type,'') <> 'familie'
-        AND COALESCE(a.display_name,'') !~* '(kreditkarte|mastercard|visa|darlehen|paypal|revolut)'
-        AND t.duplicate_of IS NULL AND t.booking_date > now() - interval '18 months' ORDER BY t.booking_date DESC`)
+        AND COALESCE(a.account_type,'') NOT IN ('credit_card','darlehen','wallet') AND a.id <> ALL($1::int[])
+        AND t.duplicate_of IS NULL AND t.booking_date > now() - interval '18 months' ORDER BY t.booking_date DESC`, [KEIN_ZAHLUNGSKONTO])
     .then((r) => r.rows, () => [] as Array<{ name: string; iban: string; datum: Date; inhaber: string | null }>);
   const historie = h.map((x) => ({ name: x.name, ende: String(x.iban).replace(/\s/g, '').slice(-4), datum: new Date(x.datum).toISOString().slice(0, 10),
     inhaber: inhaberSchluessel(x.inhaber) ?? '' }));

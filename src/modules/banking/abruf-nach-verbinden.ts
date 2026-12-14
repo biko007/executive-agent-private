@@ -117,6 +117,9 @@ export async function bezugsprobe(
  * Verbinden die Historie ab 2015 schon geliefert hat — jede Anfrage kostet
  * eine Freigabe in der App.
  */
+/** Volksbank-Kartenkonten (FinTS), Endziffern der Kontonummer. */
+export const KARTENKONTEN_ENDZIFFERN = ['0125', '0133', '4112'];
+
 export async function kontenFuerHistorie(institutionId: number): Promise<string[]> {
   const { rows } = await dbQuery<{ iban: string; display_name: string | null; account_type: string | null }>(
     `SELECT iban, display_name, account_type FROM banking_accounts WHERE institution_id = $1 AND status = 'active'`,
@@ -130,8 +133,10 @@ export async function kontenFuerHistorie(institutionId: number): Promise<string[
         AND k->>'status' = 'ok' AND k->>'ab' <= '2015-01-01'`,
     [institutionId],
   )).rows.map(r => r.konto));
-  const gruppe = (k: { display_name: string | null; account_type: string | null }) =>
-    /^kreditkarte/i.test(k.display_name ?? '') || /kredit|card/i.test(k.account_type ?? '') ? 0
+  /* Karten zuerst — erkannt am Kontotyp oder an den Endziffern der Volksbank-Kartenkonten (…0125 Visa …6047,
+     …0133 Mastercard …7303, …4112 Visa …6411), nicht an der Bezeichnung (Owner 14.12.2026: Konten umbenannt). */
+  const gruppe = (k: { iban: string; display_name: string | null; account_type: string | null }) =>
+    KARTENKONTEN_ENDZIFFERN.includes(kurz(k.iban).slice(-4)) || /kredit|card/i.test(k.account_type ?? '') ? 0
       : /giro/i.test(k.account_type ?? '') ? 1 : 2;
   return rows
     .filter(k => !erledigt.has(kurz(k.iban)))

@@ -27,7 +27,8 @@ const gemischt = await ladeGemischteKonten(query as any);
 const umsaetze: Umsatz[] = roh.map((r: any) => ({
   id: Number(r.id), datum: new Date(r.booking_date).toISOString().slice(0, 10), betrag: Number(r.amount),
   gegenueber: r.counterparty_name ?? '', ibanEnde: (r.counterparty_iban ?? '').replace(/\s/g, '').slice(-4), text: r.reference ?? '', konto: r.konto ?? 'Bankkonto',
-  mandant: kontoMandant(r.inhaber, r.konto, gemischt.has(Number(r.konto_id))),   // Stufe 6 (a): wie im Stundenlauf
+  kontoId: r.konto_id != null ? Number(r.konto_id) : undefined,
+  mandant: kontoMandant(r.inhaber, r.konto_id != null ? Number(r.konto_id) : null, gemischt.has(Number(r.konto_id))),   // Stufe 6 (a): wie im Stundenlauf
 }));
 const objekte = await ladeObjektTraeger(query as any);
 const { rows: alle } = await query<{ u: string }>(`SELECT daten->'zahlung'->>'umsatz' AS u FROM sek_vorgaenge WHERE daten ? 'zahlung'`);

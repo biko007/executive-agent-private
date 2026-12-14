@@ -195,7 +195,7 @@ export async function vermutungenZu(offen: Array<{ id: number; betrag: number; g
     const text = norm(`${b.gegenueber} ${b.zweck}`);
     /* Stufe 6 (Fehlerbild 4, Milkau ↔ Zisch-Frisch über „frisch“): (b) Name nie allein — dazu ein belegter Betrag
        (exakt) oder eine Rechnungsnummer im Text; (a) Mandant des Kontos = Mandant des Vorgangs. */
-    const km = kontoMandant(b.inhaber, b.konto, b.kontoId != null && gemischt.has(b.kontoId));
+    const km = kontoMandant(b.inhaber, b.kontoId ?? null, b.kontoId != null && gemischt.has(b.kontoId));
     const nr = nummerNorm(`${b.gegenueber} ${b.zweck}`);
     const passend = worte.filter(({ m }) => (m.richtung === 'ein') === (b.betrag > 0) && m.worte.some((w) => w.length >= 5 && text.includes(w))
       && (m.betraege.has(Math.round(Math.abs(b.betrag) * 100)) || !!m.nummern?.some((n) => nr.includes(n)))

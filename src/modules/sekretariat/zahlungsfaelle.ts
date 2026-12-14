@@ -66,8 +66,12 @@ export const RUECKLASTSCHRIFT = /r(ü|ue)cklastschrift|r(ü|ue)ckbuchung\s+lasts
 export function ruecklastschriftFinden(z: Zahlung, umsaetze: Umsatz[], vergeben: Set<number>): Umsatz | null {
   if (!(z.betrag < 0)) return null;
   const ab = Date.parse(z.datum);
+  /* Gleiches Konto über die Konto-ID des ursprünglichen Umsatzes (Owner 14.12.2026: Konten umbenannt — der in der
+     Zahlung gespeicherte Name ist der alte). Nur wenn der Ursprung nicht mehr in der Liste ist: Vergleich über den Namen. */
+  const ursprungKonto = umsaetze.find((x) => x.id === z.umsatz)?.kontoId;
+  const gleichesKonto = (u: Umsatz) => ursprungKonto != null && u.kontoId != null ? u.kontoId === ursprungKonto : u.konto === z.konto;
   const treffer = umsaetze.filter((u) => !vergeben.has(u.id) && u.id !== z.umsatz && u.betrag > 0 && cent(u.betrag) === cent(z.betrag)
-    && u.konto === z.konto && RUECKLASTSCHRIFT.test(`${u.text} ${u.gegenueber}`)
+    && gleichesKonto(u) && RUECKLASTSCHRIFT.test(`${u.text} ${u.gegenueber}`)
     && Date.parse(u.datum) >= ab && Date.parse(u.datum) <= ab + 60 * TAG);
   return treffer.length === 1 ? treffer[0] : null;
 }
