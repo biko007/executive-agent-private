@@ -9,7 +9,7 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 - Befund N24-Stromliefervertrag: Scan des unterschriebenen SWT-Vertrags wurde ein Doppel; die KI sah nur die ältesten 120 von 353 Vorgängen (richtiger auf Platz 320), seit 17.11.2026 für alle jüngeren Vorgänge.
 - `lauf.ts` `vorgangsListe`: offene/wartende/freigegebene/ruhende zuerst, darin neueste. Neu `kandidaten.ts` (gleicher Absender oder Objekt + gemeinsames Wort, ≤ 8) als eigener Abschnitt der Nutzernachricht (`ki.ts`).
 - `gesendet.ts`: Anhangsnamen und Textvorschau der gesendeten Mail (Graph, `neuheiten-stunde.ts`); `vorgangPerAnhang` (harte Zuordnung in `lauf.ts`), Anhang-Nachzug mit Abschluss der leeren Quelle (Akteur `schlussregel`); „unterschriebener Vertrag anbei“ → wartet auf Bestätigung.
-- Nicht umgesetzt: Betreff+Empfänger-Weg auch für M365 (Teil 4) – widerspricht der Owner-Regel 03.12.2026 „nie über Betreff“ und deren Tests; braucht eigene Owner-Entscheidung.
+- Teil 4 nachgezogen (Owner: „Freigabe Betreff-Weg M365 … kann aufgeweicht werden“): Betreff-Kern + Absender als Empfänger + genau ein offener Vorgang gilt auch für Mails mit Verlauf ohne Vorgangstreffer (M365, IMAP). Regel vom 03.12.2026 „nie über Betreff“ damit gelockert; `gesendet.test.ts` an die neue Regel angepasst (Fall d jetzt zugeordnet, neuer Fall M365), Negativfälle Betreff/Empfänger anders bleiben.
 - Tests `vorgangsliste-anhang.test.ts` (10, Messlatte N24-Fall).
 
 ## 14.12.2026 — Umbau Stufe 3b/4b (rote Zone): Migration 003, „ruht“, „fehlgeschlagen“, Auftragsablauf

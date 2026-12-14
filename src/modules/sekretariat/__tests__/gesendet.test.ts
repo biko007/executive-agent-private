@@ -151,10 +151,13 @@ describe('Eigene Antworten → Vorgang', () => {
         mail('a', 'Re: AW: case 2985: AW: App-Zugang', ['info@ads-tec-energy.com']),            // anderer Empfänger: nein
         mail('b', 'Re: AW: case 2985: App-Zugang', ['k.sulejmani@ads-tec-energy.com']),         // anderer Betreff-Kern: nein
         mail('c', 'WG: AW: case 2985: AW: App-Zugang', ['k.sulejmani@ads-tec-energy.com']),     // Weiterleitung: nein
-        mail('d', 'Re: AW: case 2985: AW: App-Zugang', ['k.sulejmani@ads-tec-energy.com'], ['<fremd@x>']),  // hat Verlauf: nein
+        /* Verlauf ohne Vorgangstreffer: seit Owner 14.12.2026 („Freigabe Betreff-Weg M365“) ebenfalls über den Betreff. */
+        mail('d', 'Re: AW: case 2985: AW: App-Zugang', ['k.sulejmani@ads-tec-energy.com'], ['<fremd@x>']),  // ja
         mail('e', 'Re: AW: case 2985: AW: App-Zugang', ['K.Sulejmani@ads-tec-energy.com']),     // ja
       ] });
-    expect(r.zugeordnet).toHaveLength(1);
+    expect(r.zugeordnet).toHaveLength(2);
+    const belege = r.zugeordnet.map((x) => ladeSpeicher(z).elemente[x.element].messageId).sort();
+    expect(belege).toEqual(['<d@mail.yahoo.com>', '<e@mail.yahoo.com>']);
     expect(r.zugeordnet[0]).toMatchObject({ wartet: true, postfach: YAHOO });
     const v = ladeSpeicher(z).vorgaenge[0];
     expect(v.status).toBe('wartet');
@@ -174,13 +177,25 @@ describe('Eigene Antworten → Vorgang', () => {
     expect(r.zugeordnet).toHaveLength(0);
   });
 
-  test('ohne Verlauf-Treffer: nichts zugeordnet (kein Raten über den Betreff)', async () => {
+  test('ohne Verlauf-Treffer: nichts, solange Betreff-Kern oder Empfänger nicht passen (kein Raten)', async () => {
+    const z = tmp();
+    await verarbeite([eingang()], deps(z, ki([bew()])));
+    const r = await eigeneAntworten({ zustand: z, postfaecher: [OWNER],
+      holeGesendet: async () => [
+        { ...gesendet('<fremd-1@bikolino.com>', '2026-12-01T09:00:00Z', 'conv-x'), betreff: 'Ganz anderes Thema' },            // Betreff anders
+        { ...gesendet('<fremd-2@bikolino.com>', '2026-12-01T09:05:00Z', 'conv-y'), an: ['jemand@anders.de'] },                 // Empfänger anders
+      ], holeGespraech: async () => ['<fremd@bikolino.com>'] });
+    expect(r.zugeordnet).toHaveLength(0);
+    expect(ladeSpeicher(z).vorgaenge[0].status).toBe('offen');
+  });
+
+  test('M365 mit Verlauf ohne Vorgangstreffer: Betreff-Kern + Absender als Empfänger ordnet zu (Owner 14.12.2026)', async () => {
     const z = tmp();
     await verarbeite([eingang()], deps(z, ki([bew()])));
     const r = await eigeneAntworten({ zustand: z, postfaecher: [OWNER],
       holeGesendet: async () => [gesendet('<fremd@bikolino.com>', '2026-12-01T09:00:00Z', 'conv-x')], holeGespraech: async () => ['<fremd@bikolino.com>'] });
-    expect(r.zugeordnet).toHaveLength(0);
-    expect(ladeSpeicher(z).vorgaenge[0].status).toBe('offen');
+    expect(r.zugeordnet).toHaveLength(1);
+    expect(ladeSpeicher(z).vorgaenge[0].status).toBe('wartet');
   });
 
   test('antwortet die Gegenseite danach, ist der Vorgang wieder offen', async () => {

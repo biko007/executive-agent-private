@@ -8,9 +8,12 @@
  *
  * REGELN (Owner-Freigabe 03.12.2026):
  *   - Gelesen werden die Gesendeten Elemente von juergen.bickel@ und hans.dampf@ (nur lesend).
- *   - Zuordnung NUR über den Mailverlauf, nie über Betreff oder KI: Die gesendete Mail
+ *   - Zuordnung zuerst über den Mailverlauf, nie über KI: Die gesendete Mail
  *     steht in den Thread-Kopfzeilen einer Mail des Vorgangs, oder eine Mail desselben
- *     Gesprächs (Graph conversationId) ist Element eines Vorgangs. Kein Treffer → nichts.
+ *     Gesprächs (Graph conversationId) ist Element eines Vorgangs.
+ *     Gelockert am 14.12.2026 (Owner): Trifft der Verlauf nichts, zählt der Betreff ohne
+ *     Re/AW-Präfixe einer eingegangenen Mail, wenn deren Absender Empfänger ist und genau
+ *     ein offener Vorgang passt (vorher nur für Yahoo ohne Verlauf). Sonst → nichts.
  *   - Die Mail wird Element des Vorgangs (`richtung: 'gesendet'`, keine KI-Bewertung).
  *   - Ist sie jünger als die letzte eingegangene Post des Vorgangs und steht er auf
  *     offen/wartet, wartet er danach auf die Gegenseite: Status `wartet`, `eigeneAntwort`
@@ -145,9 +148,11 @@ export function ordneEigeneZu(s: Stand, mails: EigeneMail[], zeit: string, entwu
     }
     /* Dritter Weg (Owner 14.12.2026, ads-tec case 2985): eigene Yahoo-Antwort ohne Verlauf und ohne cc-Entwurf.
        Zugeordnet wird nur, wenn der Betreff ohne Re/AW-Präfixe gleich dem einer eingegangenen Mail ist UND ein
-       Empfänger genau deren Absender ist UND das genau einen offenen Vorgang trifft. Mails mit Verlauf (M365,
-       IMAP mit In-Reply-To) gehen diesen Weg nie: Passt ihr Verlauf zu keinem Vorgang, gehören sie woandershin. */
-    if (!treffer && m.ohneVerlauf && !WEITERLEITUNG.test(m.betreff)) {
+       Empfänger genau deren Absender ist UND das genau einen offenen Vorgang trifft.
+       Gelockert (Owner 14.12.2026: „Freigabe Betreff-Weg M365 … kann aufgeweicht werden“): auch Mails MIT Verlauf
+       (M365, IMAP mit In-Reply-To), wenn ihr Verlauf keinen Vorgang trifft — z. B. eine Antwort auf eine Mail, die
+       nur in einem anderen Postfach lag. Die drei Bedingungen bleiben; ohne eindeutigen Treffer geschieht nichts. */
+    if (!treffer && !WEITERLEITUNG.test(m.betreff)) {
       const kern = betreffKern(m.betreff);
       const an = new Set(m.an.map((a) => a.toLowerCase()));
       const kandidaten = new Set<string>();
