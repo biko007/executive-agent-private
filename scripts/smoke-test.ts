@@ -917,11 +917,47 @@ function checkCcLogin() {
  * BEWUSST KEIN echter Modellaufruf: Der kostet Tokens, dauert und wuerde bei
  * jedem Deploy anfallen. Die Routenpruefung kommt ohne aus.
  */
-function checkAgentenpfad() {
+/** Alle Werte der env-Datei (für Unterprozesse, die Secret-Verweise auflösen müssen). */
+function envDatei(): Record<string, string> {
+  const r: Record<string, string> = {};
+  try {
+    for (const line of fs.readFileSync(ENV_FILE, 'utf-8').split('\n')) {
+      if (line.startsWith('#') || !line.includes('=')) continue;
+      const eq = line.indexOf('=');
+      r[line.slice(0, eq).trim()] = line.slice(eq + 1).trim();
+    }
+  } catch {}
+  return r;
+}
+
+/*
+ * Hans Dampf (15.12.2026): OpenClaw 2026.9.1 kennt Claude Opus 5.5 nicht und meldet fuer jedes
+ * anthropic/-Modell „[indeterminate] Auth readiness could not be confirmed“ — die Route ist dann
+ * weder als tot noch als gut belegt. Statt die Meldung zu uebergehen, verlangt die Pruefung in
+ * genau diesem Fall einen echten Nachweis: count_tokens (kostenlos, kein Modelllauf) ueber denselben
+ * Vermittler und denselben Schluessel wie das Gespraech. Nur HTTP 200 ist gruen.
+ */
+async function anthropicRouteBelegen(modell: string, env: Record<string, string>): Promise<string | null> {
+  const schluessel = env.HD_ANTHROPIC_API_KEY || env.ANTHROPIC_API_KEY;
+  if (!schluessel) return 'kein Anthropic-Schluessel in env';
+  try {
+    const r = await fetch('http://127.0.0.1:18789/api/internal/hd-anthropic/v1/messages/count_tokens', {
+      method: 'POST', signal: AbortSignal.timeout(20_000),
+      headers: { 'content-type': 'application/json', 'x-api-key': schluessel, 'anthropic-version': '2023-06-01' },
+      body: JSON.stringify({ model: modell.replace(/^anthropic\//, ''), messages: [{ role: 'user', content: 'Probe' }] }),
+    });
+    return r.status === 200 ? null : `count_tokens HTTP ${r.status}`;
+  } catch (e: any) {
+    return `count_tokens: ${String(e?.message ?? e).slice(0, 80)}`;
+  }
+}
+
+async function checkAgentenpfad() {
   const label = 'Agentenpfad (Modellroute)';
   try {
+    const env = { ...envDatei(), ...process.env } as Record<string, string>;
     const aus = execSync('timeout 60 openclaw models status 2>&1', {
-      stdio: 'pipe', encoding: 'utf-8',
+      stdio: 'pipe', encoding: 'utf-8', env,
     });
     const modell = aus.match(/^Default\s*:\s*(.+)$/m)?.[1]?.trim() ?? '(unbekannt)';
 
@@ -929,6 +965,12 @@ function checkAgentenpfad() {
     const block = aus.split('Model route issues')[1]?.split(/\n\s*\n/)[0] ?? '';
     const zeilen = block.split('\n').map((z) => z.trim()).filter((z) => z.startsWith('-'));
 
+    if (zeilen.length === 1 && modell.startsWith('anthropic/') && zeilen[0].includes(`${modell} [indeterminate]`)) {
+      const fehler = await anthropicRouteBelegen(modell, env);
+      if (fehler) { fail(label, `${modell}: Route nicht belegt (${fehler})`); return; }
+      pass(label, `${modell} hat eine nutzbare Route (per count_tokens belegt)`);
+      return;
+    }
     if (zeilen.length > 0) {
       fail(label, `${modell}: ${zeilen[0].replace(/^-\s*/, '').slice(0, 150)}`);
       return;
@@ -1066,7 +1108,7 @@ async function main() {
   checkRedZoneConf();
   checkCodexAuth();
   checkCcLogin();
-  checkAgentenpfad();
+  await checkAgentenpfad();
   checkOpsBin();
 
   // ── Report ──────────────────────────────────────────────────────────────
