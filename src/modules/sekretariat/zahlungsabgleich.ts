@@ -94,7 +94,10 @@ const PLAN_FUELL = new Set(['herr', 'frau', 'und', 'gmbh', 'co', 'kg', 'mbh', 'f
 export function planMerkmale(v: Pick<Vorgang, 'zahlungsplan' | 'erstellt'>): { worte: string[]; betrag: number | null; datum: string } {
   const p = v.zahlungsplan;
   const datum = String(v.erstellt ?? '').slice(0, 10);
-  if (!p || !p.sicher || (p.art !== 'ueberweisen' && p.art !== 'lastschrift')) return { worte: [], betrag: null, datum };
+  /* Art „keine“ zählt mit (Owner-Freigabe 15.12.2026 „ja, ausrollen.“, Fix a): Der geprüfte Betrag ist auch dann
+     belegt, wenn der Owner selbst nichts zahlt (Befund L19 W2 Rettenbacher: Nachzahlung 237,51 € am 08.12. eingegangen,
+     gesucht wurde der größte Belegbetrag 4.200 € = Vorauszahlungen 2025). Erstattung bleibt außen vor. */
+  if (!p || !p.sicher || (p.art !== 'ueberweisen' && p.art !== 'lastschrift' && p.art !== 'keine')) return { worte: [], betrag: null, datum };
   const worte = [...new Set(norm(p.empfaenger ?? '').split(/[^a-z]+/).filter((w) => w.length >= 4 && !ALLGEMEIN.has(w) && !PLAN_FUELL.has(w)))];
   return { worte, betrag: typeof p.betrag === 'number' && p.betrag > 0 ? p.betrag : null, datum };
 }
@@ -273,8 +276,20 @@ export function findeZahlung(m: Merkmale, umsaetze: Umsatz[], vergeben: Set<numb
 /** Eingang erwartet? Erstattung, Gutschrift, Rückzahlung, Mieteinnahme, Ausgangsrechnung — außer es wird ausgezahlt. */
 export function erwarteteRichtung(text: string): 'aus' | 'ein' {
   const t = norm(text);
+  /* NK-Abrechnung an den Mieter mit Nachzahlung: der Mieter zahlt, also Eingang (Fix a, 15.12.2026) — vor der
+     „zahlung bis“-Regel, denn „Nachzahlung 237,51 € bis 14.12.“ hieß bisher Ausgang. Guthaben/Auszahlung bleibt Ausgang. */
+  if (NK_NACHZAHLUNG_MIETER(t)) return 'ein';
   if (/auszahl|ueberweisung (an|veranlass)|zahlung (an|bis)/.test(t)) return 'aus';
   return /erstatt|gutschrift|rueckzahl|zahlungseingang|ausgangsrechnung|mieterloes|mieteinnahme|einnahme/.test(t) ? 'ein' : 'aus';
+}
+
+/** NK-, Heiz- oder Betriebskostenabrechnung an einen Mieter (Mieter, Versand oder Wohnung „W1“…) mit Nachzahlung,
+    ohne Guthaben/Auszahlung/Erstattung. `t` ist normalisiert (klein, Umlaute aufgelöst). */
+function NK_NACHZAHLUNG_MIETER(t: string): boolean {
+  /* \bauszahl: „Vorauszahlung“ (neue monatliche Vorauszahlung im selben Schreiben) ist keine Auszahlung. */
+  if (!/nachzahlung/.test(t) || /guthaben|\bauszahl|erstatt/.test(t)) return false;
+  const abrechnung = /(nk|neben ?kosten|heiz ?kosten|betriebs ?kosten)[- ]?abrechnung|\bnk ?20\d\d\b/.test(t);
+  return abrechnung && /mieter|versand|\bw\d+\b/.test(t);
 }
 
 const euro = (b: number) => `${b.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;

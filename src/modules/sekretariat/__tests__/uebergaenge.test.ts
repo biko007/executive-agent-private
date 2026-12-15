@@ -110,7 +110,7 @@ beforeAll(async () => {
   akte = await import('../akte.js');
   sp = await import('../speicher.js');
   db = await import('../../../shared/db/index.js');
-  await sp.schreibeAlles(db as any, { vorgaenge: [vorgang('v-0000001a', 'Privat-Beobachtet'), vorgang('v-0000001b', 'Privat-Aktenpruefung'), vorgang('v-0000002a', 'Privat-Verbindlich14'), vorgang('v-0000002b', 'Privat-Zahlung14'), vorgang('v-0000006a', 'Privat-Erledigt-Owner', { status: 'erledigt' }), vorgang('v-0000007a', 'Privat-Alt-Ruhend', { status: 'ruhend' }), vorgang('v-0000007b', 'Privat-Alt-Wartet', { status: 'wartet', wartetAuf: 'Owner' }), vorgang('v-0000007c', 'Privat-Alt-Offen', { status: 'ruhend' }), vorgang('v-0000004a', 'Privat-Erledigt-Vorrang', { status: 'erledigt' }), vorgang('v-0000004b', 'Privat-Freigegeben-Post', { status: 'freigegeben' }), vorgang('v-0000004c', 'Privat-Erledigt-Nachholen', { status: 'erledigt' }), vorgang('v-0000003a', 'Privat-Ruhend9', { status: 'ruhend', ruhen: { bedingung: 'x', wiedervorlage: '2027-01-10' } })], elemente: {} } as any);
+  await sp.schreibeAlles(db as any, { vorgaenge: [vorgang('v-0000001a', 'Privat-Beobachtet'), vorgang('v-0000001b', 'Privat-Aktenpruefung'), vorgang('v-0000002a', 'Privat-Verbindlich14'), vorgang('v-0000002b', 'Privat-Zahlung14'), vorgang('v-0000006a', 'Privat-Erledigt-Owner', { status: 'erledigt' }), vorgang('v-0000007a', 'Privat-Alt-Ruhend', { status: 'ruhend' }), vorgang('v-0000007b', 'Privat-Alt-Wartet', { status: 'wartet', wartetAuf: 'Owner' }), vorgang('v-0000007c', 'Privat-Alt-Offen', { status: 'ruhend' }), vorgang('v-0000004a', 'Privat-Erledigt-Vorrang', { status: 'erledigt' }), vorgang('v-0000004b', 'Privat-Freigegeben-Post', { status: 'freigegeben' }), vorgang('v-0000004c', 'Privat-Erledigt-Nachholen', { status: 'erledigt' }), vorgang('v-0000003a', 'Privat-Ruhend9', { status: 'ruhend', ruhen: { bedingung: 'x', wiedervorlage: '2027-01-10' } }), vorgang('v-0000008a', 'Privat-Wartet-Verlassen', { status: 'wartet', wartetAuf: 'Eingang 237,51 €', warten: { worauf: 'Eingang 237,51 €', termin: '2099-01-10', seit: '2026-12-14T18:00:00Z', betrag: 237.51, worte: [], quelle: 'owner' } })], elemente: {} } as any);
 }, 60000);
 afterAll(async () => { delete process.env.SEKRETARIAT_SPEICHER; await db?.closePool?.(); await cleanup?.(); fs.rmSync(wurzel, { recursive: true, force: true }); });
 
@@ -378,5 +378,15 @@ describe('Stufe 4: Prüfung „ohne Ausgang“', () => {
     expect(ausgangAbschnitt([], true, '2026-12-15')).toBeNull();
     expect(ausgangAbschnitt(l, true, '2026-12-15')!.startsWith('---\ntitel: Aktenprüfung 15.12.2026 – 1 ohne Ausgang')).toBe(true);
     expect(ausgangAbschnitt(l, true)!.startsWith('## Vorgänge ohne Ausgang')).toBe(true);
+  });
+});
+
+describe('Fix c (15.12.2026): Wartedaten beim Verlassen von „wartet“', () => {
+  test('aendereVorgang wartet → offen ohne eigenes Aufräumen: warten und wartetAuf sind in der Datenbank weg', async () => {
+    await sp.aendereVorgang(u.zustand, 'v-0000008a', (x) => { x.status = 'offen'; }, { akteur: 'owner', quelle: 'test' });
+    const { rows } = await db.query(`SELECT status, daten FROM sek_vorgaenge WHERE id = 'v-0000008a'`);
+    expect(rows[0].status).toBe('offen');
+    expect(rows[0].daten.warten).toBeUndefined();
+    expect(rows[0].daten.wartetAuf).toBeUndefined();
   });
 });

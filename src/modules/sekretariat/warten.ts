@@ -20,7 +20,7 @@ import { query } from '../../shared/db/index.js';
 import { log as auditLog } from '../../shared/audit/index.js';
 import { aendereVorgang, schreibeAbbild } from './speicher.js';
 import { kurzfassungKuerzen } from './schema.js';
-import { betragAus, worteAus, ladeNeueDaten, anlassSeit } from './ruhen.js';
+import { betragAus, worteAus, ladeNeueDaten, anlassSeit, bedingungErfuellt, type NeueDaten, type NeuerUmsatz } from './ruhen.js';
 import type { Vorgang } from './lauf.js';
 
 export interface WartenBedingung {
@@ -41,6 +41,8 @@ export interface WartenBedingung {
       Zahlungsabgleich (Umsatz am Vorgang); überfällig erst `nachfristTage` nach dem Termin. */
   art?: 'lastschrift' | 'zahlung';
   nachfristTage?: number;
+  /** Rückblick erledigt (ISO): Umsätze, die schon vor `seit` importiert waren, sind einmal geprüft (Fix b, 15.12.2026). */
+  rueckblick?: string;
 }
 
 export class WartenFehler extends Error {
@@ -114,6 +116,46 @@ export function richtungAus(text: string): 'ein' | 'aus' | null {
   return ein === aus ? null : ein ? 'ein' : 'aus';
 }
 
+/* ── Rückblick beim Setzen (Owner-Freigabe 15.12.2026 „ja, ausrollen.“, Fix b) ─────────────────────────────────────
+   Befund L19 W2 Rettenbacher: Der Owner setzte am 14.12. „wartet auf Eingang Nachzahlung 237,51 €“ — die Zahlung war
+   am 08.12. gebucht und am 09.12. importiert. Das Wecken sah nur Umsätze, die NACH dem Setzen importiert wurden.
+   Regel: Einmal je Warten (Merker `rueckblick`) zählen auch die schon vorhandenen Umsätze ab Belegdatum (Vorgang
+   angelegt, 3 Tage Vorlauf). Nur mit Betrag in der Bedingung — ein bloßes Stichwort träfe in der Vergangenheit jede
+   alte Abbuchung desselben Gegenübers. Ein Treffer weckt nur (wartet → offen über die Übergangstabelle, „Eingetroffen“
+   mit dem Umsatz); geschlossen wird nichts. */
+export const RUECKBLICK_VORLAUF_TAGE = 3;
+/** Nur wer auf eine ZAHLUNG wartet, bekommt den Rückblick. Wer auf ein Schreiben wartet (Spendenbescheinigung,
+    Zuwendungsbestätigung), dem nützt die eigene frühere Zahlung nichts (Probelauf 15.12.2026: Rotary, Wikimedia). */
+const RUECKBLICK_ZAHLUNG = /(eingang|nachzahlung|zahlung von|rückzahlung|rueckzahlung|erstattung|gutschrift|überweisung|ueberweisung|lastschrift|abbuchung)/i;
+
+/** Belegdatum, ab dem der Rückblick sucht (JJJJ-MM-TT): Anlage des Vorgangs minus Vorlauf. */
+export function rueckblickAb(v: Pick<Vorgang, 'erstellt'>): string {
+  return plusTage(String(v.erstellt ?? '').slice(0, 10) || '2000-01-01', -RUECKBLICK_VORLAUF_TAGE);
+}
+
+/** Anlass aus Umsätzen, die vor `w.seit` importiert und ab `ab` gebucht sind; null ohne Betrag oder ohne Treffer. Rein. */
+export function rueckblickAnlass(w: WartenBedingung, ab: string, u: NeueDaten['u'], richtung: 'ein' | 'aus' | null): string | null {
+  if (w.betrag == null || w.art || w.rueckblick || !RUECKBLICK_ZAHLUNG.test(w.worauf)) return null;
+  /* Probelauf 15.12.2026: „über“ traf „Übertrag“ (Rotary 5.000 €) — im Rückblick zählen nur Wörter ab 5 Zeichen,
+     und ohne ein solches Wort wird nicht geweckt (ein Betrag allein ist über Wochen nicht eindeutig). */
+  const worte = w.worte.filter((x) => x.length >= 5);
+  if (!worte.length) return null;
+  const alt: NeuerUmsatz[] = u
+    .filter((x) => new Date(x.imported_at).toISOString() < w.seit && new Date(x.booking_date).toISOString().slice(0, 10) >= ab)
+    .filter((x) => !richtung || (Number(x.amount) > 0) === (richtung === 'ein'))
+    .map((x) => ({ id: Number(x.id), betrag: Number(x.amount), text: `${x.counterparty_name ?? ''} ${x.reference ?? ''}`.trim(),
+      datum: new Date(x.booking_date).toISOString().slice(0, 10), konto: x.konto ?? 'Konto' }));
+  return bedingungErfuellt({ ...w, worte } as any, alt, []);
+}
+
+async function ladeAlteUmsaetze(ab: string): Promise<NeueDaten['u']> {
+  const { rows } = await query<NeueDaten['u'][number]>(
+    `SELECT t.id, t.amount, t.counterparty_name, t.reference, t.booking_date, a.display_name AS konto, t.imported_at
+       FROM banking_transactions t LEFT JOIN banking_accounts a ON a.id = t.account_id
+      WHERE t.duplicate_of IS NULL AND t.booking_date >= $1`, [ab]);
+  return rows;
+}
+
 /** Stundenlauf: wartende Vorgänge mit Termin prüfen (nach Belegautomatik und Zahlungsabgleich). */
 export async function wartendePruefen(o: { zustand: string; jetzt?: Date; log?: (s: string) => void }):
   Promise<{ geprueft: number; geweckt: { kennung: string; kurz: string | null; grund: string; ueberfaellig: boolean }[] }> {
@@ -125,9 +167,13 @@ export async function wartendePruefen(o: { zustand: string; jetzt?: Date; log?: 
   const geweckt: { kennung: string; kurz: string | null; grund: string; ueberfaellig: boolean }[] = [];
   if (!liste.length) return { geprueft: 0, geweckt };
   const daten = await ladeNeueDaten(liste.map((v) => v.warten!.seit).sort()[0]);
+  const rueck = liste.filter((v) => !v.warten!.rueckblick && !v.warten!.art);
+  const alteUmsaetze = rueck.length ? await ladeAlteUmsaetze(rueck.map((v) => rueckblickAb(v)).sort()[0]) : [];
+  const rueckblickFertig: string[] = [];
   for (const v of liste) {
     const w = v.warten!;
     const richtung = richtungAus(w.worauf);
+    const mitRueckblick = !w.rueckblick && !w.art;
     /* Post: nur der Betreff zählt, nicht der Absender — sonst weckt jede Tesla-Mail die Cybertruck-Erstattung
        (Probe 11.12.2026). Post, die dem Vorgang zugeordnet wird, weckt ohnehin (lauf.ts). */
     const post = daten.e.map((x) => ({ ...x, von: '' }));
@@ -135,12 +181,14 @@ export async function wartendePruefen(o: { zustand: string; jetzt?: Date; log?: 
     /* Angekündigte Zahlung: Wecken nur über den Zahlungsabgleich (der setzt Umsatz und Gegenkonto und beendet das
        Warten, zahlungsabgleich.ts anwenden) — ein bloßer Betragstreffer hier brächte den Vorgang ohne Gegenkonto vor. */
     const anlass = w.art ? null : anlassSeit(w, { u: umsaetze, e: post });
+    const frueher = !anlass && mitRueckblick ? rueckblickAnlass(w, rueckblickAb(v), alteUmsaetze, richtung) : null;
     let grund: string | null = null;
     let ueberfaellig = false;
     if (anlass) grund = `${anlass} (erwartet: ${w.worauf})`;
+    else if (frueher) grund = `Schon vor dem Warten gebucht: ${frueher} (erwartet: ${w.worauf})`;
     else if (w.art && plusTage(w.termin, w.nachfristTage ?? 0) <= heute) { grund = `${NICHT_EINGEGANGEN[w.art]} (${w.worauf}, Nachfrist ${w.nachfristTage ?? 0} Tage)`; ueberfaellig = true; }
     else if (!w.art && w.termin <= heute) { grund = `Termin ${w.termin} erreicht: ${w.worauf} ist nicht eingetroffen`; ueberfaellig = true; }
-    if (!grund) continue;
+    if (!grund) { if (mitRueckblick) rueckblickFertig.push(v.kennung); continue; }
     let abgewiesen = false;
     await aendereVorgang(o.zustand, v.kennung, (x) => {
       if (x.status !== 'wartet' || !x.warten) return false;
@@ -155,7 +203,14 @@ export async function wartendePruefen(o: { zustand: string; jetzt?: Date; log?: 
     geweckt.push({ kennung: v.kennung, kurz: v.kurz ?? null, grund, ueberfaellig });
     log(`[sekretariat] ${v.kurz ?? v.kennung} wieder offen: ${grund}`);
   }
-  if (geweckt.length) await schreibeAbbild(o.zustand);
+  /* Rückblick je Warten nur einmal: Merker setzen (kein Statuswechsel). */
+  for (const kennung of rueckblickFertig) {
+    await aendereVorgang(o.zustand, kennung, (x) => {
+      if (x.status !== 'wartet' || !x.warten || x.warten.rueckblick) return false;
+      x.warten.rueckblick = zeit;
+    }, { abbild: false, akteur: 'stundenlauf', quelle: 'warten.rueckblick' });
+  }
+  if (geweckt.length || rueckblickFertig.length) await schreibeAbbild(o.zustand);
   return { geprueft: liste.length, geweckt };
 }
 

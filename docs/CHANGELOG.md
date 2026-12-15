@@ -4,6 +4,14 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 15.12.2026 — Zahlungsabgleich: Mieter-Nachzahlung, Rückblick beim Warten, Wartedaten (Fixes a–c)
+
+- Owner-Freigabe 15.12.2026 12:15: „ja, ausrollen.“ Befund L19 W2 Rettenbacher: Nachzahlung 237,51 € am 08.12. eingegangen, nicht erkannt; der Owner setzte am 14.12. „wartet“, die Bereinigung öffnete ihn am 15.12., der Dialog zeigte die alte Wartebedingung.
+- a) `planMerkmale`: geprüfter Zahlungsplan der Art „keine“ liefert seinen Betrag als Suchbetrag (bisher nur Überweisung/Lastschrift; gesucht wurde der größte Belegbetrag 4.200 €). `erwarteteRichtung`: NK-/Heiz-/Betriebskostenabrechnung an Mieter mit Nachzahlung = Eingang (vor der „zahlung bis“-Regel; Guthaben/Auszahlung/Erstattung bleibt Ausgang, „Vorauszahlung“ ist keine Auszahlung).
+- b) `warten.ts`: einmal je Warten (`warten.rueckblick`) zählen auch Umsätze, die vor dem Setzen importiert und ab Anlage des Vorgangs (−3 Tage) gebucht sind — nur bei Warten auf eine Zahlung, mit Betrag und Wort ≥ 5 Zeichen. Treffer weckt nur (wartet → offen), schließt nicht. Probelauf: 32 Wartende, 0 Treffer (vorher 2 Fehltreffer Rotary/Wikimedia, durch die Zahlungs- und Wortregel ausgeschlossen); Rettenbacher-Bedingung trifft.
+- c) `pruefeVorSchreiben`: Wer „wartet“ verlässt, verliert `warten`/`wartetAuf` — zentral für alle Schreiber; bei Abweisung stellt der Aufrufer den Status her.
+- Tests `zahlungsabgleich-rettenbacher.test.ts` (9) und DB-Fall in `uebergaenge.test.ts`; Rückblick 31 Fälle, 18 richtig, 0 falsch (unverändert gegenüber dem alten Code am selben Datenstand).
+
 ## 15.12.2026 — Bereinigungsskript verbindlich (Umbau Stufe 2, Nachtrag)
 
 - Befund: `vorgaenge-bereinigen.ts` (Akteur „skript“, Quelle nicht in `VERBINDLICH`) lief an der Übergangstabelle vorbei: 11 Regelverstöße am 14./15.12. aus cc-Läufen auf Owner-Auftrag, 3 × „wartet“ ohne Termin.

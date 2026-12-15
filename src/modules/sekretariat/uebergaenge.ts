@@ -192,6 +192,13 @@ export function istVerbindlich(quelle: string): boolean {
 }
 
 /** Felder, die zum Status gehören: Bei einer Abweisung bleiben sie wie vorher. */
+/** Wartedaten entfernen, wenn ein Vorgang „wartet“ verlässt (rein, getestet). */
+export function raeumeWartedaten(v: Partial<Vorgang>, von: VonStatus, nach: Status): void {
+  if (von !== 'wartet' || nach === 'wartet') return;
+  delete (v as any).warten;
+  delete (v as any).wartetAuf;
+}
+
 export const STATUS_FELDER = ['status', 'wartetAuf', 'warten', 'ruhen', 'geweckt', 'eigeneAntwort'] as const;
 export function stelleStatusWiederHer(v: Vorgang, alt: Partial<Vorgang>): void {
   for (const f of STATUS_FELDER) {
@@ -264,6 +271,11 @@ export async function pruefeVorSchreiben(c: Abfrage, p: {
   const r = await pruefeImBetrieb(c, p);
   const verbindlich = istVerbindlich(p.quelle);
   const abgewiesen = !r.erlaubt && verbindlich;
+  /* Fix c (Owner-Freigabe 15.12.2026 „ja, ausrollen.“): Wer „wartet“ verlässt, verliert die Wartedaten — hier, weil
+     jeder Schreiber vor dem Schreiben durchkommt. Befund L19 W2 Rettenbacher: offen, aber `warten` stand noch da, der
+     Dialog „Wartet…“ war mit der alten Bedingung vorbelegt. Bei Abweisung stellt der Aufrufer den Status her
+     (stelleStatusWiederHer) oder verwirft das Objekt (ROLLBACK). */
+  if (!abgewiesen && p.v) raeumeWartedaten(p.v, p.von, p.nach);
   return { pruefung: r, abgewiesen,
     /* nachRollback: der Aufrufer hat seine Transaktion schon zurückgerollt (Abweisung mit 409) — dann ohne SAVEPOINT. */
     protokolliere: (o) => protokolliereUebergang(c, o?.nachRollback ? { ...p, inTransaktion: false } : p, r,
