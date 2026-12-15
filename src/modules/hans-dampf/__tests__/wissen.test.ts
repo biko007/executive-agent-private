@@ -71,3 +71,13 @@ describe('Quellen', () => {
     expect(m).not.toMatch(/CREATE EXTENSION/i);
   });
 });
+
+describe('Vektorabfrage (Regression 15.12.2026)', () => {
+  test('jeder Parameter hat einen Typ und Fehler werden gemeldet, nicht verschluckt', () => {
+    const quelltext = fs.readFileSync(new URL('../wissen.ts', import.meta.url), 'utf8');
+    // Ohne $1::text lehnt Postgres die Vektorabfrage ab („could not determine data type of parameter $1“).
+    expect(quelltext).toMatch(/WHERE \$1::text IS NOT NULL AND modell = /);
+    expect(quelltext).toContain('vektorFehler = `Vektorabfrage:');
+    expect(quelltext).not.toContain('vektorWeg.catch(() => [])');
+  });
+});

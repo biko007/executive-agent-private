@@ -159,7 +159,7 @@ export async function abgleichen(maxEmbed: number): Promise<EinleseErgebnis> {
 export interface WissenTreffer { quelle: string; id: string; titel: string | null; datum: string | null; auszug: string; wege: string[] }
 
 /** Strukturiert (quelle, von/bis) + Volltext + pg_trgm + Vektor, per RRF zusammengeführt; je Dokument der beste Abschnitt. */
-export async function hybridSuche(suchtext: string, o: { quellen?: string[]; von?: string; bis?: string; anzahl?: number } = {}): Promise<{ treffer: WissenTreffer[]; vektor: boolean; modell: string | null }> {
+export async function hybridSuche(suchtext: string, o: { quellen?: string[]; von?: string; bis?: string; anzahl?: number } = {}): Promise<{ treffer: WissenTreffer[]; vektor: boolean; modell: string | null; vektor_fehler?: string }> {
   const filter: string[] = [];
   const args: unknown[] = [suchtext];
   if (o.quellen?.length) { args.push(o.quellen); filter.push(`quelle = ANY($${args.length}::text[])`); }
@@ -170,22 +170,29 @@ export async function hybridSuche(suchtext: string, o: { quellen?: string[]; von
     ORDER BY ts_rank_cd(tsv, websearch_to_tsquery('german', $1)) DESC LIMIT 40`, args);
   const trigramm = q(`SELECT id FROM hd_wissen WHERE $1 <% text ${wo} ORDER BY word_similarity($1, text) DESC LIMIT 40`, args);
   let vektorWeg: Promise<any[]> = Promise.resolve([]);
+  let vektorFehler: string | null = null;
   let modell: string | null = null;
   const vektor = await hatVektor().catch(() => false);
   if (vektor) {
-    const e = await einbetten([suchtext], 20_000).catch(() => null);
+    /* 45 s: läuft gerade das Einlesen, wartet die Anfrage beim Embedding-Dienst hinter einem Stapel
+       (Befund 15.12.2026: bei 20 s fiel der Vektorteil still aus). Fehler werden gemeldet, nicht verschluckt. */
+    const e = await einbetten([suchtext], 45_000).catch((x: any) => { vektorFehler = `Embedding: ${x?.message ?? x}`; return null; });
     if (e) {
       modell = e.modell;
       const va = [...args, vektorLiteral(e.vektoren[0]), e.modell];
-      vektorWeg = q(`SELECT id FROM hd_wissen WHERE modell = $${va.length} ${wo}
+      /* $1 (Suchtext) steht in args für die Filter-Nummerierung; Postgres verlangt, dass jeder Parameter
+         einen Typ hat — daher die ausdrückliche Nennung (Befund 15.12.2026: „could not determine data type of parameter $1“). */
+      vektorWeg = q(`SELECT id FROM hd_wissen WHERE $1::text IS NOT NULL AND modell = $${va.length} ${wo}
         ORDER BY embedding <=> $${va.length - 1}::vector LIMIT 40`, va);
     }
   }
-  const [a, b, c] = await Promise.all([volltext, trigramm.catch(() => []), vektorWeg.catch(() => [])]);
+  const [a, b, c] = await Promise.all([volltext, trigramm.catch(() => []), vektorWeg.catch((x: any) => { vektorFehler = `Vektorabfrage: ${x?.message ?? x}`; return []; })]);
   const wege = new Map<string, string[]>();
   for (const [name, l] of [['volltext', a], ['ähnlich geschrieben', b], ['Bedeutung', c]] as const) for (const r of l) wege.set(String(r.id), [...(wege.get(String(r.id)) ?? []), name]);
   const rang = rrf([a.map((r) => r.id), b.map((r) => r.id), c.map((r) => r.id)]);
-  if (!rang.length) return { treffer: [], vektor: vektor && !!modell, modell };
+  /* vektor = der Vektorteil hat wirklich mitgesucht, nicht nur „ist eingeschaltet“. */
+  const vektorAktiv = vektor && !!modell && !vektorFehler;
+  if (!rang.length) return { treffer: [], vektor: vektorAktiv, modell, ...(vektorFehler ? { vektor_fehler: vektorFehler } : {}) };
   const zeilen = await q(`SELECT id, quelle, schluessel, titel, datum, left(regexp_replace(text, '\\s+', ' ', 'g'), 320) auszug FROM hd_wissen WHERE id = ANY($1::bigint[])`,
     [rang.slice(0, 80).map((r) => r.id)]);
   const nachId = new Map(zeilen.map((z) => [String(z.id), z]));
@@ -198,5 +205,5 @@ export async function hybridSuche(suchtext: string, o: { quellen?: string[]; von
     treffer.push({ quelle: z.quelle, id: z.schluessel, titel: z.titel, datum: z.datum ? new Date(z.datum).toISOString().slice(0, 10) : null, auszug: z.auszug, wege: wege.get(r.id) ?? [] });
     if (treffer.length >= (o.anzahl ?? 10)) break;
   }
-  return { treffer, vektor: vektor && !!modell, modell };
+  return { treffer, vektor: vektorAktiv, modell, ...(vektorFehler ? { vektor_fehler: vektorFehler } : {}) };
 }

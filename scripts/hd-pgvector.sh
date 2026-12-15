@@ -49,6 +49,9 @@ PGPASSWORD="$POSTGRES_SUPERUSER_PASSWORD" psql -h 127.0.0.1 -U postgres -d "$DB"
 CREATE EXTENSION IF NOT EXISTS vector;
 ALTER TABLE hd_wissen ADD COLUMN IF NOT EXISTS embedding vector(1024);
 UPDATE hd_wissen SET embedding = embedding_roh::vector(1024) WHERE embedding IS NULL AND embedding_roh IS NOT NULL;
+-- Ohne parallele Helfer: der Container hat nur 64 MB /dev/shm (Befund 15.12.2026, „No space left on device“).
+SET max_parallel_maintenance_workers = 0;
+SET maintenance_work_mem = '256MB';
 CREATE INDEX IF NOT EXISTS hd_wissen_vektor ON hd_wissen USING hnsw (embedding vector_cosine_ops);
 DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'hd_lesen') THEN GRANT SELECT ON hd_wissen TO hd_lesen; END IF; END $$;
 SQL
