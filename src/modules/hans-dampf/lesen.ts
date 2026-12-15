@@ -381,6 +381,15 @@ export const LESEN: Record<string, (p: P) => Promise<any>> = {
     return { zeitzone: 'Europe/Berlin', von: tag(von), bis: tag(bis), termine: l };
   },
   async wissen_suchen(p) {
+    /* Paket 2: Hybridsuche über hd_wissen (Volltext + pg_trgm + Vektor). Leerer Speicher → bisherige Suche. */
+    const { hybridSuche } = await import('./wissen.js');
+    const quellen = p.quelle ? [String(p.quelle)] : ['report', 'handbuch', 'wiki'];
+    const h = await hybridSuche(String(p.suchtext ?? ''), { quellen, von: p.von, bis: p.bis, anzahl: 12 }).catch(() => null);
+    if (h?.treffer.length) {
+      return { treffer: h.treffer.map((t) => ({ art: t.quelle, id: t.id, titel: t.titel, datum: t.datum, auszug: t.auszug, gefunden_ueber: t.wege.join(', ') })),
+        suche: h.vektor ? 'Volltext + Schreibweise + Bedeutung' : 'Volltext + Schreibweise (Bedeutungssuche kommt mit pgvector)',
+        hinweis: 'Mit wissen_lesen (art, id) den ganzen Text lesen.' };
+    }
     const w = woerter(p.suchtext).map((x) => x.toLowerCase());
     const ws = alleWoerter(`concat_ws(' ', title, body_md)`, p.suchtext, 1);
     const wiki = await q(`SELECT slug id, title titel, category, left(regexp_replace(body_md, '\\s+', ' ', 'g'), 200) auszug FROM wiki_pages
@@ -415,7 +424,12 @@ export const LESEN: Record<string, (p: P) => Promise<any>> = {
       WHERE ${w.sql} AND NOT EXISTS (SELECT 1 FROM hd_entscheidungen n WHERE n.ersetzt = e.id) ORDER BY zeit DESC LIMIT 15`, w.args);
     const g = alleWoerter('text', p.suchtext, 1);
     const ges = await q(`SELECT zeit, kanal, rolle, left(text, 400) text FROM hd_gespraech WHERE ${g.sql} ORDER BY zeit DESC LIMIT 12`, g.args);
-    return { entscheidungen: ent.map((e) => ({ ...e, datum: tag(e.datum) })), gespraeche: ges };
+    /* Paket 2: dazu Entscheidungen, die der Bedeutung nach passen (auch mit anderen Wörtern). */
+    const { hybridSuche } = await import('./wissen.js');
+    const h = await hybridSuche(String(p.suchtext ?? ''), { quellen: ['entscheidung'], anzahl: 8 }).catch(() => null);
+    const ids = new Set(ent.map((e) => String(e.id)));
+    const aehnlich = (h?.treffer ?? []).filter((t) => !ids.has(t.id)).map((t) => ({ id: Number(t.id), titel: t.titel, datum: t.datum, auszug: t.auszug }));
+    return { entscheidungen: ent.map((e) => ({ ...e, datum: tag(e.datum) })), aehnliche_entscheidungen: aehnlich, gespraeche: ges };
   },
 };
 

@@ -21,9 +21,12 @@ import { lies, leseRolle, M365_POSTFAECHER, IMAP_POSTFAECHER } from './lesen.js'
 import { SCHREIBEN, type Kontext, istOwner } from './schreiben.js';
 import { kostenUsd, abrechnung, modellId } from './kosten.js';
 import { vermittle, VERMITTLER_PFAD } from './vermittler.js';
+import { wissenEinlesen } from './wissen.js';
 
 export { kostenUsd, abrechnung, PREISE } from './kosten.js';
 export { bindungLockern, betaKopf, VERMITTLER_PFAD } from './vermittler.js';
+export { abschnitteBilden, rrf, vektorLiteral, embedUrls, EMBED_MODELL } from './einbettung.js';
+export { hybridSuche, wissenEinlesen, reportDokumente, handbuchDokumente } from './wissen.js';
 export { ibanKuerzen, woerter, alleWoerter } from './lesen.js';
 export { telegramDateiname, telegramAuftragText, wortlautVomOwner, auftragAnCc, TELEGRAM_REGEL } from './schreiben.js';
 
@@ -51,7 +54,8 @@ export const WERKZEUGE: Array<[string, string, string, unknown, 'lesen' | 'schre
   ['bank_umsaetze', 'Bankumsätze', 'Bankumsätze (LIVE, alle Konten außer Familienkonten). Filter: Stichwort (Gegenseite/Zweck), Zeitraum, Betrag (±0,01), Konto.',
     S({ suchtext: str('optional'), von: str('optional JJJJ-MM-TT'), bis: str('optional JJJJ-MM-TT'), betrag: { type: 'number' }, konto: str('optional, Teil des Kontonamens') }), 'lesen'],
   ['kalender', 'Kalender', 'Termine im Kalender von Herrn Bickel (LIVE), Standard heute bis 14 Tage.', S({ von: str('optional JJJJ-MM-TT'), bis: str('optional JJJJ-MM-TT'), suchtext: str('optional') }), 'lesen'],
-  ['wissen_suchen', 'Wiki/Handbuch/Reports suchen', 'Sucht im Wiki, im Systemhandbuch und in den cc-Reports.', S({ suchtext: str('Stichwörter') }, ['suchtext']), 'lesen'],
+  ['wissen_suchen', 'Wiki/Handbuch/Reports suchen', 'Sucht im Wiki, im Systemhandbuch und in allen cc-Reports: nach Wörtern, ähnlicher Schreibweise und Bedeutung (findet auch Umschreibungen). Für Fragen wie „was wurde zu … gebaut/entschieden/gefunden“.',
+    S({ suchtext: str('Frage oder Stichwörter, ganze Sätze sind gut'), quelle: str('optional: report | handbuch | wiki'), von: str('optional JJJJ-MM-TT (Reports)'), bis: str('optional JJJJ-MM-TT') }, ['suchtext']), 'lesen'],
   ['wissen_lesen', 'Wiki/Handbuch/Report lesen', 'Liest einen Treffer aus wissen_suchen.', S({ art: str('wiki | handbuch | report'), id: str('aus wissen_suchen') }, ['art', 'id']), 'lesen'],
   ['erinnern', 'Gedächtnis durchsuchen', 'Sucht in gemerkten Entscheidungen/Merksätzen und früheren Gesprächen (alle Kanäle).', S({ suchtext: str('Stichwörter') }, ['suchtext']), 'lesen'],
   ['vorgang_antrag', 'Antrag an das Sekretariat', 'Schreibt in einen Vorgang über den Freigabeweg: kommentar, anweisung (Auftrag an cc, braucht Freigabe), wiedervorlage (datum), wartet (text=worauf, datum), ruhend (text=Bedingung, datum), aufwecken, erledigt; außerdem frist, tatsache, zaehlerstand, entwurf, status (gehen als Anweisung). Nur auf Wunsch von Herrn Bickel.',
@@ -225,6 +229,17 @@ export function registerHansDampf(api: any, deps: HansDampfDeps): void {
 
   // ── Vermittler (Opus 5.5) ──
   api.registerHttpRoute({ path: VERMITTLER_PFAD, auth: 'plugin', match: 'prefix', handler: (req: any, res: any) => vermittle(req, res, log) });
+
+  // ── Taktgeber Wissensspeicher (Paket 2): stündlich neue/geänderte Reports, Handbuch, Wiki, Entscheidungen;
+  //    höchstens 300 Embeddings je Lauf (rechnet im Container hd-ollama bzw. auf dem Mac mini). Lock 50. ──
+  if (!g.__ea_hansDampfWissenRegistered) {
+    g.__ea_hansDampfWissenRegistered = true;
+    const lauf = () => wissenEinlesen({ maxEmbed: 300 })
+      .then((r: any) => { if (!r.gesperrt && (r.geaendert || r.eingebettet)) api.logger?.info?.(`[hans-dampf] Wissen: ${r.geaendert} Dokumente neu/geändert, ${r.eingebettet} eingebettet`); })
+      .catch((e) => log(`[hans-dampf] Wissen: ${e?.message ?? e}`));
+    setTimeout(lauf, 3 * 60_000).unref?.();
+    setInterval(lauf, 60 * 60_000).unref?.();
+  }
 
   // ── Taktgeber: Inbox ins Protokoll (5 min), Berichte zurück (2 min) ──
   if (!g.__ea_hansDampfRegistered) {

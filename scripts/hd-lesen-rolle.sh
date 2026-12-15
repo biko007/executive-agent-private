@@ -19,7 +19,7 @@ umask 077
 ENV_DATEI="$HOME/.config/openclaw/env"
 set -a; . "$ENV_DATEI"; set +a
 DB=openclaw_core
-TABELLEN="sek_vorgaenge, sek_elemente, sek_ereignisse, sek_schritte, sharepoint_files, banking_accounts, banking_transactions, wiki_pages, hd_entscheidungen, hd_gespraech"
+TABELLEN="sek_vorgaenge, sek_elemente, sek_ereignisse, sek_schritte, sharepoint_files, banking_accounts, banking_transactions, wiki_pages, hd_entscheidungen, hd_gespraech, hd_wissen"
 
 if grep -q '^HD_POSTGRES_URL=' "$ENV_DATEI"; then echo "HD_POSTGRES_URL ist schon gesetzt — nichts zu tun"; exit 0; fi
 PW=$(head -c 24 /dev/urandom | base64 | tr -d '/+=')

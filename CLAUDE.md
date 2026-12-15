@@ -478,6 +478,7 @@ Bei neuem Prefix: CALLBACK_PREFIXES (index.ts) + diese Tabelle aktualisieren.
 47  Oura-Sync             health/oura.ts
 48  Memory-Sweep          memory/extract.ts
 49  Snow-Lauf            scripts/snow-lauf.ts (Global Snow Monitor, seit 01.12.2026)
+50  Hans-Dampf-Wissen    hans-dampf/wissen.ts (Einlesen/Embeddings hd_wissen, seit 15.12.2026)
 ```
 
 **Telegram-Binding (assertBoundOwner):**
