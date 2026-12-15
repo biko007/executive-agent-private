@@ -13,6 +13,7 @@
  *   POST /api/sekretariat/vorgaenge/<k>/schritte/<id>/vorschau
  *   POST /api/sekretariat/vorgaenge/<k>/schritte/<id>/freigeben  Header X-Approval-Token, Body aus der Vorschau
  *   POST /api/sekretariat/vorgaenge/<k>/schritte/<id>/ablehnen   { grund }
+ *   GET  /api/sekretariat/hans-dampf-kosten                      Kosten Hans Dampf: heute, 7 und 30 Tage, je Abrechnung (15.12.2026)
  *   POST /api/sekretariat/hans-dampf                             { text } Feld „Hans Dampf“ → Prompt-Inbox, QUELLE: Dashboard-Owner (13.12.2026)
  *   POST /api/sekretariat/vorgaenge/<k>/delegieren               { an: doris|matthias|thomas|null, benachrichtigen? }
  *   GET  /api/sekretariat/zahlungen                             Zahlungslauf: überweisen, abgebucht, Eingang, unklar, Konten
@@ -45,6 +46,7 @@ import { rueckmeldungen, graphEntwurfSuche } from './rueckmeldung.js';
 import { graphGet } from '../../shared/m365/index.js';
 import os from 'node:os';
 import path from 'node:path';
+import { query } from '../../shared/db/index.js';
 
 /* Rückmeldung auch beim Öffnen der Liste, höchstens alle 2 Minuten — so sieht der
    Owner ein fertiges Ergebnis, ohne auf den Stundenlauf zu warten. */
@@ -146,6 +148,8 @@ export function registerSekretariatHttpRoutes(api: any) {
         }
         /* Belegautomatik (Owner-Plan 07.12.2026): automatisch gebuchte Rechnungen der letzten 60 Tage. */
         if (methode === 'GET' && pfad === '/api/sekretariat/buchungen-auto') { json(res, 200, { buchungen: await autoBuchungen(60), schluesse: await autoSchluesse(60) }); return true; }
+        /* Hans Dampf (Bauauftrag 15.12.2026, Punkt 9): Kosten je Tag, selbst gerechnet (hd_kosten), nur lesend. */
+        if (methode === 'GET' && pfad === '/api/sekretariat/hans-dampf-kosten') { json(res, 200, await hansDampfKosten()); return true; }
         /* Zahlungslauf (Owner 09.12.2026): zu leistende Zahlungen, nur lesend. */
         if (methode === 'GET' && pfad === '/api/sekretariat/zahlungen') { json(res, 200, await zahlungsliste()); return true; }
         /* Punkt 2 (Owner 10.12.2026): Bewegungen > 100 € der letzten 30 Tage ohne Vorgang. */
@@ -262,4 +266,21 @@ export function registerSekretariatHttpRoutes(api: any) {
     },
   });
   api.logger?.info?.('[sekretariat] HTTP routes registered');
+}
+
+/** Kosten des Gesprächsagenten (Tabelle aus Modul hans-dampf); fehlt die Tabelle noch, Nullen statt Fehler. */
+export async function hansDampfKosten(): Promise<{ heute: number; tage7: number; tage30: number; aufrufe30: number; abrechnung: Record<string, number> }> {
+  try {
+    const { rows } = await query(`SELECT
+        coalesce(sum(kosten_usd) FILTER (WHERE zeit >= date_trunc('day', now() AT TIME ZONE 'Europe/Berlin') AT TIME ZONE 'Europe/Berlin'), 0)::float heute,
+        coalesce(sum(kosten_usd) FILTER (WHERE zeit > now() - interval '7 days'), 0)::float tage7,
+        coalesce(sum(kosten_usd), 0)::float tage30, count(*)::int aufrufe30,
+        coalesce(sum(kosten_usd) FILTER (WHERE abrechnung = 'api'), 0)::float api,
+        coalesce(sum(kosten_usd) FILTER (WHERE abrechnung = 'abo'), 0)::float abo
+      FROM hd_kosten WHERE zeit > now() - interval '30 days'`);
+    const r = rows[0];
+    return { heute: r.heute, tage7: r.tage7, tage30: r.tage30, aufrufe30: r.aufrufe30, abrechnung: { api: r.api, abo: r.abo } };
+  } catch {
+    return { heute: 0, tage7: 0, tage30: 0, aufrufe30: 0, abrechnung: { api: 0, abo: 0 } };
+  }
 }

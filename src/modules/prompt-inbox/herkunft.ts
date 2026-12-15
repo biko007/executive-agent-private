@@ -15,6 +15,12 @@
  *                                  `JJJJMMTT-HHMM-hansdampf-<nr>.txt`, erste
  *                                  Zeile „Hans-Dampf-Auftrag <nr>“). Gilt wie
  *                                  das Terminal, aber ohne Code/Commit/Deploy.
+ *   QUELLE: Telegram-Owner         Auftrag des Owners an Hans Dampf in Telegram
+ *                                  (Owner 15.12.2026 „Convenience is king“;
+ *                                  `JJJJMMTT-HHMM-telegram-<nr>.txt`, erste Zeile
+ *                                  „Telegram-Auftrag <nr>“, geschrieben nur vom
+ *                                  Werkzeug auftrag_an_cc nach Owner-Prüfung).
+ *                                  Rechte wie Dashboard-Owner.
  *
  * Ohne Kennzeichnung bleibt alles andere (Owner-Mail „Auftrag:“, sonstige
  * lokale Dateien). Direkte Terminal-Eingaben laufen nicht durch die Inbox.
@@ -35,6 +41,7 @@ export type Herkunft =
   | { art: 'chat'; kennung: string }
   | { art: 'dashboard' }
   | { art: 'owner-dashboard' }
+  | { art: 'owner-telegram' }
   | null;
 
 /** Zeitstempel des Pollers vor dem Namen in done/ (für Namen aus done/). */
@@ -59,6 +66,11 @@ export function herkunftAus(dateiname: string, text: string): Herkunft {
       && /^Hans-Dampf-Auftrag\s+\S+/.test(text.replace(/^\uFEFF/, ''))) {
     return { art: 'owner-dashboard' };
   }
+  /* Telegram über Hans Dampf: dieselbe Doppelprüfung (Name UND erste Zeile). */
+  if (/^\d{8}-\d{4}-telegram-[a-z0-9]{4,16}\.txt$/.test(name)
+      && /^Telegram-Auftrag\s+\S+/.test(text.replace(/^\uFEFF/, ''))) {
+    return { art: 'owner-telegram' };
+  }
   return null;
 }
 
@@ -66,6 +78,7 @@ export function herkunftAus(dateiname: string, text: string): Herkunft {
 export function quellenText(h: Herkunft): string | null {
   if (!h) return null;
   if (h.art === 'chat') return `Claude-Chat ${h.kennung}`;
+  if (h.art === 'owner-telegram') return 'Telegram-Owner';
   return h.art === 'owner-dashboard' ? 'Dashboard-Owner' : 'Dashboard-Freigabe';
 }
 

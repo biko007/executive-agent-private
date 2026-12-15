@@ -62,6 +62,7 @@ import { initCueCommands, registerCueCommands, initCueDelegation, noteInboundMes
 import { dropboxZugang } from './src/adapters/dropbox-zugang.js';
 import { ablageLauf, ablageProtokoll, ABLAGE_UHRZEIT } from './src/modules/report-ablage/index.js';
 import { kopfblockLesen, kopfblockFallback, uebernahmeNachricht, ergebnisNachricht, betreffFehlt, ergebnisKnoepfe, erzeugeNachlauf, } from './src/modules/report-telegram/index.js';
+import { registerHansDampf } from './src/modules/hans-dampf/index.js';
 import { systemNachricht, uhrzeit as systemUhrzeit, htmlEscape as htmlEscapeSystem, roteZoneKlartext, stillBeantwortet, } from './src/modules/system-telegram/index.js';
 import { KNOPF_PRAEFIX, ablaufZeitpunkt, knopfMarkup, pruefeKnopf, freigabeGesetztText, startFehlgeschlagenText, knopfErledigtText, NUTZUNG_TEXT, } from './src/modules/arm-freigabe/index.js';
 import { vormerkungLesen, vormerkungLoeschen } from './src/modules/arm-freigabe/vormerkung.js';
@@ -2186,7 +2187,8 @@ export default function (api) {
                 return { handeln: {}, zuordnungGezeigt: [], morgen: null };
             }
         })();
-        const { aktiv, ruhend } = zombieAuswahl(fristenAlle, diaet);
+        /* Umbau Stufe 5: Staffel – montags morgens kommen ruhende Punkte wieder einzeln (diaet.ts). */
+        const { aktiv, ruhend, wochen: ruhendWochen } = zombieAuswahl(fristenAlle, diaet, { jetzt: now, morgen: true });
         const vorbriefing = leseVorbriefing();
         const fragenKurz = (vorbriefing?.fragen ?? []).map(f => f.kurz);
         /* Snow Monitor (30.11.2026): an Berichtstagen eine Zeile, wenn das Snow Briefing
@@ -2241,6 +2243,7 @@ export default function (api) {
             etappenHeute: kurzEtappen(kurzTag),
             fristen: aktiv,
             ruhend: ruhend.length,
+            ruhendWochen,
             fristAusfall: kf.ausfall,
             zuordnung: { stand: vorbriefing, neu: vorbriefing ? zuordnungNeu(fragenKurz, diaet) : null, offen: (() => { try {
                     return leseOffeneZuordnungen();
@@ -4853,6 +4856,13 @@ export default function (api) {
         }, 30_000); // Check every 30 seconds
         api.logger.info('[wait-notifier] Wait-Notifier registered (30s poll, tmux bikosoc)');
     }
+    // ── Hans Dampf (Bauauftrag 15.12.2026): Fachwerkzeuge, Grundinformation, Gesprächs- und Kostenprotokoll, Opus-Vermittler ──
+    try {
+        registerHansDampf(api, { sendTelegram });
+    }
+    catch (e) {
+        api.logger.error(`[hans-dampf] Registrierung fehlgeschlagen: ${e.message}`);
+    }
     // ── Plugin HTTP routes on gateway port 18789 ─────────────────────────────
     // Register /health, /ready, /version, /location via api.registerHttpRoute()
     // so they run on the gateway's main port. The gateway checks plugin routes
@@ -5726,6 +5736,15 @@ export default function (api) {
         }
         catch (e) {
             api.logger.error(`[location] Migration failed: ${e.message}`);
+        }
+        // ── Hans Dampf Migrations (15.12.2026) ───────────────────────────────
+        try {
+            const hdApplied = await runMigrations(path.join(__dirname, 'src/modules/hans-dampf/migrations'), 'hans-dampf');
+            if (hdApplied > 0)
+                api.logger.info(`[hans-dampf] Applied ${hdApplied} migration(s)`);
+        }
+        catch (e) {
+            api.logger.error(`[hans-dampf] Migration failed: ${e.message}`);
         }
         // ── Links Migrations (Sprint 9) ──────────────────────────────────────
         try {

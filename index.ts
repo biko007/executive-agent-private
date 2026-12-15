@@ -156,6 +156,7 @@ import {
   kopfblockLesen, kopfblockFallback, uebernahmeNachricht, ergebnisNachricht, betreffFehlt,
   ergebnisKnoepfe, erzeugeNachlauf,
 } from './src/modules/report-telegram/index.js';
+import { registerHansDampf } from './src/modules/hans-dampf/index.js';
 import {
   systemNachricht, freigabeZeile, uhrzeit as systemUhrzeit,
   htmlEscape as htmlEscapeSystem, roteZoneKlartext, stillBeantwortet,
@@ -5156,6 +5157,13 @@ export default function (api: any) {
     api.logger.info('[wait-notifier] Wait-Notifier registered (30s poll, tmux bikosoc)');
   }
 
+  // ── Hans Dampf (Bauauftrag 15.12.2026): Fachwerkzeuge, Grundinformation, Gesprächs- und Kostenprotokoll, Opus-Vermittler ──
+  try {
+    registerHansDampf(api, { sendTelegram });
+  } catch (e: any) {
+    api.logger.error(`[hans-dampf] Registrierung fehlgeschlagen: ${e.message}`);
+  }
+
   // ── Plugin HTTP routes on gateway port 18789 ─────────────────────────────
   // Register /health, /ready, /version, /location via api.registerHttpRoute()
   // so they run on the gateway's main port. The gateway checks plugin routes
@@ -6078,6 +6086,14 @@ export default function (api: any) {
       if (locationApplied > 0) api.logger.info(`[location] Applied ${locationApplied} migration(s)`);
     } catch (e: any) {
       api.logger.error(`[location] Migration failed: ${e.message}`);
+    }
+
+    // ── Hans Dampf Migrations (15.12.2026) ───────────────────────────────
+    try {
+      const hdApplied = await runMigrations(path.join(__dirname, 'src/modules/hans-dampf/migrations'), 'hans-dampf');
+      if (hdApplied > 0) api.logger.info(`[hans-dampf] Applied ${hdApplied} migration(s)`);
+    } catch (e: any) {
+      api.logger.error(`[hans-dampf] Migration failed: ${e.message}`);
     }
 
     // ── Links Migrations (Sprint 9) ──────────────────────────────────────

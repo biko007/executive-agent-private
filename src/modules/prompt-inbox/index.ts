@@ -15,6 +15,7 @@ import {
 } from './bereitschaft.js';
 import { pruefeArmBedarf } from '../arm-status/index.js';
 import { herkunftAus, mitQuelle, quellenText } from './herkunft.js';
+export { herkunftAus, quellenText } from './herkunft.js';
 import { query as dbAbfrageStandard } from '../../shared/db/index.js';
 
 export interface PromptInboxResult {

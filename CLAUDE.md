@@ -161,7 +161,7 @@ oder der Owner-Satz, der genau diese Änderung freigibt). Sonst nur lesen, prüf
 Report mit `status: aktion` und dem fehlenden Freigabewort. Dashboard-Freigaben gelten für genau
 den freigegebenen Vorgang. `QUELLE: Dashboard-Owner` (Feld „Hans Dampf“ im Sekretariat, Owner 13.12.2026) gilt wie
 Owner am Terminal, auch über mehrere Vorgänge, aber **ohne** Codeänderung, Commit, Push oder Deploy (dann
-Report `status: aktion`); keine Mail, keine Zahlung. Report-Kopf trägt `quelle: <wie Kopfzeile>`. Code `src/modules/prompt-inbox/herkunft.ts`.
+Report `status: aktion`); keine Mail, keine Zahlung. `QUELLE: Telegram-Owner` (Owner gibt Hans Dampf in Telegram ausdrücklich einen Auftrag an cc, ab 15.12.2026) gilt genauso wie Dashboard-Owner. Report-Kopf trägt `quelle: <wie Kopfzeile>`. Code `src/modules/prompt-inbox/herkunft.ts`.
 
 **C8 — Gate-Schutz:**
 Kein Gate/Test darf aufgeweicht oder umgangen werden, um grün zu werden; Änderungen an
