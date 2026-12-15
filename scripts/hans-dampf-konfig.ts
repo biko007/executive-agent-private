@@ -44,8 +44,11 @@ export function anwenden(j: any, art: 'an' | 'abo', schluessel: string): any {
   k.tools.exec = { ...(k.tools.exec ?? {}), security: 'deny' };
   k.plugins ??= {}; k.plugins.slots ??= {}; k.plugins.entries ??= {};
   k.plugins.slots.memory = 'none';
+  /* memory-core ausdrücklich aus. NICHT dreaming.enabled=false setzen: jede Einstellung unter config
+     gilt in OpenClaw 2026.9.1 als „tool configured“ und schaltet das Plugin automatisch EIN (Befund 15.12.2026). */
   const mc = k.plugins.entries['memory-core'] ??= {};
-  mc.config = { ...(mc.config ?? {}), dreaming: { ...(mc.config?.dreaming ?? {}), enabled: false } };
+  mc.enabled = false;
+  if (mc.config?.dreaming) delete mc.config.dreaming;
   if (art === 'an') {
     k.models ??= {}; k.models.providers ??= {};
     k.models.providers.anthropic = {
@@ -63,7 +66,7 @@ function zeigen(j: any) {
     modell: d.model?.primary, abrechnung: String(d.model?.primary ?? '').startsWith('claude-cli/') ? 'abo' : 'api',
     schluessel: j.models?.providers?.anthropic?.apiKey?.id ?? null, baseUrl: j.models?.providers?.anthropic?.baseUrl ?? null,
     werkzeuge: j.tools?.allow?.length ?? 'alle', exec: j.tools?.exec?.security ?? 'Standard',
-    gedaechtnis: j.plugins?.slots?.memory ?? 'Standard', skipBootstrap: d.skipBootstrap ?? false,
+    gedaechtnis: j.plugins?.slots?.memory ?? 'Standard', memoryCore: j.plugins?.entries?.['memory-core']?.enabled ?? 'Standard', skipBootstrap: d.skipBootstrap ?? false,
     compaction: d.compaction?.enabled ?? true, pruning: d.contextPruning?.mode ?? 'Standard', heartbeat: d.heartbeat?.every ?? 'Standard',
     sicherung: fs.existsSync(SICHERUNG),
   }, null, 1));
