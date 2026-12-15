@@ -98,7 +98,26 @@
   "contracts": {
     "tools": [
       "wiki_search",
-      "wiki_read"
+      "wiki_read",
+      "vorgang_suchen",
+      "vorgang_stand",
+      "mail_suchen",
+      "mail_lesen",
+      "mail_anhang_senden",
+      "datei_suchen",
+      "datei_senden",
+      "bank_konten",
+      "bank_umsaetze",
+      "kalender",
+      "wissen_suchen",
+      "wissen_lesen",
+      "erinnern",
+      "vorgang_antrag",
+      "vorgang_freigeben",
+      "mail_entwurf",
+      "anhang_ablegen",
+      "auftrag_an_cc",
+      "merken"
     ]
   },
   "toolMetadata": {
@@ -106,6 +125,63 @@
       "optional": false
     },
     "wiki_read": {
+      "optional": false
+    },
+    "vorgang_suchen": {
+      "optional": false
+    },
+    "vorgang_stand": {
+      "optional": false
+    },
+    "mail_suchen": {
+      "optional": false
+    },
+    "mail_lesen": {
+      "optional": false
+    },
+    "mail_anhang_senden": {
+      "optional": false
+    },
+    "datei_suchen": {
+      "optional": false
+    },
+    "datei_senden": {
+      "optional": false
+    },
+    "bank_konten": {
+      "optional": false
+    },
+    "bank_umsaetze": {
+      "optional": false
+    },
+    "kalender": {
+      "optional": false
+    },
+    "wissen_suchen": {
+      "optional": false
+    },
+    "wissen_lesen": {
+      "optional": false
+    },
+    "erinnern": {
+      "optional": false
+    },
+    "vorgang_antrag": {
+      "optional": false
+    },
+    "vorgang_freigeben": {
+      "optional": false
+    },
+    "mail_entwurf": {
+      "optional": false
+    },
+    "anhang_ablegen": {
+      "optional": false
+    },
+    "auftrag_an_cc": {
+      "optional": false
+    },
+    "merken": {
       "optional": false
     }
   }

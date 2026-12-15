@@ -49,16 +49,19 @@ export function anwenden(j: any, art: 'an' | 'abo', schluessel: string): any {
   k.tools.exec = { ...(k.tools.exec ?? {}), security: 'deny' };
   k.plugins ??= {}; k.plugins.slots ??= {}; k.plugins.entries ??= {};
   k.plugins.slots.memory = 'none';
+  /* memory-core ausdrücklich aus. NICHT dreaming.enabled=false setzen: jede Einstellung unter config
+     gilt in OpenClaw 2026.9.1 als „tool configured“ und schaltet das Plugin automatisch EIN (Befund 15.12.2026). */
   const mc = k.plugins.entries['memory-core'] ??= {};
-  mc.config = { ...(mc.config ?? {}), dreaming: { ...(mc.config?.dreaming ?? {}), enabled: false } };
+  mc.enabled = false;
+  if (mc.config?.dreaming) delete mc.config.dreaming;
   if (art === 'an') {
     k.models ??= {}; k.models.providers ??= {};
     k.models.providers.anthropic = {
       ...(k.models.providers.anthropic ?? {}),
       apiKey: { source: 'env', provider: 'default', id: schluessel },
       baseUrl: `http://127.0.0.1:18789${VERMITTLER_PFAD}`,
-      /* OpenClaw 2026.9.1 kennt Opus 5.5 nicht im Katalog: ohne diese Definition meldet `models status`
-         „Auth readiness could not be confirmed“ (Smoke rot, Befund 15.12.2026) und die Kosten bleiben 0 $. */
+      /* OpenClaw 2026.9.1 kennt Opus 5.5 nicht im Katalog; die Definition gibt Kontextgröße und Preise vor.
+         `models status` bleibt trotzdem „indeterminate“ — der Smoke-Test belegt die Route per count_tokens. */
       models: [OPUS_55],
     };
   }

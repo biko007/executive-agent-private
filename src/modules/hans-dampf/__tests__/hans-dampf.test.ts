@@ -131,9 +131,21 @@ describe('Konfiguration (scripts/hans-dampf-konfig.ts)', () => {
     expect(k.tools.exec.security).toBe('deny');
     expect(k.tools.media.audio.enabled).toBe(true);
     expect(k.plugins.slots.memory).toBe('none');
+    expect(k.plugins.entries['memory-core'].enabled).toBe(false);
+    expect(k.plugins.entries['memory-core'].config?.dreaming).toBeUndefined();
     expect(k.agents.defaults.compaction).toEqual({ mode: 'safeguard', enabled: false });
     expect(k.models.providers.anthropic.apiKey).toEqual({ source: 'env', provider: 'default', id: 'ANTHROPIC_API_KEY' });
     expect(JSON.stringify(k)).not.toMatch(/sk-ant/);
     expect(alt.agents.defaults.model.primary).toBe('openai/gpt-5.6-sol');
+  });
+});
+
+describe('Plugin-Manifest', () => {
+  test('jedes Fachwerkzeug steht in contracts.tools (sonst lädt OpenClaw es nicht, Befund 15.12.2026)', () => {
+    const m = JSON.parse(fs.readFileSync(path.join(DIR, '..', '..', '..', 'openclaw.plugin.json'), 'utf8'));
+    for (const n of HD_WERKZEUGE) {
+      expect(m.contracts.tools).toContain(n);
+      expect(m.toolMetadata[n]).toEqual({ optional: false });
+    }
   });
 });
