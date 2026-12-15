@@ -298,6 +298,40 @@ describe('Stufe 2 verbindlich: Schreiber 15 (Korrektur)', () => {
   });
 });
 
+describe('Stufe 2 Nachtrag 15.12.2026: Bereinigungsskript verbindlich', () => {
+  /* Befund: vorgaenge-bereinigen.ts lief als Akteur „skript“ nur beobachtet an der Tabelle vorbei (11 Regelverstöße,
+     3 × wartet ohne Termin). Jetzt Akteur cc, Quelle verbindlich, wartet mit abgeleitetem Termin. */
+  test('Quelle vorgaenge-bereinigen ist verbindlich', async () => {
+    const { istVerbindlich } = await import('../uebergaenge.js');
+    expect(istVerbindlich('vorgaenge-bereinigen')).toBe(true);
+  });
+  test('cc: offen → wartet mit abgeleitetem Termin erlaubt, ohne Termin nicht; wartet → offen abgewiesen', async () => {
+    const { ergaenzeKorrekturStatus } = await import('../uebergaenge.js');
+    const v: any = { kennung: 'v-b1', status: 'offen', wartetAuf: 'Antwort energiekonzept', frist: null };
+    expect(pruefeUebergang({ von: 'offen', nach: 'wartet', akteur: 'cc', v: { ...v } }).erlaubt).toBe(false);
+    ergaenzeKorrekturStatus(v, 'wartet', '2026-12-15T07:00:00.000Z');
+    expect(v.warten).toMatchObject({ worauf: 'Antwort energiekonzept', termin: '2026-12-29' });
+    expect(pruefeUebergang({ von: 'offen', nach: 'wartet', akteur: 'cc', v }).erlaubt).toBe(true);
+    expect(pruefeUebergang({ von: 'wartet', nach: 'offen', akteur: 'cc', v: {} as any }).erlaubt).toBe(false);
+    expect(pruefeUebergang({ von: 'offen', nach: 'erledigt', akteur: 'cc', v: {} as any }).erlaubt).toBe(true);
+  });
+  test('sichereStand mit Quelle vorgaenge-bereinigen weist cc wartet → offen ab', async () => {
+    const s: any = await sp.ladeStand(u.zustand);
+    const v = s.vorgaenge.find((x: any) => x.kennung === 'v-0000007b');
+    v.warten = { worauf: 'Owner', termin: '2026-12-20', seit: '2026-12-10T00:00:00Z', betrag: null, worte: [], quelle: 'cc' };
+    await sp.sichereStand(u.zustand, s, { akteur: 'owner', quelle: 'test' });
+    const s2: any = await sp.ladeStand(u.zustand);
+    s2.vorgaenge.find((x: any) => x.kennung === 'v-0000007b').status = 'offen';
+    const r = await sp.sichereStand(u.zustand, s2, { akteur: 'cc', quelle: 'vorgaenge-bereinigen' });
+    expect(r.abgewiesen).toContain('v-0000007b');
+    expect((await sp.ladeStand(u.zustand)).vorgaenge.find((x: any) => x.kennung === 'v-0000007b')!.status).toBe('wartet');
+    /* Fixture für Stufe 4 (wartet ohne Termin) wiederherstellen. */
+    const s3: any = await sp.ladeStand(u.zustand);
+    delete s3.vorgaenge.find((x: any) => x.kennung === 'v-0000007b').warten;
+    await sp.sichereStand(u.zustand, s3, { akteur: 'owner', quelle: 'test' });
+  });
+});
+
 describe('Stufe 3: Anzeigeregel', () => {
   test('Schrittzustände statt Vorgangsstatus', () => {
     expect(akte.anzeigeVon('offen', { art: 'freigabe', status: 'offen' })).toBe('Wartet auf Ihre Freigabe');

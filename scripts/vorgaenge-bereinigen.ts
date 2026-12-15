@@ -23,6 +23,7 @@ import path from 'node:path';
 import { query, closePool } from '../src/shared/db/index.js';
 import { ladeStand, sichereStand, schreibeAbbild } from '../src/modules/sekretariat/speicher.js';
 import { ruhenBedingung, type RuhenBedingung } from '../src/modules/sekretariat/ruhen.js';
+import { ergaenzeKorrekturStatus } from '../src/modules/sekretariat/uebergaenge.js';
 
 const ZUSTAND = path.join(os.homedir(), '.openclaw', 'workspace', 'artifacts', 'personal', 'sekretariat');
 const SPEC = path.join(os.homedir(), 'bikosoc-spec');
@@ -253,19 +254,29 @@ async function anwenden(planDatei: string) {
     if (ruhen) v.ruhen = ruhen; else delete v.ruhen;
     if (p.naechsterSchritt) v.naechsterSchritt = p.naechsterSchritt;
     if (p.status === 'wartet') v.wartetAuf = p.wartetAuf || v.wartetAuf || 'Antwort der Gegenseite';
+    /* Umbau Stufe 2 (Nachtrag 15.12.2026): „wartet“ nur mit Termin – wie die Korrektur (Frist, sonst 14 Tage). */
+    if (p.status === 'wartet') { delete v.warten; ergaenzeKorrekturStatus(v, 'wartet', zeit); }
+    else if (p.status !== 'ruhend') delete v.warten;
     v.aktualisiert = zeit;
     if (p.status === 'erledigt') erloeschen.add(v.kennung);
     if (alt !== p.status) { ereignisse.push([v.kennung, `Bereinigung: ${alt} → ${p.status} — ${p.grund}`, { alt, neu: p.status }]); geaendert++; }
   }
   /* Ziele, die die KI als „erledigt/wartet“ bewertet hat, wurden oben schon gesetzt (eigener Eintrag). */
-  await sichereStand(ZUSTAND, s, { akteur: 'skript', quelle: 'vorgaenge-bereinigen' });
+  /* Umbau Stufe 2 (Nachtrag 15.12.2026): Das Skript läuft nur durch cc auf Owner-Auftrag → Akteur „cc“, und seine
+     Quelle ist verbindlich (uebergaenge.ts VERBINDLICH). Bis dahin lief es als „skript“ nur beobachtet an der Tabelle
+     vorbei (11 Regelverstöße 14./15.12.). Abgewiesene Wechsel bekommen weder Verlaufseintrag noch erloschene Schritte. */
+  const ergebnis = await sichereStand(ZUSTAND, s, { akteur: 'cc', quelle: 'vorgaenge-bereinigen' });
+  const abgewiesen = new Set(ergebnis.abgewiesen ?? []);
+  for (const k of abgewiesen) erloeschen.delete(k);
+  for (let i = ereignisse.length - 1; i >= 0; i--) if (abgewiesen.has(ereignisse[i][0]) && !ereignisse[i][2]?.ziel && !ereignisse[i][2]?.quelle) ereignisse.splice(i, 1);
+  if (abgewiesen.size) uebersprungen.push(...[...abgewiesen].map((k) => `${k}: von der Übergangstabelle abgewiesen`));
   for (const [vorgang, text, daten] of ereignisse) {
     await query(`INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ($1,'statuswechsel','system','bereinigung',$2,$3::jsonb,$4)`,
       [vorgang, text.slice(0, 900), JSON.stringify({ ...daten, plan: path.basename(planDatei) }), zeit]);
   }
   const erl = erloeschen.size ? await query(`UPDATE sek_schritte SET status = 'erloschen', updated_at = now() WHERE vorgang = ANY($1) AND status IN ('offen','pruefen') RETURNING id`, [[...erloeschen]]) : { rows: [] };
   await schreibeAbbild(ZUSTAND);
-  console.log(JSON.stringify({ statusGeaendert: geaendert, zusammengefuehrt: zusammen, schritteErloschen: erl.rows.length, sicherung: stempel, uebersprungen }));
+  console.log(JSON.stringify({ statusGeaendert: geaendert, zusammengefuehrt: zusammen, schritteErloschen: erl.rows.length, sicherung: stempel, abgewiesen: abgewiesen.size, uebersprungen }));
 }
 
 try {

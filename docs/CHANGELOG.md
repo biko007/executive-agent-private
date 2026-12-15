@@ -4,6 +4,12 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 15.12.2026 — Bereinigungsskript verbindlich (Umbau Stufe 2, Nachtrag)
+
+- Befund: `vorgaenge-bereinigen.ts` (Akteur „skript“, Quelle nicht in `VERBINDLICH`) lief an der Übergangstabelle vorbei: 11 Regelverstöße am 14./15.12. aus cc-Läufen auf Owner-Auftrag, 3 × „wartet“ ohne Termin.
+- Jetzt Akteur `cc`, Quelle `vorgaenge-bereinigen` verbindlich; „wartet“ mit Termin (`ergaenzeKorrekturStatus`); abgewiesene Wechsel ohne Verlaufseintrag und ohne erloschene Schritte. Tests in `uebergaenge.test.ts` (3 neue Fälle).
+- Daten: Die drei Vorgänge ohne Termin per Korrektur nachgezogen.
+
 ## 15.12.2026 — Thread-Geschwister („Freigabe Thread-Geschwister“)
 
 - Befund N24-Aufzug 10.12.2026: „Fw:“ (08:06) und „Re: Aufzug defekt“ (08:40) von Bauser verwiesen nur auf die nie erfasste GMX-Mail der Mieterin; die Thread-Regel kannte nur Eltern/Kind, und die KI sah den neuen Vorgang damals nicht (Liste, behoben 14.12.) → Doppel.
