@@ -17,6 +17,7 @@ import { jsonAus } from './belegautomatik.js';
 import { kostenUsd, ohneZugangsdaten, type KiClient } from './ki.js';
 import { gesundheitImText } from './element.js';
 import { maskiere } from '../mail-register/relevanz.js';
+import { KARTEN_LASTSCHRIFT } from './bewegungen.js';
 import type { Vorgang } from './lauf.js';
 
 export type ZahlungsArt = 'ueberweisen' | 'lastschrift' | 'karte' | 'erstattung' | 'keine';
@@ -134,10 +135,16 @@ export interface ZahlungsZeile {
   faellig: string | null; ueberfaellig: boolean; konto: string | null; zweck: string | null; frage: string | null;
   /** Konto nicht aus dem Schritt, sondern aus der letzten Zahlung an denselben Empfänger (Liquidität, Owner 13.12.2026) */
   kontoVermutet?: boolean;
+  /** Fälligkeit nicht aus dem Zahlungsplan, sondern aus der Frist des Vorgangs (Owner 15.12.2026) */
+  faelligAusFrist?: boolean;
+  /** Zeile ohne Vorgang, aus den Bankumsätzen hochgerechnet (Owner 15.12.2026): wiederkehrende Lastschrift bzw. Kartenabrechnung */
+  ausBank?: 'wiederkehrend' | 'karte';
 }
 export interface KontoSumme { konto: string; name: string | null; summe: number; saldo: number | null; stand: string | null; reicht: boolean | null }
 export interface Zahlungsliste {
   stand: string; ueberweisen: ZahlungsZeile[]; abbuchung: ZahlungsZeile[]; eingang: ZahlungsZeile[]; unklar: ZahlungsZeile[];
+  /** Erwartete Abbuchungen ohne Vorgang aus den Bankumsätzen (wiederkehrende Lastschriften, Kartenabrechnungen; Owner 15.12.2026) */
+  wiederkehrend: ZahlungsZeile[];
   konten: KontoSumme[]; woche: { anzahl: number; summe: number; ueberfaellig: number };
 }
 
@@ -177,20 +184,117 @@ export function vermuteKonto(empfaenger: string | null, historie: ZahlungsHistor
   return null;
 }
 
+/** Familien-Vorgang: Mandant „familie“ oder Kurzname „Fam-…“/„Familie-…“ (Owner 15.12.2026). */
+export function istFamilie(v: Pick<Vorgang, 'mandant' | 'kurz'>): boolean {
+  return v.mandant === 'familie' || /^fam(ilie)?[-_]/i.test(v.kurz ?? '');
+}
+
+/** Wörter eines Empfängers ab 4 Zeichen ohne Füllwörter. */
+function empfaengerWorte(t: string | null): string[] {
+  return [...new Set(String(t ?? '').toLowerCase().split(/[^a-zäöüß0-9]+/))].filter((w) => w.length >= 4 && !KONTO_FUELL.has(w));
+}
+/** Derselbe Empfänger: gleiches erstes kennzeichnendes Wort ab 4 Zeichen („Zisch-Frisch“ ↔ „Zisch Frisch Getränke“).
+    Nicht jedes gemeinsame Wort: „Stadt Tuttlingen Forstamt“ ist nicht „Stadtwerke Tuttlingen“. „SWT“ = Stadtwerke Tuttlingen. */
+export function gleicherEmpfaenger(a: string | null, b: string | null): boolean {
+  const kurz = (t: string | null) => String(t ?? '').toLowerCase().replace(/stadtwerke tuttlingen/g, 'swt');
+  if (/\bswt\b/.test(kurz(a)) && /\bswt\b/.test(kurz(b))) return true;
+  const wa = empfaengerWorte(a)[0], wb = empfaengerWorte(b)[0];
+  return !!wa && wa === wb;
+}
+
+// ── Aus der Bank hochgerechnet (Owner 15.12.2026: „Ja, Behebung bauen, alle vier Punkte“) ──────────────────────
+
+export interface Abgang { ende: string; gegenueber: string; betrag: number; datum: string; referenz: string; code: string; ibanGegen: string }
+
+/** Kartenzahlung, Kartenabrechnung oder Bankentgelt: nie „wiederkehrende Lastschrift“. */
+const KEINE_LASTSCHRIFT = /\bECTL\b|\bum \d\d:\d\d(:\d\d)? Uhr|girocard|Abrechnung EREF: KK[VM]|Entgeltabrechnung/i;
+
+function plusMonat(datum: string, n = 1): string {
+  const [j, m, t] = datum.split('-').map(Number);
+  const ziel = new Date(Date.UTC(j, m - 1 + n, 1));
+  const letzter = new Date(Date.UTC(ziel.getUTCFullYear(), ziel.getUTCMonth() + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(ziel.getUTCFullYear(), ziel.getUTCMonth(), Math.min(t, letzter))).toISOString().slice(0, 10);
+}
+
+/**
+ * Wiederkehrende Abbuchungen (rein, getestet). Je Konto und Gegenüber: Abgänge in mindestens 3 der letzten 4 Monate, je
+ * Monat höchstens 2 Buchungstage, Tag im Monat schwankt höchstens 6 Tage. So fallen Einkäufe (Milkau, Amazon, PayPal:
+ * viele Tage je Monat) heraus, Abschläge mit vielen Lastschriften am selben Tag (SWT) zählen als eine Zahlung.
+ * Betrag = Summe des letzten Monats, Fälligkeit = letzte Buchung + 1 Monat (bis sie nicht mehr in der Vergangenheit liegt).
+ * Ohne eigene Konten (Umbuchungen), ohne Kartenzahlungen und Bankentgelte. Gerechnet wird nur aus Bankdaten, keine KI.
+ */
+export function wiederkehrendeAbbuchungen(abgaenge: Abgang[], heute: string, eigeneIbans: Set<string> = new Set()): ZahlungsZeile[] {
+  const ab = new Date(Date.parse(`${heute}T00:00:00Z`) - 125 * 86_400_000).toISOString().slice(0, 10);
+  const gruppen = new Map<string, Abgang[]>();
+  for (const a of abgaenge) {
+    if (a.betrag >= 0 || a.datum < ab || a.datum > heute || !a.gegenueber.trim()) continue;
+    if (KEINE_LASTSCHRIFT.test(a.referenz) || /KARTE/i.test(a.code) || eigeneIbans.has(a.ibanGegen)) continue;
+    if (inhaberSchluessel(a.gegenueber) === 'jürgen bickel') continue;   // Umbuchung an sich selbst
+    /* Lastschriften und Überweisungen an dasselbe Gegenüber getrennt: eine einzelne Überweisung (SWT …9268 am 14.12.) stört
+       sonst das Muster der Abschläge. Daueraufträge der KSK heißen „EINZELUEBERWEISUNG“ und bleiben Überweisungen. */
+    const klasse = /LASTSCHRIFT|EINZUG/i.test(a.code) ? 'ls' : /UEBERWEISUNG|DAUERAUFTRAG/i.test(a.code) ? 'ue' : '';
+    const k = `${a.ende}|${a.gegenueber.trim().toLowerCase()}|${klasse}`;
+    (gruppen.get(k) ?? gruppen.set(k, []).get(k)!).push(a);
+  }
+  const raus: ZahlungsZeile[] = [];
+  for (const liste of gruppen.values()) {
+    const monate = new Map<string, Abgang[]>();
+    for (const a of liste) (monate.get(a.datum.slice(0, 7)) ?? monate.set(a.datum.slice(0, 7), []).get(a.datum.slice(0, 7))!).push(a);
+    if (monate.size < 3) continue;
+    if ([...monate.values()].some((m) => new Set(m.map((a) => a.datum)).size > 2)) continue;
+    const tage = liste.map((a) => Number(a.datum.slice(8, 10)));
+    if (Math.max(...tage) - Math.min(...tage) > 6) continue;
+    const letzterMonat = [...monate.keys()].sort().at(-1)!;
+    const im = monate.get(letzterMonat)!;
+    const letzte = im.map((a) => a.datum).sort().at(-1)!;
+    let faellig = plusMonat(letzte);
+    for (let i = 2; faellig < heute && i < 6; i++) faellig = plusMonat(letzte, i);
+    const betrag = Math.round(-im.reduce((s, a) => s + a.betrag, 0) * 100) / 100;
+    raus.push({ vorgang: '', kurz: null, titel: 'wiederkehrend', objekt: null, art: 'lastschrift', betrag, empfaenger: im[0].gegenueber.trim(),
+      faellig, ueberfaellig: false, konto: im[0].ende,
+      zweck: `wiederkehrend, ${monate.size} Monate, zuletzt ${letzte.split('-').reverse().join('.')}${im.length > 1 ? ` (${im.length} Lastschriften)` : ''}`,
+      frage: null, ausBank: 'wiederkehrend' });
+  }
+  return raus;
+}
+
+/** Nächster Abrechnungstag der Volksbank-Karten: erster Bankarbeitstag des Folgemonats (Bankumsätze: 01.09., 01.10., 02.11., 01.12.). */
+export function naechsterKartentag(heute: string): string {
+  const [j, m] = heute.split('-').map(Number);
+  const d = new Date(Date.UTC(j, m, 1));
+  const frei = (x: Date) => x.getUTCDay() === 0 || x.getUTCDay() === 6 || (x.getUTCMonth() === 0 && x.getUTCDate() === 1);
+  while (frei(d)) d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Kartenabrechnungen (rein, getestet): Kartensaldo als Abbuchung zum nächsten Abrechnungstag auf dem Belastungskonto. */
+export function kartenabrechnungen(karten: Array<{ karte: string; belastung: string; name: string | null; saldo: number | null; stand: string | null }>, heute: string): ZahlungsZeile[] {
+  const tag = naechsterKartentag(heute);
+  return karten.filter((k) => k.saldo != null && k.saldo < 0).map((k) => ({
+    vorgang: '', kurz: null, titel: 'Kartenabrechnung', objekt: null, art: 'karte' as ZahlungsArt, betrag: Math.round(-k.saldo! * 100) / 100,
+    empfaenger: `Kartenabrechnung ${k.name ?? k.karte}`, faellig: tag, ueberfaellig: false, konto: k.belastung,
+    zweck: `ca., Kartensaldo${k.stand ? ` Stand ${k.stand.split('-').reverse().join('.')}` : ''}`, frage: null, ausBank: 'karte' as const }));
+}
+
 /** Blöcke bilden (rein, getestet). `heute` JJJJ-MM-TT. */
 export function bildeListe(vorgaenge: Vorgang[], heute: string, konten: Array<{ ende: string; name: string | null; saldo: number | null; stand: string | null }> = [],
-  historie: ZahlungsHistorie[] = [], objektInhaber: Record<string, string> = {}): Zahlungsliste {
+  historie: ZahlungsHistorie[] = [], objektInhaber: Record<string, string> = {}, bank: ZahlungsZeile[] = []): Zahlungsliste {
   const zeilen: Array<ZahlungsZeile & { sicher: boolean }> = [];
   for (const v of vorgaenge) {
     const p = v.zahlungsplan;
     if (!p || v.zahlung || !['offen', 'wartet', 'freigegeben'].includes(v.status)) continue;
+    /* Bereich Familie (Owner 29.11.2026) zählt nie in die Liquidität des Owners — auch nicht, wenn der Mandant fehlt und nur
+       der Kurzname „Fam-…“ ihn verrät (Befund 15.12.2026: Fam-Waltraud-Rundfunkbeitrag ohne Mandant). */
+    if (istFamilie(v)) continue;
     if (p.hash !== planHash(v)) continue;   // veraltet: nächster Stundenlauf liest neu
     /* „keine“ vom Modell fällt heraus, auch wenn es unsicher ist (Erstlauf 09.12.2026: Leiber „bereits bezahlt“, I83 „Owner
        erhält Geld“ standen sonst unter „unklar“). Nur die feste Regel (Gesundheit) bleibt als Frage stehen. */
     if (p.art === 'keine' && (p.sicher || p.quelle === 'ki')) continue;
+    /* Ohne Fälligkeit im Schritt: die Frist des Vorgangs (Owner 15.12.2026: nur 4 von 47 Plänen hatten ein Datum). */
+    const faellig = p.faellig ?? v.frist ?? v.fristAbgelaufen ?? null;
     zeilen.push({ vorgang: v.kennung, kurz: v.kurz ?? null, titel: v.titel, objekt: v.objekt ?? v.mandant ?? null, art: p.art, betrag: p.betrag,
-      empfaenger: p.empfaenger, faellig: p.faellig, ueberfaellig: !!p.faellig && p.faellig < heute, konto: p.konto, zweck: p.zweck,
-      frage: p.frage ?? null, sicher: p.sicher });
+      empfaenger: p.empfaenger, faellig, ueberfaellig: !!faellig && faellig < heute, konto: p.konto, zweck: p.zweck,
+      frage: p.frage ?? null, sicher: p.sicher, ...(faellig && !p.faellig ? { faelligAusFrist: true } : {}) });
   }
   /* Fehlt das Konto im Schritt: das Konto der letzten Zahlung an denselben Empfänger, als „vermutet“ gekennzeichnet. */
   for (const z of zeilen) {
@@ -205,9 +309,12 @@ export function bildeListe(vorgaenge: Vorgang[], heute: string, konten: Array<{ 
   const ueberweisen = klar.filter((z) => z.art === 'ueberweisen').sort(nachFrist).map(ohne);
   const abbuchung = klar.filter((z) => z.art === 'lastschrift' || z.art === 'karte').sort(nachFrist).map(ohne);
   const eingang = klar.filter((z) => z.art === 'erstattung').sort(nachFrist).map(ohne);
-  /* Summe je Zahlungskonto (Überweisungen und Abbuchungen) gegen den Kontostand. */
+  /* Aus der Bank hochgerechnet, ohne die, die schon als Vorgang dastehen (sonst doppelt). */
+  const wiederkehrend = bank.filter((b) => ![...ueberweisen, ...abbuchung, ...unklar].some((z) => (!z.konto || z.konto === b.konto) && gleicherEmpfaenger(z.empfaenger, b.empfaenger)))
+    .sort(nachFrist);
+  /* Summe je Zahlungskonto (Überweisungen, Abbuchungen, wiederkehrend) gegen den Kontostand. */
   const je = new Map<string, number>();
-  for (const z of [...ueberweisen, ...abbuchung]) if (z.konto && z.betrag) je.set(z.konto, (je.get(z.konto) ?? 0) + z.betrag);
+  for (const z of [...ueberweisen, ...abbuchung, ...wiederkehrend]) if (z.konto && z.betrag) je.set(z.konto, (je.get(z.konto) ?? 0) + z.betrag);
   const kontenSummen: KontoSumme[] = [...je].map(([ende, summe]) => {
     const k = konten.find((x) => x.ende === ende);
     const s = Math.round(summe * 100) / 100;
@@ -216,7 +323,7 @@ export function bildeListe(vorgaenge: Vorgang[], heute: string, konten: Array<{ 
   const bis = new Date(Date.parse(`${heute}T00:00:00Z`) + 7 * 86_400_000).toISOString().slice(0, 10);
   const woche = ueberweisen.filter((z) => !z.faellig || z.faellig <= bis);
   return {
-    stand: heute, ueberweisen, abbuchung, eingang, unklar: unklar.sort(nachFrist).map(ohne), konten: kontenSummen,
+    stand: heute, ueberweisen, abbuchung, eingang, unklar: unklar.sort(nachFrist).map(ohne), wiederkehrend, konten: kontenSummen,
     woche: { anzahl: woche.length, summe: Math.round(woche.reduce((a, z) => a + (z.betrag ?? 0), 0) * 100) / 100, ueberfaellig: woche.filter((z) => z.ueberfaellig).length },
   };
 }
@@ -254,7 +361,30 @@ export async function zahlungsliste(jetzt = new Date()): Promise<Zahlungsliste> 
     const i = inhaberSchluessel(o.legal_owner ?? (o.owner === 'personal' ? 'Jürgen Bickel' : o.owner?.replace(/_/g, ' ')));
     if (i) objektInhaber[o.code.toLowerCase()] = i;
   }
-  return bildeListe(rows.map((r) => r.daten), heute, konten, historie, objektInhaber);
+  /* Aus der Bank hochgerechnet (Owner 15.12.2026). Scheitert die Abfrage (Test-DB), bleibt der Block leer. */
+  const bank: ZahlungsZeile[] = [];
+  try {
+    const { rows: ab } = await query<{ iban: string; g: string | null; amount: string; datum: Date; ref: string | null; code: string | null; ig: string | null }>(
+      `SELECT a.iban, t.counterparty_name AS g, t.amount, t.booking_date AS datum, t.reference AS ref, t.transaction_code AS code, t.counterparty_iban AS ig
+         FROM banking_transactions t JOIN banking_accounts a ON a.id = t.account_id
+        WHERE t.amount < 0 AND a.iban IS NOT NULL AND a.status = 'active' AND COALESCE(a.account_type,'') NOT IN ('familie','credit_card','darlehen','wallet')
+          AND a.id <> ALL($1::int[]) AND t.duplicate_of IS NULL AND t.booking_date > now() - interval '130 days'`, [KEIN_ZAHLUNGSKONTO]);
+    const { rows: eig } = await query<{ iban: string }>(`SELECT iban FROM banking_accounts WHERE iban IS NOT NULL`);
+    const eigene = new Set(eig.map((x) => String(x.iban).replace(/\s/g, '').toUpperCase()));
+    bank.push(...wiederkehrendeAbbuchungen(ab.map((x) => ({ ende: String(x.iban).replace(/\s/g, '').slice(-4), gegenueber: x.g ?? '', betrag: Number(x.amount),
+      datum: new Date(x.datum).toISOString().slice(0, 10), referenz: x.ref ?? '', code: x.code ?? '', ibanGegen: String(x.ig ?? '').replace(/\s/g, '').toUpperCase() })), heute, eigene));
+    /* Volksbank-Karten mit Belastungskonto aus KARTEN_LASTSCHRIFT (bewegungen.ts): Visa …6047 und Mastercard …7303 → …0001, Visa …6411 → …0028. */
+    const { rows: kk } = await query<{ id: number; display_name: string | null; current_balance: string | null; last_sync_at: Date | null }>(
+      `SELECT id, display_name, current_balance, last_sync_at FROM banking_accounts WHERE id = ANY($1::int[]) AND status = 'active'`, [KEIN_ZAHLUNGSKONTO]);
+    const karten = KARTEN_LASTSCHRIFT.map((m) => {
+      const ziffern = m.karte.replace(/\D/g, '');
+      const a = kk.find((x) => (x.display_name ?? '').replace(/\s/g, '').endsWith(ziffern));
+      return a ? { karte: m.karte, belastung: m.konto.replace(/\D/g, '').slice(-4), name: a.display_name,
+        saldo: a.current_balance == null ? null : Number(a.current_balance), stand: a.last_sync_at ? new Date(a.last_sync_at).toISOString().slice(0, 10) : null } : null;
+    }).filter((x): x is NonNullable<typeof x> => !!x);
+    bank.push(...kartenabrechnungen(karten, heute));
+  } catch { /* Liste ohne Bankblock */ }
+  return bildeListe(rows.map((r) => r.daten), heute, konten, historie, objektInhaber, bank);
 }
 
 const euro = (n: number) => `${n.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;

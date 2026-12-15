@@ -27,7 +27,7 @@ import { anwenden, neuerSchritt, schrittNachBuchungOhneKi, tatsachenVon } from '
 import type { Vorgang } from './lauf.js';
 import { bewegungenOhneVorgang } from './bewegungen.js';
 
-export type Regel = 'doppel' | 'objekt' | 'schritt' | 'liegt' | 'titel' | 'fremd' | 'zahlung';
+export type Regel = 'doppel' | 'objekt' | 'schritt' | 'liegt' | 'titel' | 'fremd' | 'zahlung' | 'familie';
 export interface Befund { vorgang: string; kurz: string | null; titel: string; regel: Regel; text: string; korrigiert: boolean }
 
 /** Was die Prüfung von einem Beleg braucht. */
@@ -140,6 +140,14 @@ export function schrittWiderspruch(v: Vorgang): Befund[] {
 }
 
 /** liegt: offen, Frist über 7 Tage vorbei, 14 Tage nichts passiert. */
+/** Kurzname „Fam-…“, aber Mandant nicht „familie“ (Owner 15.12.2026, Befund Fam-Waltraud-Rundfunkbeitrag): zählt sonst in
+    Owner-Summen. Gemeldet, nicht korrigiert — der Mandant wird über sekretariat-korrektur.ts gesetzt. */
+export function familieOhneMandant(v: Vorgang): Befund | null {
+  if (v.mandant === 'familie' || !/^fam(ilie)?[-_]/i.test(v.kurz ?? '')) return null;
+  return { vorgang: v.kennung, kurz: v.kurz ?? null, titel: v.titel, regel: 'familie', korrigiert: false,
+    text: `Kurzname „${v.kurz}“, Mandant ${v.mandant ? `„${v.mandant}“` : 'fehlt'}${v.objekt ? `, Objekt ${v.objekt}` : ''}. Bitte Mandant „familie“ setzen (Bereich Familie zählt nie in Owner-Summen).` };
+}
+
 export function liegtBrach(v: Vorgang, heute: string): Befund | null {
   if (v.status !== 'offen') return null;
   const frist = v.fristAbgelaufen ?? (v.frist && v.frist < heute ? v.frist : null);
@@ -242,6 +250,7 @@ export async function aktenpruefung(o: PruefOptionen): Promise<{ geprueft: numbe
     const ob = objektWiderspruch(v, objektBezuege.get(v.kennung) ?? [], objekte); if (ob) befunde.push(ob);
     befunde.push(...schrittWiderspruch(v));
     const lb = liegtBrach(v, heute); if (lb) befunde.push(lb);
+    const fa = familieOhneMandant(v); if (fa) befunde.push(fa);
   }
 
   /* Rückwärtsprüfung (Owner 13.12.2026, Baustein 4): von den Bankumsätzen aus. Eine Bewegung ohne Vorgang, deren
@@ -332,7 +341,8 @@ export function pruefReport(r: { geprueft: number; befunde: Befund[]; korrigiert
   const offen = r.befunde.filter((b) => !b.korrigiert);
   if (!r.befunde.length) return null;
   const NAMEN: Record<Regel, string> = { doppel: 'Mögliche Doppelvorgänge', objekt: 'Objekt im Titel ≠ Objektfeld',
-    schritt: 'Nächster Schritt widerspricht Tatsachen', liegt: 'Liegengeblieben', titel: 'Titel', fremd: 'Beleg im falschen Vorgang', zahlung: 'Bankumsatz ohne Vorgang (Rückwärtsprüfung)' };
+    schritt: 'Nächster Schritt widerspricht Tatsachen', liegt: 'Liegengeblieben', titel: 'Titel', fremd: 'Beleg im falschen Vorgang', zahlung: 'Bankumsatz ohne Vorgang (Rückwärtsprüfung)',
+    familie: 'Familien-Vorgang ohne Mandant „familie“' };
   const zeilen: string[] = [];
   for (const regel of Object.keys(NAMEN) as Regel[]) {
     const l = r.befunde.filter((b) => b.regel === regel);

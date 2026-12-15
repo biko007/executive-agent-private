@@ -4,6 +4,15 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 15.12.2026 — Liquidität: wiederkehrende Abbuchungen und Kartenabrechnungen aus der Bank, Frist als Fälligkeit, Familie ausgeschlossen
+
+- Owner am Terminal 15.12.2026: „Ja, Behebung bauen, alle vier Punkte“ (Fix-Vorschlag aus report-liquiditaet-reiter-20261215T1340Z). Befund: Die Liste speiste sich nur aus Sekretariat-Vorgängen; Lastschriften ohne Post (AOK, Knappschaft, Hetzner, Telekom, SWT-Abschläge …) fehlten, nur 4 von 47 Plänen hatten eine Fälligkeit, ein Familien-Vorgang ohne Mandant stand in der Liste.
+- `zahlungslauf.ts`: `wiederkehrendeAbbuchungen`, `kartenabrechnungen`, `naechsterKartentag`, `gleicherEmpfaenger`, `istFamilie`; `bildeListe` mit Block `wiederkehrend`, Frist-Ersatz `faelligAusFrist`, Familienausschluss. `aktenpruefung.ts`: Regel `familie` (`familieOhneMandant`).
+- Dashboard 15.12.2026: Block „Erwartet aus der Bank“ (Sekretariat → Zahlungen), Liquidität zeigt die Bankzeilen und „Frist“.
+- Probe: 35 erwartete Zahlungen, u. a. SWT-Abschläge …9268 1.631 € am 16.12., AOK 1.762,97 €, Knappschaft 999,55 €, Kartenabrechnungen 8.667,87 €/6.125,20 €/2.801,21 € am 04.01.; Konto …4305 reicht nicht (8.886 € gegen 4.100 €).
+
+---
+
 ## 15.12.2026 — Überwachung Postfächer/Ablagen: 6-Stunden-Alarm, fehlende Lebenszeichen; Bestellungen ab 500 € als Anschaffung
 
 - Owner am Terminal 15.12.2026: „Ja, Vorgang anlegen das muss ja auch als Ausgabe registriert sein. Das Allerallerwichtigste ist, dass die Überwachung der Postfächer und Ablagen einwandfrei und immer funktioniert … stelle sicher, dass diese groben Fehler sich nicht wiederholen.“ Befund: Mac-mini-Bestellung (Apple, 4.309 €, 11.12.) aus Yahoo erfasst, von der KI als Bestellbestätigung „nicht relevant“ ohne Vorgang abgelegt.
