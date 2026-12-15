@@ -19,7 +19,7 @@
 import { geschaeftsfakten } from './fakten.js';
 import { ladeObjektTraeger } from './sperren.js';
 import { pruefePflichtdaten, bestaetigungPasst, type Pflichtfeld, type PflichtElement } from './pflichtdaten.js';
-import { ruhenBedingung, RuhenFehler, type RuhenBedingung } from './ruhen.js';
+import { ruhenBedingung, RuhenFehler, wiedervorlageRuhen, istWiedervorlage, faktGrund, type RuhenBedingung } from './ruhen.js';
 import { wartenBedingung, WartenFehler, setzeWarten, type WartenBedingung } from './warten.js';
 import { pruefeVorSchreiben, erlaubteOwnerAktionen, PROTOKOLL_AKTEUR } from './uebergaenge.js';
 import fs from 'node:fs';
@@ -163,6 +163,8 @@ export interface ListenZeile {
   bezuege: Array<{ art: string; titel: string }>;
   /** „wartet“ mit Termin: worauf und bis wann (Liste „Wartet“, nach Termin sortiert). */
   warten: { worauf: string; termin: string } | null;
+  /** ruhend: bis wann und warum (Wiedervorlage oder Bedingung) */
+  ruhen: { bis: string; art: 'wiedervorlage' | 'bedingung'; bedingung: string } | null;
   /** Stufe 2: welche Statusknöpfe die Übergangstabelle dem Owner hier erlaubt (Dashboard zeigt nur diese). */
   aktionen: ReturnType<typeof erlaubteOwnerAktionen>;
   /** Stufe 3: Anzeigezustand aus Vorgang und Schritt (anzeigeVon). */
@@ -244,6 +246,7 @@ export async function liste(f: ListenFilter = {}, jetzt = new Date()) {
     betrag: betragVon.get(v.kennung) ?? null, absender: v.absender ?? null, schritt: schritt ?? null,
     ansicht: ansichtVon(v.status, v.vorschlag, schritt?.status ?? null, !!v.warten),
     warten: v.status === 'wartet' && v.warten ? { worauf: v.warten.worauf, termin: v.warten.termin } : null,
+    ruhen: v.status === 'ruhend' && v.ruhen ? { bis: v.ruhen.wiedervorlage, art: v.ruhen.art === 'wiedervorlage' ? 'wiedervorlage' : 'bedingung', bedingung: v.ruhen.bedingung } : null,
     aktionen: erlaubteOwnerAktionen(v.status),
     anzeige: anzeigeVon(v.status, schritt ?? null, !!v.warten),
     erstellt: v.erstellt,
@@ -407,12 +410,28 @@ export async function ereignis(schluessel: string, e: EreignisEingabe, akteur: s
     const v: Vorgang = rows[0].daten;
     let dbArt = 'kommentar';
     let neuerStatus: Vorgang['status'] | null = null;
+    const ownerKanal = (kanal === 'dashboard' || kanal === 'telegram') && akteur !== 'cc';
     if (e.art === 'anweisung') dbArt = 'anweisung';
-    if (e.art === 'wiedervorlage') {
+    /* Owner 15.12.2026 22:36: „Wiedervorlage bedeutet für mich oft, dass ich den Vorgang aktuell nicht entscheiden möchte
+       und ihn erst zum datum wieder sehen möchte“ → der Vorgang ruht bis zum Datum (ruhen.art 'wiedervorlage'); nur ein
+       neuer Fakt weckt früher. Gilt für Owner-Kanäle (Dashboard, Telegram) und künftige Daten aus offen/wartet/freigegeben/
+       ruhend. Sonst (cc über Kanal agent, Datum heute, erledigt) bleibt es wie bisher eine Frist. */
+    const wvRuht = e.art === 'wiedervorlage' && ownerKanal && e.datum! > zeit.slice(0, 10) && ['offen', 'wartet', 'freigegeben', 'ruhend'].includes(v.status);
+    if (wvRuht) {
+      dbArt = 'wiedervorlage';
+      neuerStatus = 'ruhend';
+      v.ruhen = wiedervorlageRuhen(text, e.datum!, zeit);
+    } else if (e.art === 'wiedervorlage') {
       dbArt = 'wiedervorlage';
       /* Als eigene Frist: So erscheint die Wiedervorlage ohne weiteren Weg im Briefing. */
       v.fristen = [...(v.fristen ?? []), { termin: e.datum!, was: `Wiedervorlage${text ? `: ${text}` : ''}`, angelegt: zeit } as any];
       v.frist = [v.frist, e.datum!].filter((x): x is string => !!x && x >= zeit.slice(0, 10)).sort()[0] ?? v.frist;
+    }
+    /* Owner 15.12.2026 22:40: „Und natürlich wird die Ruhe auch durch einen neuen Fakt zum Vorgang abgebrochen“ — eine
+       Angabe des Owners (Kommentar, Anweisung aus Dashboard oder Telegram) ist ein neuer Fakt. */
+    if (!neuerStatus && (e.art === 'kommentar' || e.art === 'anweisung') && ownerKanal && istWiedervorlage(v)) {
+      neuerStatus = 'offen';
+      v.geweckt = { zeit, grund: faktGrund(`${e.art === 'kommentar' ? 'Ihr Kommentar' : 'Ihre Anweisung'} „${text.slice(0, 60)}“`, zeit), bedingung: v.ruhen!.bedingung };
     }
     if (e.art === 'erledigt') { dbArt = 'abschluss'; neuerStatus = 'erledigt'; v.verweis = `Dashboard ${zeit.slice(0, 10)}${text ? `: ${text}` : ''}`; }
     if (e.art === 'ruhend') { dbArt = 'statuswechsel'; neuerStatus = 'ruhend'; v.ruhen = ruhen!; }

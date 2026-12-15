@@ -49,12 +49,14 @@ describe('Tabelle (rein)', () => {
     expect(pruefeUebergang({ von: 'offen', nach: 'erledigt', akteur: 'unbekannt' }).erlaubt).toBe(true);
     expect(pruefeUebergang({ von: 'erledigt', nach: 'freigegeben', akteur: 'unbekannt' }).erlaubt).toBe(false);
   });
-  test('Vorrang: Owner-Entscheidung der letzten 24 h sperrt Automatik, nicht aber eine echte Zahlung', () => {
+  test('24-h-Sperre entfernt (Owner 15.12.2026): Owner-Entscheidung vor 2 min sperrt die Automatik nicht', () => {
     const jetzt = '2026-12-14T12:00:00.000Z';
-    const ownerZuletzt = '2026-12-14T09:58:00.000Z';
-    expect(pruefeUebergang({ von: 'wartet', nach: 'offen', akteur: 'stundenlauf', v: {}, jetzt, ownerZuletzt }).verstoesse[0]).toMatch(/^Vorrang/);
-    expect(pruefeUebergang({ von: 'wartet', nach: 'offen', akteur: 'zahlungsabgleich', v: {}, jetzt, ownerZuletzt }).erlaubt).toBe(true);
-    expect(pruefeUebergang({ von: 'wartet', nach: 'offen', akteur: 'stundenlauf', v: {}, jetzt, ownerZuletzt: '2026-12-13T09:00:00.000Z' }).erlaubt).toBe(true);
+    const ownerZuletzt = '2026-12-14T11:58:00.000Z';
+    expect(pruefeUebergang({ von: 'wartet', nach: 'offen', akteur: 'stundenlauf', v: {}, jetzt, ownerZuletzt }).erlaubt).toBe(true);
+    expect(pruefeUebergang({ von: 'ruhend', nach: 'offen', akteur: 'stundenlauf', v: {}, jetzt, ownerZuletzt }).erlaubt).toBe(true);
+    expect(pruefeUebergang({ von: 'erledigt', nach: 'offen', akteur: 'stundenlauf', v: {}, jetzt, ownerZuletzt }).erlaubt).toBe(true);
+    // Die Tabelle selbst gilt weiter: Stundenlauf darf freigegeben → offen nicht.
+    expect(pruefeUebergang({ von: 'freigegeben', nach: 'offen', akteur: 'stundenlauf', v: {}, jetzt, ownerZuletzt }).erlaubt).toBe(false);
   });
   test('Schaubild aus der Tabelle: eine Zeile je Übergang', () => {
     const m = uebergaengeMermaid();
@@ -64,12 +66,12 @@ describe('Tabelle (rein)', () => {
 });
 
 describe('Beobachtung wirft nie', () => {
-  test('Datenbankfehler: null, kein Wurf, SAVEPOINT zurückgerollt', async () => {
+  test('Datenbankfehler beim Protokoll: kein Wurf, SAVEPOINT zurückgerollt (seit 15.12.2026 ohne Owner-Abfrage)', async () => {
     const sql: string[] = [];
-    const kaputt = { query: async (s: string) => { sql.push(s); if (s.startsWith('SELECT')) throw new Error('weg'); return { rows: [] }; } };
+    const kaputt = { query: async (s: string) => { sql.push(s); if (/^(SELECT|INSERT)/.test(s)) throw new Error('weg'); return { rows: [] }; } };
     const fehler = console.error; console.error = () => {};
     try {
-      expect(await beobachteUebergang(kaputt, { kennung: 'v-1', von: 'offen', nach: 'erledigt', akteur: 'owner', quelle: 'test', inTransaktion: true })).toBeNull();
+      expect((await beobachteUebergang(kaputt, { kennung: 'v-1', von: 'offen', nach: 'erledigt', akteur: 'owner', quelle: 'test', inTransaktion: true }))?.erlaubt).toBe(true);
     } finally { console.error = fehler; }
     expect(sql[0]).toMatch(/^SAVEPOINT/);
     expect(sql.at(-1)).toMatch(/^ROLLBACK TO SAVEPOINT/);
@@ -193,38 +195,27 @@ describe('Stufe 2 verbindlich: Schreiber 9 (cc-Report)', () => {
 
 describe('Stufe 2 verbindlich: Schreiber 1–6 (Stundenlauf) und Nachholen', () => {
   const vor = (h: number) => new Date(Date.now() - h * 3600_000).toISOString();
-  test('Vorrang: neue Post 23 h nach Owner-Abschluss bleibt erledigt, Wecken wird zurückgestellt; Nachholen wartet', async () => {
-    await db.query(`INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ('v-0000004a','statuswechsel','dashboard','biko','Erledigt','{}'::jsonb,$1)`, [vor(23)]);
-    await sp.aendereVorgang(u.zustand, 'v-0000004a', (x) => { x.status = 'offen'; x.wiedereroeffnet = { zeit: vor(0), element: 'e-1', vorherVerweis: null }; }, { akteur: 'stundenlauf', quelle: 'lauf' });
+  test('NEGATIV 24 h (Owner 15.12.2026): neue Post 2 min nach Owner-Abschluss öffnet sofort, kein Merker', async () => {
+    await db.query(`INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ('v-0000004a','statuswechsel','dashboard','biko','Erledigt','{}'::jsonb,$1)`, [vor(0.03)]);
+    let abgewiesen = false;
+    await sp.aendereVorgang(u.zustand, 'v-0000004a', (x) => { x.status = 'offen'; x.wiedereroeffnet = { zeit: vor(0), element: 'e-1', vorherVerweis: null }; },
+      { akteur: 'stundenlauf', quelle: 'lauf', beiAbweisung: () => { abgewiesen = true; } });
+    expect(abgewiesen).toBe(false);
     const d = (await db.query(`SELECT status, daten FROM sek_vorgaenge WHERE id = 'v-0000004a'`)).rows[0];
-    expect(d.status).toBe('erledigt');
-    expect(d.daten.zurueckgestellt?.nach).toBe('offen');
-    const { zurueckgestellteNachholen } = await import('../zurueckgestellt.js');
-    const r = await zurueckgestellteNachholen({ zustand: u.zustand });
-    expect(r.nachgeholt).toEqual([]);
-    expect(r.offen).toBe(1);   // Sperre noch aktiv, Merker bleibt
-    expect((await db.query(`SELECT daten FROM sek_vorgaenge WHERE id = 'v-0000004a'`)).rows[0].daten.zurueckgestellt?.nach).toBe('offen');
+    expect(d.status).toBe('offen');
+    expect(d.daten.zurueckgestellt).toBeUndefined();
   });
 
-  test('Sperre abgelaufen (Owner vor 25 h): Wecken nachgeholt, Merker weg', async () => {
+  test('Altbestand-Merker: sofort nachgeholt, auch wenn der Owner danach gehandelt hat', async () => {
     await db.query(`INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ('v-0000004c','statuswechsel','dashboard','biko','Erledigt','{}'::jsonb,$1)`, [vor(25)]);
     await sp.aendereVorgang(u.zustand, 'v-0000004c', (x) => { x.zurueckgestellt = { nach: 'offen', zeit: vor(1), quelle: 'lauf', akteur: 'stundenlauf', grund: 'Neue Post' }; }, { akteur: 'stundenlauf', quelle: 'lauf' });
+    await db.query(`INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ('v-0000004c','vermerk','dashboard','biko','gesehen','{}'::jsonb,now())`);
     const { zurueckgestellteNachholen } = await import('../zurueckgestellt.js');
     expect((await zurueckgestellteNachholen({ zustand: u.zustand })).nachgeholt).toEqual(['v-0000004c']);
     const d = (await db.query(`SELECT status, daten FROM sek_vorgaenge WHERE id = 'v-0000004c'`)).rows[0];
     expect(d.status).toBe('offen');
     expect(d.daten.zurueckgestellt).toBeUndefined();
     expect(d.daten.geweckt.grund).toBe('Neue Post (nachgeholt nach Owner-Sperre)');
-  });
-
-  test('Owner entscheidet nach dem Zurückstellen: Merker verworfen, Status bleibt', async () => {
-    await new Promise((r) => setTimeout(r, 5));
-    await db.query(`INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ('v-0000004a','vermerk','dashboard','biko','gesehen','{}'::jsonb,now())`);
-    const { zurueckgestellteNachholen } = await import('../zurueckgestellt.js');
-    expect((await zurueckgestellteNachholen({ zustand: u.zustand })).verworfen).toEqual(['v-0000004a']);
-    const d = (await db.query(`SELECT status, daten FROM sek_vorgaenge WHERE id = 'v-0000004a'`)).rows[0];
-    expect(d.status).toBe('erledigt');
-    expect(d.daten.zurueckgestellt).toBeUndefined();
   });
 
   test('Stundenlauf darf freigegeben → offen nicht: abgewiesen', async () => {
@@ -247,18 +238,17 @@ describe('Stufe 2 verbindlich: Schreiber 10–13', () => {
     expect(istVerbindlich('sekretariat-korrektur')).toBe(true);
     expect(istVerbindlich('test')).toBe(false);
   });
-  test('ruhen.wecken unter Vorrang: bleibt ruhend, Merker gesetzt', async () => {
+  test('NEGATIV 24 h: ruhen.wecken direkt nach Owner-Ereignis weckt sofort', async () => {
     await sp.schreibeAlles(db as any, { vorgaenge: [...(await sp.ladeStand(u.zustand)).vorgaenge,
       vorgang('v-0000005a', 'Privat-Ruhend-Vorrang', { status: 'ruhend', ruhen: { bedingung: 'Brief', wiedervorlage: '2026-12-01', seit: '2026-11-01T00:00:00Z' } })], elemente: {} } as any);
     await db.query(`INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ('v-0000005a','vermerk','dashboard','biko','Ruhen','{}'::jsonb,now())`);
     let abgewiesen = false;
     await sp.aendereVorgang(u.zustand, 'v-0000005a', (x) => { x.status = 'offen'; x.geweckt = { zeit: 'z', grund: 'Wiedervorlage 2026-12-01 erreicht', bedingung: 'Brief' }; delete x.ruhen; },
       { akteur: 'stundenlauf', quelle: 'ruhen.wecken', beiAbweisung: () => { abgewiesen = true; } });
-    expect(abgewiesen).toBe(true);
+    expect(abgewiesen).toBe(false);
     const d = (await db.query(`SELECT status, daten FROM sek_vorgaenge WHERE id = 'v-0000005a'`)).rows[0];
-    expect(d.status).toBe('ruhend');
-    expect(d.daten.ruhen?.bedingung).toBe('Brief');
-    expect(d.daten.zurueckgestellt?.nach).toBe('offen');
+    expect(d.status).toBe('offen');
+    expect(d.daten.zurueckgestellt).toBeUndefined();
   });
 });
 

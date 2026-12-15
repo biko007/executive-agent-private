@@ -535,7 +535,7 @@ export async function pruefeBeleg(e: ElementStand, regeln: AusgabenRegel[], kiZu
 /**
  * Variante A (Umbau Stufe 7, Owner-Entscheidung 14.12.2026 „Variante A für Belegautomatik UND Schlussregel“):
  * Eine Buchung, die alle Prüfungen bestanden hat, aber eine der Bedingungen von A verfehlt (Betrag nicht maschinell
- * belegt, Kostenart von der KI, Owner-Ereignis < 24 h), wird ein Vorschlag mit „Buchen“-Knopf statt einer Buchung.
+ * * belegt, Kostenart von der KI; die 24-h-Owner-Bedingung entfiel am 15.12.2026), wird ein Vorschlag mit „Buchen“-Knopf statt einer Buchung.
  */
 export function alsVorschlag(p: Pruefung, warum: string): Pruefung {
   if (p.ergebnis !== 'buchen' || !p.buchung) return p;
@@ -543,14 +543,6 @@ export function alsVorschlag(p: Pruefung, warum: string): Pruefung {
   const euro = (n: number) => n.toFixed(2).replace('.', ',') + ' €';
   return { ...p, ergebnis: 'offen', vorschlag: b, buchung: undefined,
     grund: `Vorschlag (${warum}): ${b.positionen.map((x) => x.kostenart).join(' + ')}, ${euro(b.betrag)}, Rechnung ${b.nr} — bitte „Buchen“ bestätigen · ${p.grund}` };
-}
-
-/** Owner hat in den letzten 24 h am Vorgang gehandelt (gleiche Abfrage wie der Vorrang der Übergangstabelle). */
-export async function ownerKuerzlich(vorgang: string, jetzt = new Date()): Promise<boolean> {
-  const { rows } = await query(
-    `SELECT 1 FROM sek_ereignisse WHERE vorgang = $1 AND kanal IN ('dashboard','telegram') AND zeit > $2::timestamptz - interval '24 hours' LIMIT 1`,
-    [vorgang, jetzt.toISOString()]);
-  return rows.length > 0;
 }
 
 async function kostenartId(code: string): Promise<number | null> {
@@ -926,8 +918,7 @@ export async function belegautomatik(o: {
       else if (frueher) p = { ...p, ergebnis: 'offen', grund: `dieselbe Rechnung ist auch Objekt ${frueher.toUpperCase()} zugeordnet — Objekt prüfen` };
       else geplant.set(k, p.objekt!);
     }
-    /* Variante A: Owner-Ereignis in den letzten 24 h → nicht selbst buchen, sondern vorschlagen. */
-    if (p.ergebnis === 'buchen' && p.vorgang && await ownerKuerzlich(p.vorgang)) p = alsVorschlag(p, 'Sie haben in den letzten 24 h am Vorgang entschieden');
+    /* Bedingung (e) „Owner-Ereignis < 24 h → nur Vorschlag“ entfällt (Owner-Freigabe 15.12.2026 23:01 „24h-Sperre überall entfernen“). */
     if (p.kiKosten != null) { erg.kiAufrufe++; erg.kostenUsd = Math.round((erg.kostenUsd + p.kiKosten) * 10000) / 10000; }
     erg.zeilen.push(p);
     if (p.ergebnis === 'offen') erg.offen++;

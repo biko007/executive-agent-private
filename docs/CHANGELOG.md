@@ -4,6 +4,20 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 15.12.2026 — Wiedervorlage blendet aus (Vorgang ruht bis zum Datum, neuer Fakt weckt sofort); 24-h-Owner-Sperre entfernt
+
+- Owner 15.12.2026 22:36: „Wiedervorlage bedeutet für mich oft, dass ich den Vorgang aktuell nicht entscheiden möchte und ihn erst zum datum wieder sehen möchte“; 22:40: „Und natürlich wird die Ruhe auch durch einen neuen Fakt zum Vorgang abgebrochen“; Freigabe 23:01: „Freigegeben, bauen – 24h-Sperre überall entfernen“. Anlass: v-efe74f08 (Privat-Rotary-Neujahrsfeier) stand trotz Wiedervorlage 19.12. auf „Wartet auf Ihre Freigabe“.
+- `ruhen.ts`: `wiedervorlageRuhen`, `istWiedervorlage`, `faktGrund`, `postWecktWiedervorlage`; `ruhendePruefen` weckt `ruhen.art = 'wiedervorlage'` nur am Datum; `wecken` exportiert.
+- `akte.ts`: Wiedervorlage aus Dashboard/Telegram (Owner) mit künftigem Datum → `ruhend` (Tabellenzeile offen/wartet/freigegeben → ruhend, Owner); Kommentar/Anweisung des Owners weckt; Kanal `agent` (cc), Datum heute, erledigt: wie bisher Frist. Liste liefert `ruhen` (bis, art, bedingung).
+- `lauf.ts`: relevante neue Post (nicht eigene Ablage) weckt eine Wiedervorlage mit Hinweis; `zahlungsabgleich.ts` `anwenden`: zugeordnete Zahlung/Buchung weckt über `ruhen.wecken`, automatischer Abschluss nur als Vorschlag.
+- `briefing/quellen.ts` `leseSekretariatFristen`: ruhende Vorgänge nur mit Fristen vor dem Wiedervorlagedatum, als „ruht, aber Frist TT.MM.: …“ (Punkt 4).
+- `fristinfo.ts`: Erklärtext; Hans Dampf: `vorgang_suchen` mit `ruhende=true`, Grundinformation „ruhende nicht von sich aus nennen“.
+- 24-h-Sperre: `uebergaenge.ts` Vorrang-Prüfung und Owner-Abfrage entfernt; `speicher.ts` `merkeZurueck` entfernt; `zurueckgestellt.ts` holt Altbestand sofort nach (ohne Owner-Verwerfen); `belegautomatik.ts` Bedingung (e) `ownerKuerzlich` entfernt; Kommentare in `warten.ts`, `ruhen.ts`, `sperren.ts`, `zahlungsabgleich.ts`.
+- Dashboard (`sekretariat.js`): Reiter „Ruhend (Wiedervorlage)“, Statusmarke „Wiedervorlage TT.MM.JJJJ“ statt „Wartet auf Ihre Freigabe“, Knopf „Zurückholen“ in der Liste, Erklärtexte.
+- Tests: `wiedervorlage-ruhen-db.test.ts` (neu, 7), `akte-db.test.ts` (Wiedervorlage ruht, Kommentar weckt, C7 Kanal agent), `uebergaenge.test.ts` und `belegautomatik.test.ts` (Negativtests: neuer Fakt / Buchung direkt nach Owner-Ereignis), `akte-kalender-db.test.ts`.
+
+---
+
 ## 15.12.2026 — Liquidität: wiederkehrende Abbuchungen und Kartenabrechnungen aus der Bank, Frist als Fälligkeit, Familie ausgeschlossen
 
 - Owner am Terminal 15.12.2026: „Ja, Behebung bauen, alle vier Punkte“ (Fix-Vorschlag aus report-liquiditaet-reiter-20261215T1340Z). Befund: Die Liste speiste sich nur aus Sekretariat-Vorgängen; Lastschriften ohne Post (AOK, Knappschaft, Hetzner, Telekom, SWT-Abschläge …) fehlten, nur 4 von 47 Plänen hatten eine Fälligkeit, ein Familien-Vorgang ohne Mandant stand in der Liste.

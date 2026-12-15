@@ -158,16 +158,6 @@ export function fuehreZusammen<T extends object>(alt: T, neu: T, db: T): T {
 }
 
 /**
- * Wurde ein automatisches Wecken/Wiederöffnen NUR wegen des Vorrangs (Owner < 24 h) abgewiesen, merken wir es
- * uns am Vorgang; `zurueckgestellt.ts` holt es nach Ablauf der Sperre nach (Umbau Stufe 2: keine Post geht verloren).
- */
-function merkeZurueck(v: Vorgang, verstoesse: string[], opt: { akteur?: Akteur; quelle?: string }): void {
-  if (v.status !== 'offen' || !verstoesse.length || !verstoesse.every((x) => x.startsWith('Vorrang'))) return;
-  v.zurueckgestellt = { nach: 'offen', zeit: new Date().toISOString(), quelle: opt.quelle ?? '?', akteur: opt.akteur ?? 'unbekannt',
-    grund: String((v as any).geweckt?.grund ?? v.wiedereroeffnet?.element ?? 'automatisch geweckt').slice(0, 160) };
-}
-
-/**
  * Geänderte Zeilen schreiben. Gibt die Kennungen zurück, bei denen
  * zusammengeführt werden musste (zur Protokollierung).
  */
@@ -213,7 +203,7 @@ export async function sichereStand(zustand: string, s: Stand,
       /* Übergangstabelle (Stufe 2): verbindliche Schreiber werden abgewiesen, die übrigen nur protokolliert. */
       const r = await pruefeVorSchreiben(c as any, { kennung: v.kennung, von: vorher, nach: v.status, akteur: opt.akteur ?? 'unbekannt',
         quelle: opt.quelle ?? 'sichereStand', v, inTransaktion: true });
-      if (r?.abgewiesen && basis) { merkeZurueck(v, r.pruefung.verstoesse, opt); stelleStatusWiederHer(v, basis); abgewiesen.push(v.kennung); }
+      if (r?.abgewiesen && basis) { stelleStatusWiederHer(v, basis); abgewiesen.push(v.kennung); }
       await schreibeVorgangZeile(c as any, v);
       await r?.protokolliere();
       geladen.v.set(v.kennung, JSON.stringify(v));
@@ -280,7 +270,7 @@ export async function aendereVorgang(
     if (v && fn(v) !== false) {
       const r = await pruefeVorSchreiben(c as any, { kennung, von: vorher!, nach: v.status, akteur: opt.akteur ?? 'unbekannt',
         quelle: opt.quelle ?? 'aendereVorgang', v, inTransaktion: true });
-      if (r?.abgewiesen) { merkeZurueck(v, r.pruefung.verstoesse, opt); stelleStatusWiederHer(v, basis!); opt.beiAbweisung?.(r.pruefung.verstoesse); }
+      if (r?.abgewiesen) { stelleStatusWiederHer(v, basis!); opt.beiAbweisung?.(r.pruefung.verstoesse); }
       await schreibeVorgangZeile(c as any, v);
       await r?.protokolliere();
       ergebnis = v;

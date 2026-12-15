@@ -194,8 +194,8 @@ export async function wartendePruefen(o: { zustand: string; jetzt?: Date; log?: 
       if (x.status !== 'wartet' || !x.warten) return false;
       beendeWarten(x, grund!, zeit, ueberfaellig);
     }, { abbild: false, akteur: ueberfaellig ? 'terminueberwachung' : 'stundenlauf', quelle: 'warten.wecken', beiAbweisung: () => { abgewiesen = true; } });
-    /* Stufe 2: Vorrang (Owner < 24 h) — bleibt „wartet“, speicher.ts stellt das Wecken zurück (zurueckgestellt.ts). */
-    if (abgewiesen) { log(`[sekretariat] ${v.kurz ?? v.kennung}: Wecken zurückgestellt (Owner-Vorrang)`); continue; }
+    /* Weist die Übergangstabelle ab, bleibt „wartet“ (24-h-Sperre seit 15.12.2026 entfernt). */
+    if (abgewiesen) { log(`[sekretariat] ${v.kurz ?? v.kennung}: Wecken abgewiesen (Übergangstabelle)`); continue; }
     await query(`INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ($1,'statuswechsel','system','zustandsregel',$2,$3::jsonb,$4)`,
       [v.kennung, `Warten beendet: ${grund}`, JSON.stringify({ von: 'wartet', nach: 'offen', worauf: w.worauf, termin: w.termin, ueberfaellig }), zeit]);
     await auditLog({ actor: 'system', module: 'sekretariat', action: 'vorgang.warten-beendet', entityType: 'vorgang', entityId: v.kennung,
@@ -291,7 +291,7 @@ export async function lastschriftenWarten(o: { zustand: string; jetzt?: Date; lo
       (x as any).lastschriftWarten = { hash, zeit };
       x.aktualisiert = zeit;
     }, { abbild: false, akteur: 'stundenlauf', quelle: 'warten.lastschrift', beiAbweisung: () => { abgewiesen = true; } });
-    /* Stufe 2: Vorrang (Owner < 24 h) — bleibt offen; der nächste Stundenlauf versucht es nach Ablauf der Sperre erneut. */
+    /* Weist die Übergangstabelle ab, bleibt der Vorgang offen; der nächste Stundenlauf versucht es erneut. */
     if (!ok || abgewiesen) { gesetzt.pop(); continue; }
     /* Nichts freizugeben, solange gewartet wird (wie „wartet“ im Dashboard, akte.ts). */
     await query(`UPDATE sek_schritte SET status = 'ruht', ruht_von = 'offen', updated_at = now() WHERE vorgang = $1 AND status = 'offen'`, [v.kennung]);

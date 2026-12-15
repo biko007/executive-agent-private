@@ -144,9 +144,9 @@ describe('Wiedervorlage und Ruhen lassen', () => {
     expect(angelegt.length).toBe(n + 1);
     expect(angelegt.at(-1).subject).toBe('Wiedervorlage: Titel Privat-Wiedervorlage-D');
     const d: any = await akte.detail('Privat-Wiedervorlage-D');
-    const f = d.vorgang.fristen.find((x: any) => x.termin === '2027-01-25');
-    expect(f.kalender.id).toBe(`ev${n}`);
-    expect(d.fristInfo.fristen.find((x: any) => x.datum === '2027-01-25').kalender).toBe(true);
+    /* Seit 15.12.2026 ruht der Vorgang bis zur Wiedervorlage; der Eintrag steht am Ruhen. */
+    expect(d.vorgang.status).toBe('ruhend');
+    expect(d.vorgang.ruhen.kalender.id).toBe(`ev${n}`);
     const r2: any = await akte.ereignis('Privat-Wiedervorlage-D', { art: 'wiedervorlage', datum: '2027-01-25', kalender: true }, 'owner', u);
     expect(r2.kalender).toEqual({ ok: true, neu: false });
     expect(angelegt.length).toBe(n + 1);
@@ -157,7 +157,7 @@ describe('Wiedervorlage und Ruhen lassen', () => {
     expect(r.ok).toBe(true);
     expect(r.kalender.ok).toBe(false);
     const d: any = await akte.detail('Privat-Wiedervorlage-D');
-    expect(d.vorgang.fristen.some((x: any) => x.termin === '2027-01-28')).toBe(true);
+    expect(d.vorgang.ruhen.wiedervorlage).toBe('2027-01-28');
     expect(d.zeitleiste.some((z: any) => /fehlgeschlagen/.test(z.text ?? ''))).toBe(true);
   });
 

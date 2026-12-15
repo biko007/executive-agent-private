@@ -126,7 +126,7 @@ export const SCHLUSS_GRENZE = 10_000;
 /**
  * Variante A (Umbau Stufe 7, Owner-Entscheidung 14.12.2026): Die Schlussregel schließt selbst nur, wenn der Betrag
  * unter 10.000 € liegt und die Kostenart der Buchung aus einer Regel stammt (oder Sie den Vorschlag bestätigt haben).
- * Ein Owner-Ereignis der letzten 24 h sperrt der Vorrang der Übergangstabelle (Abschluss wird dort zum Vorschlag).
+ * Die 24-h-Owner-Sperre der Übergangstabelle ist seit 15.12.2026 entfernt (Owner: „24h-Sperre überall entfernen“).
  * Rein: Grund für den Vorbehalt oder null.
  */
 export function schlussVorbehalt(v: Pick<Vorgang, 'zahlung' | 'buchung'>): string | null {

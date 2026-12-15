@@ -37,7 +37,7 @@ export interface FristEintrag {
 export interface VorgangFuerFrist {
   kennung: string; kurz?: string | null; titel: string; status: string; vorschlag?: string; erstellt: string;
   frist?: string | null; fristen?: FristEintrag[];
-  ruhen?: { bedingung: string; wiedervorlage: string } | null;
+  ruhen?: { bedingung: string; wiedervorlage: string; art?: string } | null;
   warten?: { worauf: string; termin: string; kalender?: unknown } | null;
 }
 
@@ -143,8 +143,10 @@ export function vorgangFristInfo(v: VorgangFuerFrist, heute: string): VorgangFri
       beiFreigabe: fristErklaerung({ termin: akteDatum, angelegt: heute }, v, heute, false),
     }
     : null;
-  const ruhen = v.status === 'ruhend' && v.ruhen
-    ? `Ruht. Wieder offen spätestens am ${dm(v.ruhen.wiedervorlage)} (Stundenlauf) oder früher, sobald die Bedingung erfüllt ist („${v.ruhen.bedingung}“) – dann steht der Vorgang wieder unter „Für Sie“. Fristen des Vorgangs erinnern auch während des Ruhens.`
+  const ruhen = v.status === 'ruhend' && v.ruhen?.art === 'wiedervorlage'
+    ? `Wiedervorlage: ruht bis ${dm(v.ruhen.wiedervorlage)} und erscheint dann wieder normal. Ein neuer Fakt (neue Post, zugeordnete Zahlung, Ihr Kommentar oder Ihre Anweisung) weckt sofort. Bis dahin nicht im Briefing; nur eine harte Frist vor dem Datum erscheint als „ruht, aber Frist“.`
+    : v.status === 'ruhend' && v.ruhen
+    ? `Ruht. Wieder offen spätestens am ${dm(v.ruhen.wiedervorlage)} (Stundenlauf) oder früher, sobald die Bedingung erfüllt ist („${v.ruhen.bedingung}“) – dann steht der Vorgang wieder unter „Für Sie“. Fristen vor dem Wiedervorlagedatum erinnern während des Ruhens als „ruht, aber Frist“, spätere erst nach dem Wecken.`
     : null;
   const warten = v.status === 'wartet' && v.warten
     ? `Wartet auf „${v.warten.worauf}“ – Termin ${dm(v.warten.termin)}${v.warten.kalender ? ' (auch im M365-Kalender)' : ''}. `

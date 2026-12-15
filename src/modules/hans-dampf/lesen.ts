@@ -223,8 +223,17 @@ const KEINE_TESTDATEN = `daten->'testdaten' IS NULL AND daten->'zusammengefuehrt
 
 export const LESEN: Record<string, (p: P) => Promise<any>> = {
   async vorgang_suchen(p) {
+    /* Owner 15.12.2026: ruhende Vorgänge nur auf Nachfrage — dann mit Datum. */
+    if (p.ruhende) {
+      const w = alleWoerter(`concat_ws(' ', kurz, objekt, daten->>'titel', daten->>'kurzfassung')`, p.suchtext, 1);
+      const r = await q(`SELECT kurz, daten->>'titel' titel, daten->'ruhen'->>'wiedervorlage' ruht_bis, daten->'ruhen'->>'bedingung' bedingung,
+          coalesce(daten->'ruhen'->>'art', 'bedingung') art FROM sek_vorgaenge
+        WHERE status = 'ruhend' AND ${w.sql} AND ${KEINE_TESTDATEN} ORDER BY daten->'ruhen'->>'wiedervorlage' NULLS LAST LIMIT 40`, w.args);
+      return { datenstand: 'live', ruhende: r.length, treffer: r };
+    }
+    if (!String(p.suchtext ?? '').trim()) return { fehler: 'suchtext fehlt (oder ruhende=true)' };
     const w = alleWoerter(`concat_ws(' ', kurz, objekt, daten->>'titel', daten->>'kurzfassung', daten->>'begruendung')`, p.suchtext, 1);
-    const sql = (alle: boolean) => `SELECT kurz, status, frist, daten->>'titel' titel, updated_at FROM sek_vorgaenge
+    const sql = (alle: boolean) => `SELECT kurz, status, frist, daten->>'titel' titel, daten->'ruhen'->>'wiedervorlage' ruht_bis, updated_at FROM sek_vorgaenge
       WHERE ${w.sql} AND ${KEINE_TESTDATEN}${alle ? '' : ` AND status NOT IN ${NICHT_AKTIV}`} ORDER BY updated_at DESC LIMIT 12`;
     let r = await q(sql(!!p.auch_erledigte), w.args);
     let hinweis: string | null = null;
@@ -240,7 +249,8 @@ export const LESEN: Record<string, (p: P) => Promise<any>> = {
     const er = await q(`SELECT zeit, art, akteur, left(text, 300) text FROM sek_ereignisse WHERE vorgang = $1 ORDER BY zeit DESC LIMIT 10`, [v.id]);
     const sch = await q(`SELECT art, status, left(inhalt::text, 400) inhalt FROM sek_schritte WHERE vorgang = $1 AND status NOT IN ('erledigt','verworfen') ORDER BY id DESC LIMIT 5`, [v.id]);
     return { datenstand: 'live', kurz: v.kurz, kennung: v.id, status: v.status, objekt: v.objekt, mandant: v.mandant, frist: tag(v.frist), stand: tag(v.updated_at),
-      titel: d.titel, kurzfassung: d.kurzfassung, naechster_schritt: d.naechsterSchritt, wartet_auf: d.wartetAuf, begruendung: d.begruendung,
+      titel: d.titel, kurzfassung: d.kurzfassung, naechster_schritt: d.naechsterSchritt, wartet_auf: d.wartetAuf,
+      ruht: v.status === 'ruhend' && d.ruhen ? { bis: d.ruhen.wiedervorlage, art: d.ruhen.art ?? 'bedingung', bedingung: d.ruhen.bedingung } : null, geweckt: d.geweckt ?? null, begruendung: d.begruendung,
       abschluss: d.abschluss, zahlung: d.zahlung, buchung: d.buchung, offene_schritte: sch, elemente: el, verlauf: er };
   },
   async mail_suchen(p) {

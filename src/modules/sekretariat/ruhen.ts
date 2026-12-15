@@ -34,6 +34,9 @@ export interface RuhenBedingung {
   betrag: number | null;
   /** aus dem Text gelesen: unterscheidende Stichworte, klein geschrieben */
   worte: string[];
+  /** Owner 15.12.2026 22:36/22:40: „Wiedervorlage“ = ruht bis zum Datum; nur ein neuer Fakt (Post, Zahlung,
+      Owner-Angabe) weckt früher — keine Bedingungsprüfung. Fehlt bei „Ruhen lassen“ mit Bedingung. */
+  art?: 'wiedervorlage';
 }
 
 export class RuhenFehler extends Error {
@@ -67,6 +70,30 @@ export function ruhenBedingung(text: string | undefined, datum: string | undefin
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(datum ?? ''))) throw new RuhenFehler('DATUM_FEHLT', 'Ruhen lassen braucht ein Wiedervorlagedatum (JJJJ-MM-TT)');
   if (datum! <= zeit.slice(0, 10)) throw new RuhenFehler('DATUM_VERGANGEN', 'Das Wiedervorlagedatum muss nach heute liegen');
   return { bedingung: bedingung.slice(0, 500), wiedervorlage: datum!, seit: zeit, betrag: betragAus(bedingung), worte: worteAus(bedingung) };
+}
+
+/** Wiedervorlage als Ruhen (Owner 15.12.2026): Datum muss nach heute liegen, Text ist optional. */
+export function wiedervorlageRuhen(text: string | undefined, datum: string, zeit: string): RuhenBedingung {
+  const t = String(text ?? '').trim().slice(0, 400);
+  return { bedingung: `Wiedervorlage (Owner)${t ? `: ${t}` : ''}`, wiedervorlage: datum, seit: zeit, betrag: null, worte: [], art: 'wiedervorlage' };
+}
+export const istWiedervorlage = (v: { status?: string; ruhen?: { art?: string } | null }): boolean =>
+  v.status === 'ruhend' && v.ruhen?.art === 'wiedervorlage';
+/** Hinweistext beim Wecken einer Wiedervorlage durch einen neuen Fakt. */
+export function faktGrund(was: string, zeit: string): string {
+  const d = new Date(zeit);
+  const wann = `${String(d.getUTCDate()).padStart(2, '0')}.${String(d.getUTCMonth() + 1).padStart(2, '0')}.${d.getUTCFullYear()}`;
+  return `Wiedervorlage beendet durch neuen Fakt: ${was.slice(0, 120)} (${wann})`;
+}
+
+/** Neue Post zu einer Wiedervorlage (lauf.ts): nur relevante Post, keine eigene Ablage von cc, weckt — rein, getestet. */
+export function postWecktWiedervorlage(v: Pick<Vorgang, 'status' | 'ruhen' | 'geweckt'>, e: { titel: string; datum?: string | null },
+  istFakt: boolean, zeit: string): boolean {
+  if (!istWiedervorlage(v) || !istFakt) return false;
+  v.status = 'offen';
+  v.geweckt = { zeit, grund: faktGrund(`neue Post „${e.titel.slice(0, 80)}“`, e.datum || zeit), bedingung: v.ruhen!.bedingung };
+  delete v.ruhen;
+  return true;
 }
 
 export interface NeuerUmsatz { id: number; betrag: number; text: string; datum: string; konto: string }
@@ -103,8 +130,8 @@ export function bedingungErfuellt(r: RuhenBedingung & { quelle?: string }, umsae
 }
 
 /** Wieder offen mit Hinweis — gemeinsam für Bedingung und Wiedervorlage. */
-async function wecken(zustand: string, v: Vorgang, grund: string, zeit: string): Promise<boolean> {
-  /* Stufe 2: Weist die Übergangstabelle ab (Vorrang), bleibt der Vorgang ruhend; speicher.ts stellt das Wecken zurück. */
+export async function wecken(zustand: string, v: Vorgang, grund: string, zeit: string): Promise<boolean> {
+  /* Weist die Übergangstabelle ab, bleibt der Vorgang ruhend (die 24-h-Sperre ist seit 15.12.2026 entfernt). */
   let abgewiesen = false;
   await aendereVorgang(zustand, v.kennung, (x) => {
     if (x.status !== 'ruhend') return false;
@@ -165,13 +192,13 @@ export async function ruhendePruefen(o: { zustand: string; jetzt?: Date; log?: (
     for (const v of mit) {
       const r = v.ruhen!;
       let grund: string | null = null;
-      if (r.wiedervorlage <= heute) grund = `Wiedervorlage ${r.wiedervorlage} erreicht (Bedingung: ${r.bedingung})`;
-      else {
+      if (r.wiedervorlage <= heute) grund = r.art === 'wiedervorlage' ? `Wiedervorlage ${r.wiedervorlage} erreicht` : `Wiedervorlage ${r.wiedervorlage} erreicht (Bedingung: ${r.bedingung})`;
+      else if (r.art !== 'wiedervorlage') {   // Wiedervorlage: nur Datum oder neuer Fakt (lauf.ts, zahlungsabgleich.ts, akte.ts)
         const anlass = anlassSeit(r, daten);
         if (anlass) grund = `Bedingung erfüllt (${r.bedingung}): ${anlass}`;
       }
       if (!grund) continue;
-      if (!(await wecken(o.zustand, v, grund, zeit))) { log(`[sekretariat] ${v.kurz ?? v.kennung}: Wecken zurückgestellt (Owner-Vorrang)`); continue; }
+      if (!(await wecken(o.zustand, v, grund, zeit))) { log(`[sekretariat] ${v.kurz ?? v.kennung}: Wecken abgewiesen (Übergangstabelle)`); continue; }
       geweckt.push({ kennung: v.kennung, kurz: v.kurz ?? null, grund });
       log(`[sekretariat] ${v.kurz ?? v.kennung} wieder offen: ${grund}`);
     }

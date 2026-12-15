@@ -229,15 +229,22 @@ export function leseSekretariatFristen(heute: string, datei = SEKRETARIAT_VORGAE
   const liste: NkFrist[] = [];
   for (const v of Array.isArray(d?.vorgaenge) ? d.vorgaenge : []) {
     if (v?.status === 'erledigt' || !Array.isArray(v?.fristen)) continue;
+    /* Ruhend (Owner-Freigabe 15.12.2026 23:01, Punkt 4): bis zum Wiedervorlagedatum schweigt der Vorgang. Nur eine Frist,
+       die VOR dem Datum abläuft, erscheint — ab ihrem Vorlauf, als „ruht, aber Frist“. Spätere Fristen und die
+       Wiedervorlage selbst kommen erst nach dem Wecken. */
+    const ruhtBis: string | null = v.status === 'ruhend' && /^\d{4}-\d{2}-\d{2}$/.test(String(v.ruhen?.wiedervorlage)) ? v.ruhen.wiedervorlage : null;
     for (const f of v.fristen) {
       // Einzeln erledigt (Fristen-Abgleich 30.10.2026) — nie mehr überfällig zeigen
       if (f?.erledigt || !/^\d{4}-\d{2}-\d{2}$/.test(String(f?.termin))) continue;
+      if (ruhtBis && (f.termin >= ruhtBis || /^wiedervorlage/i.test(String(f.was ?? '')))) continue;
       const tage = Math.round((Date.parse(`${f.termin}T00:00:00Z`) - Date.parse(`${heute}T00:00:00Z`)) / 86_400_000);
       const roh = f.vorlaufTage;
       const vorlauf = roh !== null && roh !== '' && Number.isFinite(Number(roh)) ? Number(roh) : SEKRETARIAT_VORLAUF_TAGE;
       if (tage > vorlauf) continue;
       const unberuehrt = String(v.aktualisiert || '').slice(0, 10) <= f.termin;
-      liste.push({ objekt: String(v.objekt || 'Sekretariat'), bezeichnung: String(f.was || v.titel), termin: f.termin, tage,
+      const was = String(f.was || v.titel);
+      liste.push({ objekt: String(v.objekt || 'Sekretariat'),
+        bezeichnung: ruhtBis ? `ruht, aber Frist ${f.termin.slice(8, 10)}.${f.termin.slice(5, 7)}.: ${was}` : was, termin: f.termin, tage,
         stand: `${v.status}|${v.aktualisiert || ''}`,
         ...(tage < -VERALTET_TAGE && unberuehrt ? { veraltet: true } : {}),
         /* Freigabe gibt es nur für Vorgänge mit offenem Vorschlag; „wartet“ wartet auf die Gegenseite. */

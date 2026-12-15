@@ -21,6 +21,7 @@
  * erlischt — er bezog sich auf den alten Schritt; stelleSchritteSicher legt einen neuen an.
  */
 import { beendeWarten } from './warten.js';
+import { istWiedervorlage, faktGrund, wecken } from './ruhen.js';
 import { query } from '../../shared/db/index.js';
 import { log as auditLog } from '../../shared/audit/index.js';
 import { aendereVorgang, schreibeAbbild } from './speicher.js';
@@ -397,15 +398,20 @@ export async function anwenden(zustand: string, v: Vorgang, neu: { naechsterSchr
   vermerk: string, setze: (x: Vorgang) => void, zeit: string,
   /** wer abschließt (Übergangsbeobachtung, Umbauplan Stufe 1): Zahlungsabgleich, Schlussregel, Aktenprüfung, Kalender, Owner */
   akteur: Akteur = 'zahlungsabgleich') {
-  /* Stufe 2 (verbindlich): Weist die Übergangstabelle den Statuswechsel ab (z. B. Aktenprüfung schließt, oder der
-     Owner hat in den letzten 24 h entschieden), bleibt der Status; Schritt und Fakten gelten trotzdem. Ein
+  /* Stufe 2 (verbindlich): Weist die Übergangstabelle den Statuswechsel ab (z. B. Aktenprüfung schließt oder
+     Pflichtangaben fehlen; die 24-h-Owner-Sperre ist seit 15.12.2026 entfernt), bleibt der Status; Schritt und Fakten gelten trotzdem. Ein
      abgewiesener Abschluss wird zum Vorschlag an den Owner statt still zu verschwinden. */
   let abgewiesen: string[] | null = null;
   /* Variante A (Stufe 7): Ein automatischer Abschluss (KI-Neubewertung nach Zahlung/Buchung, Schlussregel, Kalender)
      schließt nur unter den Bedingungen von A — sonst wird er ein Vorschlag wie bei einer Abweisung durch die Tabelle. */
   let vorbehalt: string | null = null;
+  let wvGeweckt = false;
   await aendereVorgang(zustand, v.kennung, (x) => {
     setze(x);
+    /* Wiedervorlage (Owner 15.12.2026 22:40): Eine dem Vorgang zugeordnete Zahlung/Buchung ist ein neuer Fakt. Geweckt
+       wird gleich danach über ruhen.wecken (Akteur stundenlauf, Übergangstabelle unverändert); ein ruhender Vorgang
+       wird hier nie abgeschlossen (unten), der Owner sieht ihn also wieder. */
+    if (istWiedervorlage(x)) { wvGeweckt = true; if (erledigt && akteur !== 'owner') { vorbehalt = 'Vorgang lag auf Wiedervorlage'; erledigt = false; } }
     if (erledigt && akteur !== 'owner') { vorbehalt = schlussVorbehalt(x); if (vorbehalt) erledigt = false; }
     x.naechsterSchritt = vorbehalt ? `Abschluss vorgeschlagen (${vorbehalt}) – bitte „Erledigt“ bestätigen. ${neu.naechsterSchritt}`.slice(0, 1500) : neu.naechsterSchritt;
     x.kurzfassung = neu.kurzfassung;
@@ -423,6 +429,7 @@ export async function anwenden(zustand: string, v: Vorgang, neu: { naechsterSchr
       if ('verweis' in x && x.verweis === vermerk) delete x.verweis;
     }, { abbild: false, akteur: akteur, quelle: 'zahlungsabgleich.anwenden:vorschlag' });
   }
+  if (wvGeweckt) await wecken(zustand, v, faktGrund(vermerk, zeit), zeit);
   /* Ein offener Freigabeschritt bezog sich auf den alten Schritt; stelleSchritteSicher legt bei Bedarf einen neuen an. */
   await query(`UPDATE sek_schritte SET status = 'erloschen', updated_at = now() WHERE vorgang = $1 AND status = 'offen'`, [v.kennung]);
   const abschluss = erledigt && !abgewiesen;

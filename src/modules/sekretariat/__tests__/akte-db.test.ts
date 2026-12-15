@@ -204,14 +204,43 @@ describe('Ablehnen, Anweisung, Erledigt, Wiedervorlage', () => {
     expect(abbild.vorgaenge.find((x: any) => x.kennung === 'v-0000000b').status).toBe('erledigt');
   });
 
-  test('Wiedervorlage wird Frist; Aufwecken holt einen ruhenden Vorgang zurück', async () => {
+  test('Wiedervorlage (Owner 15.12.2026): ruht bis zum Datum; Kommentar des Owners weckt; Zurückholen; cc/agent bleibt Frist', async () => {
     await akte.ereignis('MG24-Ruhend-E', { art: 'aufwecken' }, 'owner', u);
     await akte.ereignis('MG24-Ruhend-E', { art: 'wiedervorlage', datum: '2026-12-20', text: 'nachhaken' }, 'owner', u);
+    let d = await akte.detail('MG24-Ruhend-E');
+    expect(d!.vorgang.status).toBe('ruhend');
+    expect(d!.vorgang.ruhen).toMatchObject({ art: 'wiedervorlage', wiedervorlage: '2026-12-20', bedingung: 'Wiedervorlage (Owner): nachhaken' });
+    expect((d!.vorgang.fristen ?? []).some((f: any) => /^Wiedervorlage/.test(f.was))).toBe(false);   // keine Frist mehr
+    expect((await akte.liste({ ansicht: 'fuer-sie' })).vorgaenge.map((v) => v.kurz)).not.toContain('MG24-Ruhend-E');
+    const ruhendeListe = (await akte.liste({ ansicht: 'ruhend' })).vorgaenge;
+    expect(ruhendeListe.find((v) => v.kurz === 'MG24-Ruhend-E')!.ruhen).toEqual({ bis: '2026-12-20', art: 'wiedervorlage', bedingung: 'Wiedervorlage (Owner): nachhaken' });
+    // Neuer Fakt: Kommentar des Owners → sofort wieder offen, mit Hinweis
+    await akte.ereignis('MG24-Ruhend-E', { art: 'kommentar', text: 'Mieter hat angerufen' }, 'owner', u);
+    d = await akte.detail('MG24-Ruhend-E');
+    expect(d!.vorgang.status).toBe('offen');
+    expect(d!.vorgang.geweckt!.grund).toMatch(/^Wiedervorlage beendet durch neuen Fakt: Ihr Kommentar „Mieter hat angerufen“ \(03\.12\.2026\)/);
+    // Zurückholen (Aufwecken) aus der Ruhend-Liste
+    await akte.ereignis('MG24-Ruhend-E', { art: 'wiedervorlage', datum: '2026-12-21' }, 'owner', u);
+    await akte.ereignis('MG24-Ruhend-E', { art: 'aufwecken' }, 'owner', u);
+    expect((await akte.detail('MG24-Ruhend-E'))!.vorgang.status).toBe('offen');
+    // C7: cc (Kanal agent) blendet nichts aus — die Wiedervorlage bleibt eine Frist, der Status offen
+    await akte.ereignis('MG24-Ruhend-E', { art: 'wiedervorlage', datum: '2026-12-22', text: 'cc', kanal: 'agent' }, 'cc', u);
+    d = await akte.detail('MG24-Ruhend-E');
+    expect(d!.vorgang.status).toBe('offen');
+    expect(d!.vorgang.fristen!.at(-1)).toMatchObject({ termin: '2026-12-22', was: 'Wiedervorlage: cc' });
+    // Datum heute oder früher: wie bisher Frist
+    await akte.ereignis('MG24-Ruhend-E', { art: 'wiedervorlage', datum: '2026-12-03' }, 'owner', u);
+    expect((await akte.detail('MG24-Ruhend-E'))!.vorgang.status).toBe('offen');
+    expect(await fehlerCode(akte.ereignis('MG24-Ruhend-E', { art: 'kommentar', text: '' }, 'owner', u))).toBe('TEXT_FEHLT');
+  });
+  test('Kommentar eines Nicht-Owners (Kanal agent) weckt eine Wiedervorlage nicht (C7)', async () => {
+    await akte.ereignis('MG24-Ruhend-E', { art: 'wiedervorlage', datum: '2026-12-24' }, 'owner', u);
+    await akte.ereignis('MG24-Ruhend-E', { art: 'kommentar', text: 'Notiz von cc', kanal: 'agent' }, 'cc', u);
+    expect((await akte.detail('MG24-Ruhend-E'))!.vorgang.status).toBe('ruhend');
+    await akte.ereignis('MG24-Ruhend-E', { art: 'kommentar', text: 'Angebot liegt vor', kanal: 'telegram' }, 'hans-dampf', u);
     const d = await akte.detail('MG24-Ruhend-E');
     expect(d!.vorgang.status).toBe('offen');
-    expect(d!.vorgang.frist).toBe('2026-12-20');
-    expect(d!.vorgang.fristen!.at(-1)).toMatchObject({ termin: '2026-12-20', was: 'Wiedervorlage: nachhaken' });
-    expect(await fehlerCode(akte.ereignis('MG24-Ruhend-E', { art: 'kommentar', text: '' }, 'owner', u))).toBe('TEXT_FEHLT');
+    expect(d!.vorgang.geweckt!.grund).toMatch(/Ihr Kommentar „Angebot liegt vor“/);
   });
 });
 

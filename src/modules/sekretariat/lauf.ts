@@ -16,6 +16,7 @@
  */
 
 import { beendeWarten } from './warten.js';
+import { istWiedervorlage, postWecktWiedervorlage } from './ruhen.js';
 import { anschaffungAusBestellung, alsAnschaffung, type Anschaffung } from './anschaffung.js';
 import { kandidatenNachNummer, vorgangPerNummer } from './nummern.js';
 import { kandidatenNachGegenueber } from './kandidaten.js';
@@ -93,9 +94,9 @@ export interface Vorgang {
    */
   status: 'offen' | 'wartet' | 'ruhend' | 'freigegeben' | 'erledigt' | 'abgelegt';
   /**
-   * Umbau Stufe 2 (14.12.2026): Ein automatisches Wecken/Wiederöffnen, das die Übergangstabelle nur wegen des
-   * Vorrangs (Owner-Entscheidung < 24 h) abgewiesen hat. Der Stundenlauf holt es nach, wenn die Sperre abgelaufen
-   * ist und der Owner seitdem nicht selbst entschieden hat (`zurueckgestellt.ts`). So geht keine Post verloren.
+   * Altbestand (Umbau Stufe 2, 14.12.2026): ein Wecken, das die 24-h-Owner-Sperre abgewiesen hatte. Die Sperre ist
+   * seit 15.12.2026 entfernt (Owner: „Ein neuer Fakt ist ein neuer Fakt und weckt immer.“); neue Merker entstehen
+   * nicht mehr, vorhandene holt `zurueckgestellt.ts` sofort nach.
    */
   zurueckgestellt?: { nach: 'offen'; zeit: string; quelle: string; akteur: string; grund: string };
   /** Neue Post während eines laufenden cc-Auftrags (Stufe 2: öffnet den Vorgang nicht mehr, steht am Auftrag). */
@@ -649,8 +650,11 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
     }
     if (!v.elemente.includes(e.kennung)) v.elemente.push(e.kennung);
     v.aktualisiert = zeit;
+    /* Wiedervorlage (Owner 15.12.2026 22:40): Nur ein neuer Fakt weckt — relevante Post, keine eigene Ablage durch cc,
+       kein Newsletter. Der Hinweis nennt den Fakt. */
+    if (istWiedervorlage(v)) postWecktWiedervorlage(v, { titel: e.titel, datum: e.datum }, b.relevant && !eigeneAblage(v, e), zeit);
     /* Neue Post weckt einen ruhenden Vorgang (Owner-Entscheidung 5, 03.12.2026); die Bedingung ist damit erledigt (ruhen.ts). */
-    if (v.status === 'ruhend') {
+    else if (v.status === 'ruhend') {
       v.status = 'offen';
       if (v.ruhen) { v.geweckt = { zeit, grund: `Neue Post: ${e.titel.slice(0, 100)}`, bedingung: v.ruhen.bedingung }; delete v.ruhen; }
     }

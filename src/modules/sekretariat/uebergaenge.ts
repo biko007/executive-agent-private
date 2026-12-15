@@ -101,8 +101,8 @@ export interface Pruefung {
 }
 
 /**
- * Rein: prüft einen Wechsel gegen Tabelle, Akteur, Pflichtangaben des Zielstatus und Vorrang.
- * `ownerZuletzt`: Zeit (ISO) des jüngsten Owner-Ereignisses am Vorgang, falls bekannt.
+ * Rein: prüft einen Wechsel gegen Tabelle, Akteur und Pflichtangaben des Zielstatus.
+ * `ownerZuletzt`: ohne Wirkung seit 15.12.2026 (24-h-Sperre entfernt).
  */
 export function pruefeUebergang(p: {
   von: VonStatus; nach: Status; akteur: Akteur; v?: Partial<Vorgang> | null; jetzt?: string; ownerZuletzt?: string | null;
@@ -121,13 +121,9 @@ export function pruefeUebergang(p: {
   if (p.nach === 'ruhend' && !((v as any).ruhen?.bedingung && (v as any).ruhen?.wiedervorlage)) {
     verstoesse.push('ruhend ohne Bedingung und Wiedervorlage (kein Ausgang)');
   }
-  /* Vorrang (Ziel 2b): Ein Owner-Ereignis der letzten 24 Stunden sperrt automatische Rückwechsel.
-     Ausnahme: eine echte Zahlung (Zahlungsabgleich) — die zeigt der Vorgang dann als Hinweis. */
-  const automatisch = !['owner', 'cc', 'korrektur', 'unbekannt', 'zahlungsabgleich'].includes(p.akteur);
-  if (automatisch && p.ownerZuletzt && p.jetzt) {
-    const abstand = Date.parse(p.jetzt) - Date.parse(p.ownerZuletzt);
-    if (abstand >= 0 && abstand < 24 * 3600 * 1000) verstoesse.push(`Vorrang: Owner hat vor ${Math.round(abstand / 60000)} min entschieden`);
-  }
+  /* Die 24-h-Owner-Sperre („Vorrang“, Ziel 2b vom 14.12.2026) ist entfernt (Owner-Freigabe 15.12.2026 23:01
+     „Freigegeben, bauen – 24h-Sperre überall entfernen“; 22:54 „Ein neuer Fakt ist ein neuer Fakt und weckt immer.“).
+     `ownerZuletzt` bleibt in der Signatur, wird aber nicht mehr ausgewertet. */
   return { erlaubt: verstoesse.length === 0, verstoesse, zeile };
 }
 
@@ -208,29 +204,13 @@ export function stelleStatusWiederHer(v: Vorgang, alt: Partial<Vorgang>): void {
 }
 
 /**
- * Prüfung im Betrieb: Tabelle + jüngstes Owner-Ereignis (Vorrang). Ein Lesefehler beim Owner-Ereignis
- * macht die Prüfung nicht unmöglich — dann gilt nur die reine Tabelle.
+ * Prüfung im Betrieb: reine Tabelle (die 24-h-Owner-Sperre ist seit 15.12.2026 entfernt, darum keine Abfrage mehr).
  */
-export async function pruefeImBetrieb(c: Abfrage, p: {
+export async function pruefeImBetrieb(_c: Abfrage, p: {
   kennung: string; von: VonStatus; nach: Status; akteur: Akteur; v?: Partial<Vorgang> | null; jetzt?: string; inTransaktion?: boolean;
-  /** streng: Lesefehler weiterwerfen (Beobachtung → null); sonst reine Tabelle als Rückfall (verbindliche Prüfung). */
   streng?: boolean;
 }): Promise<Pruefung> {
-  const jetzt = p.jetzt ?? new Date().toISOString();
-  let ownerZuletzt: string | null = null;
-  try {
-    if (p.inTransaktion) await c.query('SAVEPOINT uebergang_vorrang');
-    const { rows } = await c.query(
-      `SELECT max(zeit) AS z FROM sek_ereignisse WHERE vorgang = $1 AND kanal IN ('dashboard','telegram') AND zeit > $2::timestamptz - interval '24 hours'`,
-      [p.kennung, jetzt]);
-    ownerZuletzt = rows[0]?.z ? new Date(rows[0].z).toISOString() : null;
-    if (p.inTransaktion) await c.query('RELEASE SAVEPOINT uebergang_vorrang');
-  } catch (err: any) {
-    if (p.inTransaktion) await c.query('ROLLBACK TO SAVEPOINT uebergang_vorrang').catch(() => {});
-    if (p.streng) throw err;
-    console.error(`[sekretariat] Vorrang ${p.kennung} nicht lesbar: ${String(err?.message ?? err).slice(0, 160)}`);
-  }
-  return pruefeUebergang({ von: p.von, nach: p.nach, akteur: p.akteur, v: p.v, jetzt, ownerZuletzt });
+  return pruefeUebergang({ von: p.von, nach: p.nach, akteur: p.akteur, v: p.v, jetzt: p.jetzt ?? new Date().toISOString() });
 }
 
 export type Modus = 'beobachtung' | 'verbindlich' | 'abgewiesen';

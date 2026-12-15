@@ -532,14 +532,15 @@ describe('Variante A (Umbau Stufe 7, Owner 14.12.2026)', () => {
     expect(audit.rows).toHaveLength(1);
   });
 
-  test('Owner-Ereignis in den letzten 24 h → Vorschlag statt Buchung', async () => {
+  test('NEGATIV 24 h (Owner 15.12.2026): Owner-Ereignis gerade eben → Belegautomatik bucht trotzdem direkt', async () => {
     await schreibe([vorgang('v-b00000f0', ['d-b00000f0'])],
       [beleg('d-b00000f0', 'v-b00000f0', { titel: '2026-12-07_MG24 Koch Brennstoffe RE 300010.pdf', nummern: ['RE 300010'], betraege: [{ betrag: 1444.44, bezeichnung: 'Gesamtbetrag' }] })]);
     lesbar('d-b00000f0', 1444.44);
     await db.query(`INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text) VALUES ('v-b00000f0', 'kommentar', 'dashboard', 'owner', 'erst prüfen')`);
     const r = await ba.belegautomatik({ zustand, hochladen: keinUpload, nurElemente: ['d-b00000f0'] });
-    expect(r.zeilen[0]).toMatchObject({ ergebnis: 'offen', grund: expect.stringMatching(/in den letzten 24 h/) });
-    expect((await db.query(`SELECT 1 FROM expense_bookings WHERE invoice_number = '300010'`)).rows).toHaveLength(0);
+    expect(r.zeilen[0].ergebnis).toBe('buchen');
+    expect(String(r.zeilen[0].grund ?? '')).not.toMatch(/24 h/);
+    expect((await db.query(`SELECT 1 FROM expense_bookings WHERE invoice_number = '300010'`)).rows).toHaveLength(1);
   });
 
   test('Vorschlag bestätigen prüft neu: inzwischen von Hand gebucht → nicht doppelt', async () => {
