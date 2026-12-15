@@ -4,6 +4,11 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 15.12.2026 — Thread-Geschwister („Freigabe Thread-Geschwister“)
+
+- Befund N24-Aufzug 10.12.2026: „Fw:“ (08:06) und „Re: Aufzug defekt“ (08:40) von Bauser verwiesen nur auf die nie erfasste GMX-Mail der Mieterin; die Thread-Regel kannte nur Eltern/Kind, und die KI sah den neuen Vorgang damals nicht (Liste, behoben 14.12.) → Doppel.
+- `lauf.ts` `vorgangPerThread`: ohne direkten Treffer zählen Geschwister mit gemeinsamer Verlaufskennung – nur bei gleichem Betreff-Kern (`betreffKern`), genau einem Vorgang und ≤ `GESCHWISTER_TAGE` (60). Der bestehende Ticketsystem-Test (gemeinsame Kette, anderer Betreff → getrennt) bleibt unverändert grün. Test `thread-geschwister.test.ts` (7 Fälle). Bestand: 56 Geschwistergruppen, alle schon in je einem Vorgang (keine Abweichung zur neuen Regel).
+
 ## 14.12.2026 — Vorgangsliste für die KI, Anhang-Regel, unterschriebener Vertrag („Freigabe Fix Vorgangsliste“)
 
 - Befund N24-Stromliefervertrag: Scan des unterschriebenen SWT-Vertrags wurde ein Doppel; die KI sah nur die ältesten 120 von 353 Vorgängen (richtiger auf Platz 320), seit 17.11.2026 für alle jüngeren Vorgänge.

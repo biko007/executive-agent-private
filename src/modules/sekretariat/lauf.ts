@@ -18,7 +18,7 @@
 import { beendeWarten } from './warten.js';
 import { kandidatenNachNummer, vorgangPerNummer } from './nummern.js';
 import { kandidatenNachGegenueber } from './kandidaten.js';
-import { vorgangPerAnhang } from './gesendet.js';
+import { vorgangPerAnhang, betreffKern } from './gesendet.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -312,16 +312,44 @@ export function aufrufeLetzteStunde(zustand: string, jetzt: Date): number {
 /**
  * Thread-Regel (hart): Verweist die Mail (In-Reply-To/References) auf die
  * Message-ID eines Elements, das schon in einem Vorgang steht, gehört sie
- * dazu. Nur direkte Verweise auf eine bekannte Nachricht zählen — eine bloß
- * gemeinsame References-Kette (Ticketsysteme) führt nichts zusammen.
+ * dazu.
+ *
+ * Geschwister (Owner „Freigabe Thread-Geschwister“, 15.12.2026): Zwei Mails, die
+ * auf dieselbe Ursprungsmail verweisen, die selbst nie erfasst wurde (N24-Aufzug
+ * 10.12.2026: „Fw:“ und „Re: Aufzug defekt“ von Bauser zur GMX-Mail der Mieterin),
+ * gehören ebenfalls zusammen. Weil Ticketsysteme eine References-Kette über
+ * verschiedene Anliegen weiterführen (Test „gemeinsame References-Kette … Ticketsysteme“),
+ * zählt ein Geschwister nur mit demselben Betreff ohne Re/AW/Fw-Präfixe; außerdem
+ * müssen (1) alle solchen Geschwister in genau einem Vorgang stehen und (2) das
+ * jüngste davon höchstens GESCHWISTER_TAGE zurückliegen. Sonst entscheidet die KI.
  */
+export const GESCHWISTER_TAGE = 60;
 export function vorgangPerThread(e: Element, s: Speicher): string | null {
-  const ids = new Set((e.threadIds ?? []).map((x) => x.trim().toLowerCase()).filter(Boolean));
+  const norm = (x: string) => x.trim().toLowerCase();
+  const ids = new Set((e.threadIds ?? []).map(norm).filter(Boolean));
   if (!ids.size) return null;
-  const treffer = Object.values(s.elemente)
-    .filter((st) => st.vorgang && st.messageId && ids.has(st.messageId.trim().toLowerCase()))
+  const alle = Object.values(s.elemente);
+  const treffer = alle
+    .filter((st) => st.vorgang && st.messageId && ids.has(norm(st.messageId)))
     .sort((a, b) => b.datum.localeCompare(a.datum));
-  return treffer[0]?.vorgang ?? null;
+  if (treffer[0]?.vorgang) return treffer[0].vorgang;
+  return vorgangPerGeschwister(e, alle, ids);
+}
+
+function vorgangPerGeschwister(e: Element, alle: ElementStand[], ids: Set<string>): string | null {
+  const eigene = e.messageId ? e.messageId.trim().toLowerCase() : null;
+  const kern = betreffKern(e.titel);
+  if (!kern) return null;
+  const geschwister = alle.filter((st) => st.vorgang && st.kennung !== e.kennung && betreffKern(st.titel) === kern
+    && (!eigene || !st.messageId || st.messageId.trim().toLowerCase() !== eigene)
+    && (st.threadIds ?? []).some((t) => ids.has(t.trim().toLowerCase())));
+  if (!geschwister.length) return null;
+  const vorgaenge = new Set(geschwister.map((st) => st.vorgang));
+  if (vorgaenge.size !== 1) return null;
+  const juengstes = geschwister.map((st) => Date.parse(st.datum)).filter(Number.isFinite).sort((a, b) => b - a)[0];
+  const neu = Date.parse(e.datum);
+  if (Number.isFinite(juengstes) && Number.isFinite(neu) && Math.abs(neu - juengstes) > GESCHWISTER_TAGE * 86_400_000) return null;
+  return geschwister[0].vorgang ?? null;
 }
 
 /**
