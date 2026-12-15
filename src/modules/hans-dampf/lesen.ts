@@ -357,7 +357,11 @@ export const LESEN: Record<string, (p: P) => Promise<any>> = {
   async bank_konten() {
     const k = await q(`SELECT a.display_name konto, a.current_balance saldo, a.currency, a.last_sync_at FROM banking_accounts a
       WHERE a.status = 'active' AND coalesce(a.account_type,'') <> 'familie' ORDER BY a.id`);
-    return { datenstand: 'live', hinweis: 'ohne Familienkonten', konten: k };
+    /* Summen rechnet die Datenbank, nie das Modell (Befund Trockenlauf 15.12.2026). */
+    const summen = await q(`SELECT a.currency waehrung, sum(a.current_balance) FILTER (WHERE a.current_balance > 0) guthaben,
+        sum(a.current_balance) FILTER (WHERE a.current_balance < 0) schulden, sum(a.current_balance) saldo, count(a.current_balance)::int konten
+      FROM banking_accounts a WHERE a.status = 'active' AND coalesce(a.account_type,'') <> 'familie' GROUP BY a.currency`);
+    return { datenstand: 'live', hinweis: 'ohne Familienkonten; Summen gerechnet von der Datenbank, nicht selbst nachrechnen', konten: k, summen };
   },
   async bank_umsaetze(p) {
     const a: unknown[] = [];
@@ -367,9 +371,19 @@ export const LESEN: Record<string, (p: P) => Promise<any>> = {
     if (p.bis) { a.push(p.bis); bed.push(`t.booking_date <= $${a.length}`); }
     if (p.betrag != null && p.betrag !== '') { a.push(Math.abs(Number(p.betrag))); bed.push(`abs(t.amount) BETWEEN $${a.length}::numeric - 0.01 AND $${a.length}::numeric + 0.01`); }
     if (p.konto) { a.push(`%${p.konto}%`); bed.push(`a.display_name ILIKE $${a.length}`); }
+    /* Sortierung im Werkzeug, damit „größte Abbuchungen“ über ALLE Treffer gilt, nicht nur über die 30 neuesten. */
+    const ORDNUNG: Record<string, string> = {
+      neueste: 't.booking_date DESC, t.id DESC', groesste_abbuchung: 't.amount ASC, t.booking_date DESC', groesster_eingang: 't.amount DESC, t.booking_date DESC',
+    };
+    const ordnung = ORDNUNG[String(p.sortierung ?? 'neueste')] ?? ORDNUNG.neueste;
+    if (p.sortierung === 'groesste_abbuchung') bed.push('t.amount < 0');
+    if (p.sortierung === 'groesster_eingang') bed.push('t.amount > 0');
     const r = await q(`SELECT t.booking_date datum, t.amount betrag, t.currency, t.counterparty_name gegenseite, left(t.reference, 160) zweck, a.display_name konto
-      FROM banking_transactions t JOIN banking_accounts a ON a.id = t.account_id WHERE ${bed.join(' AND ')} ORDER BY t.booking_date DESC, t.id DESC LIMIT 30`, a);
-    return { datenstand: 'live', hinweis: 'ohne Familienkonten; höchstens 30, neueste zuerst', treffer: r.length, liste: r.map((x) => ({ ...x, datum: tag(x.datum) })) };
+      FROM banking_transactions t JOIN banking_accounts a ON a.id = t.account_id WHERE ${bed.join(' AND ')} ORDER BY ${ordnung} LIMIT 30`, a);
+    const [z] = await q(`SELECT count(*)::int anzahl, sum(t.amount) FILTER (WHERE t.amount > 0) eingang, sum(t.amount) FILTER (WHERE t.amount < 0) ausgang
+      FROM banking_transactions t JOIN banking_accounts a ON a.id = t.account_id WHERE ${bed.join(' AND ')}`, a);
+    return { datenstand: 'live', hinweis: `ohne Familienkonten; höchstens 30 (${String(p.sortierung ?? 'neueste')}); Summen über ALLE Treffer von der Datenbank`,
+      treffer_gesamt: z.anzahl, summe_eingang: z.eingang, summe_ausgang: z.ausgang, liste: r.map((x) => ({ ...x, datum: tag(x.datum) })) };
   },
   async kalender(p) {
     const von = p.von ? new Date(p.von) : new Date();

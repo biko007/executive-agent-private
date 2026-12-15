@@ -62,7 +62,10 @@ export async function vorgangAntrag(p: P, k: Kontext) {
   if (ALS_ANWEISUNG[art]) { text = `${ALS_ANWEISUNG[art]}${p.datum ? ` (${p.datum})` : ''}: ${text}`; art = 'anweisung'; }
   if (!(EREIGNIS_ARTEN as readonly string[]).includes(art)) return { fehler: `art: ${[...EREIGNIS_ARTEN, ...Object.keys(ALS_ANWEISUNG)].join(' | ')}` };
   const vorher = await query(`SELECT count(*)::int n FROM sek_ereignisse WHERE vorgang = $1`, [v.id]);
-  const r = await aktenEreignis(v.id, { art: art as any, text: `${text}\n(Hans Dampf, Telegram)`, datum: p.datum, kanal: 'telegram', kalender: p.kalender === true }, AKTEUR, aktenUmgebung());
+  /* Kanal aus dem tatsächlichen Aufruf (Befund Trockenlauf 15.12.2026: vorher fest „telegram“). */
+  const ausTelegram = k.kanal === 'telegram' && istOwner(k.senderId);
+  const kanal = ausTelegram ? 'telegram' : 'agent';
+  const r = await aktenEreignis(v.id, { art: art as any, text: `${text}\n(Hans Dampf, ${ausTelegram ? 'Telegram Owner' : `Kanal ${k.kanal ?? 'unbekannt'}`})`, datum: p.datum, kanal, kalender: p.kalender === true }, AKTEUR, aktenUmgebung());
   /* Nachweis: das Ereignis steht in der Akte, und der Status ist der gemeldete. */
   const { rows } = await query(`SELECT art, zeit, left(text, 160) text FROM sek_ereignisse WHERE vorgang = $1 ORDER BY id DESC LIMIT 1`, [v.id]);
   const [st] = (await query(`SELECT status FROM sek_vorgaenge WHERE id = $1`, [v.id])).rows;
@@ -75,6 +78,8 @@ export async function vorgangAntrag(p: P, k: Kontext) {
 }
 
 export async function vorgangFreigeben(p: P, k: Kontext) {
+  /* Eine Freigabe stößt cc an — wie auftrag_an_cc nur aus dem Telegram-Chat des Owners. */
+  if (k.kanal !== 'telegram' || !istOwner(k.senderId)) return { fehler: 'Freigaben nur aus dem Telegram-Chat des Owners (oder im Dashboard)' };
   const v = await vorgangKennung(String(p.kurz ?? ''));
   if (!v) return { fehler: `Kein Vorgang "${p.kurz}".` };
   const [schritt] = (await query(`SELECT id FROM sek_schritte WHERE vorgang = $1 AND art = 'freigabe' AND status = 'offen' ORDER BY id DESC LIMIT 1`, [v.id])).rows;
@@ -201,7 +206,10 @@ export async function merken(p: P, k: Kontext) {
   if (!wortlaut) return { fehler: 'wortlaut fehlt' };
   const art = p.art === 'entscheidung' ? 'entscheidung' : 'merken';
   const ersetzt = p.ersetzt ? Number(p.ersetzt) : null;
-  const quelle = `${k.kanal ?? 'telegram'} Owner ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+  /* „Owner“ nur, wenn die Nachricht nachweislich vom Owner in Telegram kam (Befund Trockenlauf 15.12.2026:
+     ein Kommandozeilenaufruf stand sonst als „webchat Owner“ im Gedächtnis). */
+  const wer = k.kanal === 'telegram' && istOwner(k.senderId) ? 'Telegram Owner' : `${k.kanal ?? 'unbekannt'} (nicht als Owner belegt)`;
+  const quelle = `${wer} ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC`;
   const { rows } = await query(`INSERT INTO hd_entscheidungen (art, wortlaut, thema, quelle, ersetzt) VALUES ($1, $2, $3, $4, $5) RETURNING id, zeit`,
     [art, wortlaut.slice(0, 4000), p.thema ? String(p.thema).slice(0, 120) : null, quelle, ersetzt]);
   const [nach] = (await query(`SELECT id FROM hd_entscheidungen WHERE id = $1`, [rows[0].id])).rows;

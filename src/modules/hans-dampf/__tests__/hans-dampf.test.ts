@@ -76,6 +76,7 @@ describe('Grenzen der Werkzeuge', () => {
     const g = grundinformation({ datum: 'Dienstag, 15.12.2026', offen: 3, dringend: ['L19-Strom'], merken: [{ datum: '15.12.2026', wortlaut: 'Opus bleibt', thema: 'Modell' }], leseRolle: 'hd_lesen' });
     expect(g).toContain('Das kann ich noch nicht, das kommt mit dem Bau.');
     expect(g).toContain('**Nie** „machen Sie das selbst“');
+    expect(g).toContain('auch nicht umschrieben');
     expect(g).toContain('Opus bleibt');
   });
 });
@@ -149,3 +150,14 @@ describe('Plugin-Manifest', () => {
     }
   });
 });
+
+describe('Freigabe nur vom Owner in Telegram (C7)', () => {
+  test('fremder Kanal oder fremder Absender → abgelehnt, ohne Datenbankzugriff', async () => {
+    const { vorgangFreigeben } = await import('../schreiben.js');
+    const a: any = await vorgangFreigeben({ kurz: 'X' }, { sitzung: 's', kanal: 'webchat', senderId: '133260792' });
+    expect(a.fehler).toMatch(/nur aus dem Telegram-Chat/);
+    const b: any = await vorgangFreigeben({ kurz: 'X' }, { sitzung: 's', kanal: 'telegram', senderId: '999' });
+    expect(b.fehler).toMatch(/nur aus dem Telegram-Chat/);
+  });
+});
+
