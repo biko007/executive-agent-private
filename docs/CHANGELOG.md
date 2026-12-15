@@ -4,6 +4,16 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 15.12.2026 — Überwachung Postfächer/Ablagen: 6-Stunden-Alarm, fehlende Lebenszeichen; Bestellungen ab 500 € als Anschaffung
+
+- Owner am Terminal 15.12.2026: „Ja, Vorgang anlegen das muss ja auch als Ausgabe registriert sein. Das Allerallerwichtigste ist, dass die Überwachung der Postfächer und Ablagen einwandfrei und immer funktioniert … stelle sicher, dass diese groben Fehler sich nicht wiederholen.“ Befund: Mac-mini-Bestellung (Apple, 4.309 €, 11.12.) aus Yahoo erfasst, von der KI als Bestellbestätigung „nicht relevant“ ohne Vorgang abgelegt.
+- Abgleich vor der Änderung (nur lesend): Posteingänge seit 15.11. gegen die Akte — juergen.bickel@ 133/133 (eine Mail 13:10 nach dem Lauf, im nächsten), info@ 18/18, data@ 9/9, rechnung@ 6/6, hans.dampf@ 1/1, Yahoo INBOX 405/405 (eine ohne Message-ID über Ersatzkennung). Die Erfassung war vollständig; die Lücke lag in Bewertung und Alarmierung.
+- `shared/lebenszeichen`: neue Lebenszeichen SharePoint, OneDrive, iCloud-Spiegel (doc-register) und data@ (mail-eingang); Postfächer und Ablagen mit Grenze `STUNDENLAUF_MAX_TAGE` = 6 Stunden statt 3 Tage (GMX Eltern bleibt 3 Tage). Alarm wie bisher nur beim Wechsel auf „gestört“ (Health-Monitor, dev).
+- `sekretariat/anschaffung.ts` (neu): Bestellung ab 500 € → Vorgang mit `anschaffung`; `anschaffungenWarten` im Stundenlauf → „wartet auf Lieferung und Rechnung“, Termin 21 Tage. Probe über den Bestand: 4 Treffer von 2.383, alle echte Käufe; keine KI-Datei geändert (kein Regressionslauf nötig).
+- Bestand: Vorgang v-00f2381b „Privat-Anschaffung-MacMini-W1661767329“ angelegt (wartet bis 08.01.2027, Betrag 4.309 €; Dump openclaw-20261215-130900.dump).
+
+---
+
 ## 15.12.2026 — Zahlungsabgleich: Mieter-Nachzahlung, Rückblick beim Warten, Wartedaten (Fixes a–c)
 
 - Owner-Freigabe 15.12.2026 12:15: „ja, ausrollen.“ Befund L19 W2 Rettenbacher: Nachzahlung 237,51 € am 08.12. eingegangen, nicht erkannt; der Owner setzte am 14.12. „wartet“, die Bereinigung öffnete ihn am 15.12., der Dialog zeigte die alte Wartebedingung.

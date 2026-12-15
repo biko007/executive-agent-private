@@ -21,6 +21,7 @@
  * Keine relevante Neuheit in der Stunde: kein Report, keine Meldung, nur Journal.
  */
 import { lastschriftenWarten } from '../src/modules/sekretariat/warten.js';
+import { anschaffungenWarten } from '../src/modules/sekretariat/anschaffung.js';
 import { ohneAusgang, ausgangAbschnitt, AUSGANG_MARKE } from '../src/modules/sekretariat/altbestand.js';
 import { termineFaelligPruefen, terminDringend, type TerminMerker } from '../src/modules/sekretariat/termine.js';
 import fs from 'node:fs';
@@ -899,6 +900,11 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
         const lw = await lastschriftenWarten({ zustand: SEK_ZUSTAND, jetzt, log });
         if (lw.gesetzt.length) log(`sekretariat-lastschrift: ${lw.gesetzt.length} Vorgang/Vorgänge wartet bis zur Abbuchung`);
       } catch (e: any) { warn(`neuheiten: Lastschrift-Warten nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }
+      /* Anschaffung (Owner 15.12.2026): Bestellung ab 500 € → „wartet“ auf Lieferung und Rechnung; geweckt von Post oder Abbuchung. */
+      try {
+        const aw = await anschaffungenWarten({ zustand: SEK_ZUSTAND, jetzt, log });
+        if (aw.gesetzt.length) log(`sekretariat-anschaffung: ${aw.gesetzt.length} Bestellung(en) wartet auf Lieferung und Rechnung`);
+      } catch (e: any) { warn(`neuheiten: Anschaffung-Warten nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }
       /* Kalender (Owner 09.12.2026): Schritt „Termin im Kalender eintragen“ ist erledigt, wenn der Termin dort steht.
          Kalender juergen.bickel@ nur lesend (calendarView). */
       try {

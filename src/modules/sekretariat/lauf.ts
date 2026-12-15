@@ -16,6 +16,7 @@
  */
 
 import { beendeWarten } from './warten.js';
+import { anschaffungAusBestellung, alsAnschaffung, type Anschaffung } from './anschaffung.js';
 import { kandidatenNachNummer, vorgangPerNummer } from './nummern.js';
 import { kandidatenNachGegenueber } from './kandidaten.js';
 import { vorgangPerAnhang, betreffKern } from './gesendet.js';
@@ -135,6 +136,8 @@ export interface Vorgang {
   warten?: import('./warten.js').WartenBedingung;
   /** Angekündigte Zahlung einmal je Zahlungsplan auf „wartet“ gesetzt (warten.ts lastschriftenWarten, 14.12.2026). */
   lastschriftWarten?: { hash: string; zeit: string };
+  /** Bestellung ab 500 € (anschaffung.ts, Owner 15.12.2026): Betrag, Händler, Nummer; `wartenGesetzt`, sobald „wartet“. */
+  anschaffung?: Anschaffung;
   verweis?: string;
   erstellt: string;
   aktualisiert: string;
@@ -566,6 +569,14 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
     z.bewertet++;
     st.bewertung = b;
     st.begruendung = b.begruendung;
+    /* Bestellung ab 500 € ist eine Anschaffung des Owners, nie „nicht relevant“ (Owner 15.12.2026, Befund Mac mini
+       4.309 € aus Yahoo ohne Vorgang abgelegt). Deterministisch nach der KI; anschaffung.ts. */
+    const anschaffung = perThread ? null : anschaffungAusBestellung(e, b, zeit);
+    if (anschaffung) {
+      alsAnschaffung(b, anschaffung);
+      st.begruendung = b.begruendung;
+      log(`[sekretariat] ${e.kennung}: Bestellung ${anschaffung.haendler} ${anschaffung.betrag} € als Anschaffung erfasst`);
+    }
 
     if (!b.relevant && !st.netz.length && !perThread) {
       Object.assign(st, { status: 'abgelegt', wartend: undefined });
@@ -678,6 +689,8 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
     }
     Object.assign(v, vorgangsFrist(v.elemente.map((k) => (k === e.kennung ? { ...st, bewertung: b } : s.elemente[k])), zeit, v.fristen));
     if (!v.objekt && !v.mandant && b.objekt) v.objekt = b.objekt;
+    /* Anschaffung merken: anschaffungenWarten setzt den Vorgang im selben Stundenlauf auf „wartet“ (Lieferung + Rechnung). */
+    if (anschaffung && !v.anschaffung) v.anschaffung = anschaffung;
     Object.assign(st, { status: 'vorschlag', vorgang: v.kennung, wartend: undefined });
     st.kette.vorschlag = zeit;
     z.vorschlag++;

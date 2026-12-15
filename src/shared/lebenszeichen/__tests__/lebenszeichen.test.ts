@@ -60,7 +60,8 @@ describe('Dienste', () => {
 describe('Integrationen', () => {
   const frisch = {
     'instagram/abruf-stand.json': { letzterErfolg: vorTagen(0.5) },
-    'doc-register/stand.json': { quellen: { dropbox: { letzterLauf: vorTagen(0.1) } } },
+    'doc-register/stand.json': { quellen: { dropbox: { letzterLauf: vorTagen(0.1) }, sharepoint: { letzterLauf: vorTagen(0.1) }, onedrive: { letzterLauf: vorTagen(0.1) }, icloud: { letzterLauf: vorTagen(0.1) } } },
+    'mail-eingang/verarbeitet.json': { letzterLauf: vorTagen(0.1) },
     'mail-register/stunde-stand.json': { letzterLauf: { m365: vorTagen(0.1), yahoo: vorTagen(0.1), rechnung: vorTagen(0.1), gmail: vorTagen(0.1), gmx: vorTagen(0.1) } },
   };
   const zeilen = {
@@ -97,5 +98,33 @@ describe('Integrationen', () => {
     const b = await pruefeIntegrationen(zugriff({}, { ...frisch, 'instagram/abruf-stand.json': null, 'instagram/insights-cache.json': { fetched_at: JETZT.getTime() - 3600_000 } }, zeilen));
     expect(b.find((x) => x.name === 'Instagram')!.status).toBe('up');
     expect(INSTAGRAM_ABRUF_STAND).toMatch(/instagram\/abruf-stand\.json$/);
+  });
+});
+
+/* Owner 15.12.2026: Postfächer und Ablagen „einwandfrei und immer“ — jede Quelle hat ein Lebenszeichen,
+   stündlich gelesene Quellen melden nach 6 Stunden ohne Erfolg. */
+describe('Postfächer und Ablagen (15.12.2026)', () => {
+  const JSON_FRISCH = (alter: number) => ({
+    'instagram/abruf-stand.json': { letzterErfolg: vorTagen(0.5) },
+    'doc-register/stand.json': { quellen: { dropbox: { letzterLauf: vorTagen(alter) }, sharepoint: { letzterLauf: vorTagen(alter) }, onedrive: { letzterLauf: vorTagen(alter) }, icloud: { letzterLauf: vorTagen(alter) } } },
+    'mail-register/stunde-stand.json': { letzterLauf: { m365: vorTagen(alter), yahoo: vorTagen(alter), rechnung: vorTagen(alter), gmail: vorTagen(alter), gmx: vorTagen(alter) } },
+    'mail-eingang/verarbeitet.json': { letzterLauf: vorTagen(alter) },
+  });
+  const STUENDLICH = ['Dropbox', 'SharePoint', 'OneDrive', 'iCloud-Spiegel', 'Microsoft 365 (Graph)', 'Yahoo', 'rechnung@ (M365)', 'Gmail', 'data@ (M365)'];
+  test('jede Quelle ist erfasst', () => {
+    const namen = INTEGRATIONEN.map((i) => i.name);
+    for (const n of [...STUENDLICH, 'GMX Eltern']) expect(namen).toContain(n);
+  });
+  test('2 Stunden alt → läuft; 7 Stunden alt → gestört mit Grenze in Stunden', async () => {
+    const zwei = await pruefeIntegrationen(zugriff({}, JSON_FRISCH(2 / 24)));
+    for (const n of STUENDLICH) expect(zwei.find((x) => x.name === n)!.status).toBe('up');
+    const sieben = await pruefeIntegrationen(zugriff({}, JSON_FRISCH(7 / 24)));
+    for (const n of STUENDLICH) {
+      const b = sieben.find((x) => x.name === n)!;
+      expect(b.status).toBe('down');
+      expect(b.detail).toContain('Grenze 6 Stunden');
+    }
+    /* GMX Eltern behält die Owner-Grenze von 3 Tagen (08.12.2026). */
+    expect(sieben.find((x) => x.name === 'GMX Eltern')!.status).toBe('up');
   });
 });

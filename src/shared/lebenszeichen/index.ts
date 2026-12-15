@@ -112,6 +112,11 @@ export const INSTAGRAM_ABRUF_STAND = path.join(ARTEFAKTE, 'instagram/abruf-stand
 
 /** Owner-Vorschlag 29.11.2026: 3 Tage. FinTS läuft nur montags, daher 8. */
 export const STANDARD_MAX_TAGE = 3;
+/** Postfächer und Ablagen, die stündlich (data@: alle 5 min) gelesen werden: Alarm nach 6 Stunden ohne Erfolg
+ *  (Owner 15.12.2026: „das Allerallerwichtigste ist, dass die Überwachung der Postfächer und Ablagen einwandfrei
+ *  und immer funktioniert“). Vorher 3 Tage — ein stummes Postfach blieb bis zu drei Tage unbemerkt. 6 Stunden
+ *  = sechs ausgefallene Stundenläufe; ein einzelner Graph-503 (wie am 13.12.) löst damit keinen Alarm aus. */
+export const STUNDENLAUF_MAX_TAGE = 0.25;
 
 /** Fehlertexte, die auf einen abgelaufenen oder entzogenen Zugang deuten. */
 const ZUGANG_FEHLER = /401|403|invalid_grant|invalid.token|expired|abgelaufen|unauthori[sz]ed|OAuthException|token/i;
@@ -169,29 +174,53 @@ export const INTEGRATIONEN: IntegrationDef[] = [
     anleitung: 'Oura neu verbinden: in Telegram /ouraauth senden, den Link öffnen und mit dem Oura-Konto anmelden.',
   },
   {
-    name: 'Dropbox', maxTage: STANDARD_MAX_TAGE,
+    name: 'Dropbox', maxTage: STUNDENLAUF_MAX_TAGE,
     lebenszeichen: async (z) => ({ erfolg: isoVon(z.leseJson(path.join(ARTEFAKTE, 'doc-register/stand.json'))?.quellen?.dropbox?.letzterLauf) }),
     anleitung: 'Dropbox-Zugang neu verbinden lassen: cc beauftragen („Dropbox-Token erneuern“), dafür einmal in Dropbox anmelden.',
   },
+  /* SharePoint, OneDrive, iCloud-Spiegel (Owner 15.12.2026): dieselbe Stundenablage wie Dropbox, bis dahin ohne
+     eigenes Lebenszeichen — ein Ausfall einer dieser Ablagen fiel nirgends auf. letzterLauf setzt
+     doc-register/lauf.ts nur bei erfolgreichem Lesen der jeweiligen Quelle. */
   {
-    name: 'Microsoft 365 (Graph)', maxTage: STANDARD_MAX_TAGE,
+    name: 'SharePoint', maxTage: STUNDENLAUF_MAX_TAGE,
+    lebenszeichen: async (z) => ({ erfolg: isoVon(z.leseJson(path.join(ARTEFAKTE, 'doc-register/stand.json'))?.quellen?.sharepoint?.letzterLauf) }),
+    anleitung: 'Im Entra Admin Center das Client-Secret der App „bikosOpenClaw2“ und die Rechte Sites.Read.All prüfen; cc trägt ein neues Secret ein.',
+  },
+  {
+    name: 'OneDrive', maxTage: STUNDENLAUF_MAX_TAGE,
+    lebenszeichen: async (z) => ({ erfolg: isoVon(z.leseJson(path.join(ARTEFAKTE, 'doc-register/stand.json'))?.quellen?.onedrive?.letzterLauf) }),
+    anleitung: 'Im Entra Admin Center das Client-Secret der App „bikosOpenClaw2“ und die Rechte Files.Read.All prüfen; cc trägt ein neues Secret ein.',
+  },
+  {
+    name: 'iCloud-Spiegel', maxTage: STUNDENLAUF_MAX_TAGE,
+    lebenszeichen: async (z) => ({ erfolg: isoVon(z.leseJson(path.join(ARTEFAKTE, 'doc-register/stand.json'))?.quellen?.icloud?.letzterLauf) }),
+    anleitung: 'cc prüft das Lesen von ~/icloud-spiegel. Der Spiegel selbst kommt stündlich per rsync vom iMac; ob der iMac liefert, zeigt dieses Lebenszeichen nicht.',
+  },
+  /* data@ (Mieterpost, Owner 15.12.2026): eigener Poll alle 5 min (mail-eingang), bis dahin ohne Lebenszeichen. */
+  {
+    name: 'data@ (M365)', maxTage: STUNDENLAUF_MAX_TAGE,
+    lebenszeichen: async (z) => ({ erfolg: isoVon(z.leseJson(path.join(ARTEFAKTE, 'mail-eingang/verarbeitet.json'))?.letzterLauf) }),
+    anleitung: 'Im Entra Admin Center das Client-Secret der App „bikosOpenClaw2“ prüfen und bei Ablauf ein neues erzeugen; cc trägt es ein.',
+  },
+  {
+    name: 'Microsoft 365 (Graph)', maxTage: STUNDENLAUF_MAX_TAGE,
     lebenszeichen: async (z) => ({ erfolg: isoVon(z.leseJson(path.join(ARTEFAKTE, 'mail-register/stunde-stand.json'))?.letzterLauf?.m365) }),
     anleitung: 'Im Entra Admin Center das Client-Secret der App „bikosOpenClaw2“ prüfen und bei Ablauf ein neues erzeugen; cc trägt es ein.',
   },
   {
-    name: 'Yahoo', maxTage: STANDARD_MAX_TAGE,
+    name: 'Yahoo', maxTage: STUNDENLAUF_MAX_TAGE,
     lebenszeichen: async (z) => ({ erfolg: isoVon(z.leseJson(path.join(ARTEFAKTE, 'mail-register/stunde-stand.json'))?.letzterLauf?.yahoo) }),
     anleitung: 'Bei Yahoo (Kontosicherheit) ein neues App-Passwort erzeugen und cc geben; cc trägt es ein.',
   },
   {
     /* Rechnungseingang aller Gesellschaften, im Stundenlauf seit 29.11.2026 (Graph, nur lesend). */
-    name: 'rechnung@ (M365)', maxTage: STANDARD_MAX_TAGE,
+    name: 'rechnung@ (M365)', maxTage: STUNDENLAUF_MAX_TAGE,
     lebenszeichen: async (z) => ({ erfolg: isoVon(z.leseJson(path.join(ARTEFAKTE, 'mail-register/stunde-stand.json'))?.letzterLauf?.rechnung) }),
     anleitung: 'Im Entra Admin Center das Client-Secret der App „bikosOpenClaw2“ prüfen und bei Ablauf ein neues erzeugen; cc trägt es ein.',
   },
   {
     /* Privates Gmail per IMAP (nur lesend), aktiv erst mit GMAIL_USER + GMAIL_APP_PASSWORD. */
-    name: 'Gmail', maxTage: STANDARD_MAX_TAGE,
+    name: 'Gmail', maxTage: STUNDENLAUF_MAX_TAGE,
     konfiguriert: (z) => {
       const env = z.env ?? ((k: string) => (process.env[k] ?? '').trim());
       return !!(env('GMAIL_USER') && env('GMAIL_APP_PASSWORD'));
@@ -253,7 +282,7 @@ export async function pruefeIntegrationen(z: Zugriff): Promise<Befund[]> {
       const zugang = !!fehler && ZUGANG_FEHLER.test(String(fehler));
       out.push({
         ...basis, status: 'down', letzterErfolg: erfolg,
-        detail: (erfolg ? `seit ${alterText(alterTage!)} kein erfolgreicher Abruf (Grenze ${i.maxTage} Tage)` : 'noch nie ein erfolgreicher Abruf erfasst')
+        detail: (erfolg ? `seit ${alterText(alterTage!)} kein erfolgreicher Abruf (Grenze ${grenzeText(i.maxTage)})` : 'noch nie ein erfolgreicher Abruf erfasst')
           + (fehler ? ` · letzter Fehler: ${String(fehler).slice(0, 120)}` : ''),
         ...(zugang || i.anleitungBeiStoerung ? { ownerAktion: i.anleitung } : {}),
       });
@@ -262,6 +291,10 @@ export async function pruefeIntegrationen(z: Zugriff): Promise<Befund[]> {
     }
   }
   return out;
+}
+
+function grenzeText(tage: number): string {
+  return tage < 1 ? `${Math.round(tage * 24)} Stunden` : `${tage} Tag${tage === 1 ? '' : 'e'}`;
 }
 
 function alterText(tage: number): string {
