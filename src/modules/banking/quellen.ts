@@ -5,7 +5,7 @@
  * Register: je Quelle Art (automatisch/manuell), letzter Import, Zeitraum abgedeckt bis, Status.
  *   - automatisch: Volksbank und Kreissparkasse per FinTS (Erinnerung „Bank verbinden“ läuft wie bisher);
  *   - manuell: Mastercard …3125 dauerhaft (Owner: „Karte ...3125 werde ich immer manuell liefern“),
- *     PayPal (API nur als Stub bis zur Antwort zum Kontotyp), Revolut (kein Aggregator ohne eigene Freigabe), Amazon.
+ *     PayPal und Revolut (beide Privatkonten, Owner 10.12.2026: keine Umwandlung, keine API, kein Aggregator), Amazon.
  * 14-Tage-Aufforderung: eine manuelle Quelle ist „fällig“, wenn ihr letzter Import 14 Tage zurückliegt
  * (nie geliefert: ab Einführung). Sichtbar auf der Statusseite und als eine Zeile im Morgenbriefing — am Tag,
  * an dem sie fällig wird, danach montags, bis geliefert ist. Kein eigenes Telegram (Telegram-Diät).
@@ -52,10 +52,10 @@ export const QUELLEN: QuelleDef[] = [
   /* Dateinamen wie vom Owner am 10.12. geliefert: PayPal-Berichte „<Konto-ID>-CSR-…“, Revolut „account-statement_…“. */
   { kennung: 'paypal', name: 'PayPal', art: 'manuell', iban: PAYPAL_KONTO.iban, dateiwort: /paypal|-CSR-\d{14}|-BALANCE_RECONCILIATION_REPORT-/i, importer: true,
     anleitung: 'paypal.com → Berichte → Aktivitätenbericht (CSV), Zeitraum ab letztem Stand (Überschneidung schadet nicht). Datei unverändert nach /Austausch/privat/Bank/.',
-    hinweis: 'API vorbereitet (Stub), Aktivierung nach Ihrer Angabe zum Kontotyp. Bankgutschrift/Abbuchung = Ausgleich, keine Ausgabe.' },
+    hinweis: 'Privatkonto, dauerhaft manuell (keine API). Bankgutschrift/Abbuchung = Ausgleich, keine Ausgabe.' },
   { kennung: 'revolut', name: 'Revolut', art: 'manuell', iban: REVOLUT_KONTO.iban, dateiwort: /revolut|^account-statement_/i, importer: true,
     anleitung: 'Revolut-App → Konto → Kontoauszug → Format CSV, Zeitraum ab letztem Stand. Datei unverändert nach /Austausch/privat/Bank/.',
-    hinweis: 'Manuell; ein Aggregator nur mit eigener Freigabe. Einzahlung (Aufladung) = Ausgleich, keine Ausgabe.' },
+    hinweis: 'Privatkonto (Tarif Metal), dauerhaft manuell; ein Aggregator nur mit eigener Freigabe. Einzahlung (Aufladung) = Ausgleich, keine Ausgabe.' },
   { kennung: 'amazon', name: 'Amazon', art: 'manuell', dateiwort: /amazon/i, importer: false,
     anleitung: 'Bestell- bzw. Zahlungsübersicht als CSV, ab letztem Stand. Datei mit „amazon“ im Namen nach /Austausch/privat/Bank/.',
     hinweis: 'Erste Datei dient als Muster für den Import.' },

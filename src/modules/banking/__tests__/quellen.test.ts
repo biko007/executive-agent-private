@@ -47,7 +47,7 @@ describe('Register und Fälligkeit', () => {
   });
 });
 
-describe('Formaterkennung und PayPal-Stub', () => {
+describe('Formaterkennung', () => {
   test('Mastercard-Kopf erkannt, fremder Kopf unbekannt (kein Raten)', () => {
     expect(formatErkennen(DATEI)).toBe('mc3125');
     expect(formatErkennen('"Datum","Uhrzeit","Zeitzone","Name","Typ","Status","Währung","Brutto"\n')).toBeNull();
