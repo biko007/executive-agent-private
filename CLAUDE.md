@@ -1,22 +1,22 @@
 # Executive Agent — CLAUDE.md
 
-**Stand: 2026-12-13** | Einstieg: §0 | Sprint-Historie: docs/CHANGELOG.md | Offene Punkte: docs/TODO.md | Infra-Detail: docs/INFRA.md
+**Stand: 2026-12-16** | Einstieg: §0 | Sprint-Historie: docs/CHANGELOG.md | Offene Punkte: docs/TODO.md | Infra-Detail: docs/INFRA.md
 
 ---
 
-## §0 Erster Schritt nach `/clear` (Stand 13.12.2026)
+## §0 Erster Schritt nach `/clear` (Stand 16.12.2026)
 
 **Vor jeder Arbeit in dieser Reihenfolge lesen:**
 
 1. **`docs/SYSTEMHANDBUCH.md`, Kapitel 1–4** (Zweck, Kontext, Bausteine, Abläufe). Für Sekretariat-Aufträge
    zusätzlich **4.2 und 4.2a** genau.
-2. **Die jüngste Übergabe: `docs/projekt/cc-Uebergabe-20261213.md`** (Dienste, offene Punkte, laufende
+2. **Die jüngste Übergabe: `docs/projekt/cc-Uebergabe-20261216.md`** (Dienste, offene Punkte, laufende
    Aufträge, Fallen, Ablageorte, stehende Regeln — nur was nicht schon im Handbuch steht).
 3. **`docs/ARCHITECTURE.md` nur bei Bedarf** (Moduldetails; §17 = Langfassung der Betriebsautomatisierung,
    die früher in §8 dieser Datei stand).
 
-Ältere Übergaben (`cc-Uebergabe-20261022.md`, `-20261019.md`, `-20261016.md`) sind **Archiv**. Was daraus
-noch gilt, steht in der Übergabe vom 13.12.2026 oder im Handbuch.
+Ältere Übergaben (`cc-Uebergabe-20261213.md`, `-20261022.md`, `-20261019.md`, `-20261016.md`) sind **Archiv**. Was daraus
+noch gilt, steht in der Übergabe vom 16.12.2026 oder im Handbuch.
 
 **Beim Schreiben einer neuen Übergabe wird der Dateiname in Punkt 2 mitgezogen** — sonst zeigt der
 Einstieg auf einen alten Stand.
