@@ -1,4 +1,4 @@
-# Systemhandbuch bikosoc / OpenClaw – v1 (Stand 15.12.2026)
+# Systemhandbuch bikosoc / OpenClaw – v1 (Stand 16.12.2026)
 
 **Für wen:** Owner (Herr Bickel) und jeden Dritten, der das System verstehen, betreiben oder weiterentwickeln soll – ohne Vorkenntnis des Codes.
 **Grundlage:** Faktenreport `report-systemhandbuch-fakten-20261128.md` (cc, nur lesend aus dem laufenden System erhoben), Projektdokumente, Owner-Entscheidungen bis 28.11.2026.
@@ -354,6 +354,14 @@ Montag 13:00 FinTS-Abgleich KSK (SCA-Budget 6/30 Tage, Circuit-Breaker); Volksba
 ### 4.6 Backup
 Borg auf Hetzner Storage Box: `pg_dump openclaw_core`, n8n-Dump, `artifacts/personal` (täglich ohne Medien); Aufbewahrung 7/4/12. **Nicht gesichert:** Git-Repos (nur GitHub – nicht gepushte Commits sind ungesichert), `~/bikosoc-spec`, `~/inbox`, Env/Zugangsdateien (nur Schlüsselnamen), `~/.claude` (Hooks), systemd-Units, iCloud-Spiegel (41 GB), Dropbox/SharePoint. Kein `borg check`, kein Wiederherstellungstest.
 
+**Sicherung vor jeder Prod-Änderung (seit 16.12.2026, C2):** Unabhängig vom nächtlichen Borg-Lauf sichert cc die Produktiv-Datenbank unmittelbar vor jeder Änderung von Hand oder per Skript, und zwar nur über `bash scripts/cc-pre-backup.sh [zusatz]` als eigenen Schritt:
+- Ablage `~/backups/openclaw-<JJJJMMTT-HHMMSS>[-zusatz].dump`, die zehn jüngsten bleiben. Die Adresse kommt aus `POSTGRES_URL` (nicht `DATABASE_URL`).
+- Das Skript bricht mit Exit 1 und „SICHERUNG FEHLGESCHLAGEN: …“ ab und löscht die Datei, wenn die Adresse fehlt, `pg_dump` scheitert, die Datei kleiner als 1 MB ist oder `pg_restore -l` weniger als zehn Tabelleninhalte zeigt.
+- Erst nach bestandener Prüfung schreibt es den Merker `~/backups/.letzte-sicherung` (Pfad, Zeit, Tabellenzahl).
+- Jedes Änderungsskript unter `scripts/` (78 Stück, darunter alle `migrate-*` und `rollback-*`) ruft vor dem ersten Schreiben `sicherungFuerSchalter()` aus `src/shared/sicherung.ts` auf. Es verlangt einen gültigen Merker, eine Sicherung höchstens 60 Minuten alt und eine Datei ≥ 1 MB; sonst „ABBRUCH vor dem Schreiben“, Exit 1. Reine Probeläufe ohne Schreibschalter (`--ausfuehren`, `--apply`, `--anwenden`, `--rueckweg`, `--zusammenfuehren`) prüfen nicht.
+- Nie `pg_dump …; änderung` verketten: Anlass war der 16.12.2026, als die Sicherung an der falschen Variablen scheiterte und die angehängte Änderung trotzdem lief.
+- Test `src/shared/__tests__/sicherung.test.ts` prüft die Regeln und hält statisch fest, dass jedes Skript mit Schreibschalter und jedes `rollback-*` den Aufruf trägt.
+
 ---
 
 ### 4.7 Gesprächsagent Hans Dampf (seit 15.12.2026, Variante A, Paket 1)
@@ -436,7 +444,7 @@ Kennzeichnung: **[T]** technisch erzwungen · **[A]** Arbeitsregel (nur durch Di
 | Regel | Inhalt | Stand |
 |---|---|---|
 | Rote Zone / `/arm` | Push roter Pfade, Migrationen, Hooks, Secrets nur nach `/arm` durch den gebundenen Owner (900 s, einmalig); harte Sperren für `rm -rf`, `DROP`, `TRUNCATE`, `git push --force` u. a. | **[T]** Hook `deny-destructive.sh` + `red-zone.conf` |
-| C2 DB-Schreiben | nur mit Freigabewort, vorher Dump, Rückweg im Report | **[A]**; im Dashboard-API zweistufiges Freigabe-Gate mit Tokens **[T]** |
+| C2 DB-Schreiben | nur mit Freigabewort, vorher Dump über `cc-pre-backup.sh` (Exit 0), Rückweg im Report (Kapitel 4.6) | Freigabe **[A]**; Dump vor Skriptänderungen **[T]** (`sicherungFuerSchalter`, `sicherung.test.ts`), vor SQL von Hand **[A]**; im Dashboard-API zweistufiges Freigabe-Gate mit Tokens **[T]** |
 | Zustandsausgang (10.12.) | „Ruhen lassen“ nur mit Bedingung + Wiedervorlage; Stundenlauf weckt bei erfüllter Bedingung/Datum; „freigegeben“ endet mit dem cc-Report; neue Post während des Auftrags steht am Auftrag (`waehrendAuftrag`, seit 14.12.2026 Umbau Stufe 2), Ablauf ohne Report folgt in Stufe 4 (Kapitel 4.2) | **[T]** (`ruhen.test.ts`, `ruhen-db.test.ts`, Dashboard-Tests) |
 | Wartet mit Termin (11.12.) | „wartet“ nur mit worauf + Termin; eigene Liste statt „Für Sie“; Wecken bei Eingang oder am Termin; cc-Rückmeldung ohne Owner-Aufgabe → wartet (Kapitel 4.2a) | **[T]** (`warten.test.ts`, `warten-db.test.ts`, Dashboard `sekretariat-fristen.test.mjs`) |
 | Lastschrift-Wartelogik (14.12.) | angekündigte Lastschrift/Erstattung ohne Umsatz → „wartet“ bis Fälligkeit; Zahlungsabgleich weckt mit Gegenkonto; Termin + 3 Tage → „Lastschrift nicht eingegangen“ (Kapitel 4.2a) | **[T]** (`lastschrift-warten.test.ts`) |
@@ -520,6 +528,7 @@ Kennzeichnung: **[T]** technisch erzwungen · **[A]** Arbeitsregel (nur durch Di
 | 01.12.2026 | Global Snow Monitor als integriertes Modul `snow` (eigene Tabellen `snow_*`, eigener Timer, Reiter „Snow Monitor“) statt eigenständiger Anwendung; nur freie Quellen mit API (Open-Meteo ECMWF/GFS/ICON, ERA5, SNOTEL, SLF, JMA, EAWS, avalanche.org, Avalanche Canada, NOAA CPC), kein Auslesen von Webseiten; Bewertung deterministisch, KI nur optionale Einordnung; Snow Briefing standardmäßig als Zeile im Morgenbriefing, Powder Alerts als eigene Nachricht (max. 2/Tag) | Owner-Auftrag 30.11.2026; einfachste robuste Lösung ohne neue Infrastruktur und ohne laufende Kosten; Telegram-Diät |
 | 29.11.2026 | Abweichender Kontoinhaber laut Bank wird gemeldet statt überschrieben: `banking/inhaber.ts` vergleicht beim „Bank verbinden“ den Bankwert mit dem gespeicherten Inhaber (Schreibweise normalisiert, auch KSK „Nachname / Vorname“), Ablage `artifacts/personal/banking-inhaber/abweichungen.json`, Audit `account.owner_mismatch`, Abschnitt 8 im Banking-Wochencheck, je Abweichung einmal; PATCH Inhaber = bestätigt bzw. behoben | Owner-Freigabe 20:09 „go Inhaberabweichung melden“; kein Schema-Umbau |
 | 15.12.2026 | Gesprächsagent Hans Dampf Variante A im bestehenden Gateway: Opus 5.5 über eigenen API-Schlüssel, Fachwerkzeuge statt Shell, Schreiben nur über Sekretariat/Entwurf/Ablage, Gedächtnis in Postgres (`hd_*`), Auftrag an cc über Inbox `QUELLE: Telegram-Owner` | Owner 14:39 „Wir starten mit variante A“, 16:50 „Freigegeben! Wir bauen jetzt!“; Testbot zeigte: eingeschränkter Agent verweist zu oft an den Owner |
+| 16.12.2026 | Sicherung vor Prod-Änderung bricht bei Fehler ab: nur `cc-pre-backup.sh` mit Prüfung und Merker; alle Änderungsskripte (auch Migrations- und Rückweg-Skripte) verlangen vor dem Schreiben eine geprüfte Sicherung ≤ 60 min | Owner 16.12.2026 „Sicherungsfehler im Skript künftig mit Abbruch absichern“; Befund ELSTER-Wiedervorlage: `pg_dump` scheiterte, die verkettete Änderung lief trotzdem |
 | 14.12.2026 | Eigene Yahoo-Antwort ohne Verlauf und ohne cc-Entwurf: Zuordnung über Betreff-Kern und Absender als Empfänger, nur bei genau einem offenen Vorgang | Owner-Befund ads-tec case 2985: Antwort aus Yahoo nicht erkannt |
 
 ### 8.3 Glossar
