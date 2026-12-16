@@ -4,6 +4,12 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 16.12.2026 — Mond im Tagesbogen an Tagen mit nur einem Mondereignis
+
+- Owner-Befund 16.12.2026 12:57 („Wo ist der Mond?“), Freigabe „Freigegeben, bauen – Mond wiederherstellen“. Ursache: keine Codeänderung, sondern die Konstellation — am 16.12. ging der Mond in Tuttlingen um 12:04 auf und erst am 17.12. um 00:15 unter; ohne Untergang zeichnete der Tagesbogen keine Bahn.
+- `briefing/ortszeit.ts`: `moonsetMorgen`/`moonriseGestern` und `mondZeitenTeile` — das fehlende Ereignis aus dem Nachbartag, als „Untergang 00:15 (morgen)“ bzw. „Aufgang 23:36 (gestern)“ im Morgenbriefing und in der Tageslicht-Karte. Dashboard (`tagesuebersicht.js`) zeichnet die Bahn über Mitternacht, beschnitten auf den Tag.
+- Tests: `ortszeit.test.ts` (16.12., 30.12., ein Jahr ohne Tag mit nur einem Ereignis), Dashboard `briefing-panel.test.mjs` (Mondscheibe sichtbar genau dann, wenn der Mond oben ist).
+
 ## 16.12.2026 — Wiederherstellungstest monatlich
 
 - Owner 16.12.2026: „Wiederherstellungstest monatlich automatisch einrichten“. Vorher am selben Tag von Hand getestet: cc-Sicherung und Borg-Tagesarchiv, beide vollständig wiederherstellbar mit zwei Pflichtschritten (pgvector als Administrator; HNSW-Index ohne Parallelaufbau wegen 64 MB `/dev/shm`). Systemhandbuch 4.6.

@@ -6,7 +6,8 @@ import { describe, test, expect, afterEach } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { astroOrtszeit, ortszeitHinweis, zoneAusOpenMeteo, ortsMitternacht } from '../ortszeit.js';
+import { astroOrtszeit, mondZeitenTeile, ortszeitHinweis, zoneAusOpenMeteo, ortsMitternacht } from '../ortszeit.js';
+import { tageslichtKopf } from '../tageslicht-bild.js';
 import { mitZeitzone, speichereZeitzone, leseZeitzonen, type BriefingEintrag } from '../store.js';
 import { fetchWeatherBriefing } from '../../travel/weather.js';
 
@@ -178,5 +179,39 @@ describe('Briefing-API: zeitzone/utcOffsetMin', () => {
       'morgen|2026-11-09': { zeitzone: 'America/Winnipeg', utcOffsetMin: -360 },
       'morgen|2026-11-10': { zeitzone: 'America/Vancouver', utcOffsetMin: -480 },
     });
+  });
+});
+
+/* Owner-Befund 16.12.2026 („Wo ist der Mond?“): Tag mit nur einem Mondereignis.
+   Das fehlende kommt aus dem Nachbartag, damit der Tagesbogen die Bahn zeichnet. */
+describe('Mondzeiten über Mitternacht', () => {
+  const TUT = { lat: 47.985, lon: 8.818 };
+  const tag = (iso: string) => astroOrtszeit(new Date(`${iso}T06:00:00Z`), TUT.lat, TUT.lon, null);
+
+  test('16.12.2026 Tuttlingen: Aufgang 12:04, Untergang erst 00:15 am 17.12.', () => {
+    const a = tag('2026-12-16');
+    expect([a.moonrise, a.moonset, a.moonsetMorgen, a.moonriseGestern]).toEqual(['12:04', null, '00:15', null]);
+    expect(mondZeitenTeile(a)).toEqual(['Aufgang 12:04', 'Untergang 00:15 (morgen)']);
+    expect(tageslichtKopf({ tag: '2026-12-16', zeit: '07:00', ort: 'Tuttlingen', astro: a }).at(-1)).toBe('Mond Aufgang 12:04 · Untergang 00:15 (morgen)');
+  });
+
+  test('30.12.2026 Tuttlingen: Untergang 11:42, Aufgang schon am 29.12. um 23:36', () => {
+    const a = tag('2026-12-30');
+    expect([a.moonrise, a.moonset, a.moonriseGestern, a.moonsetMorgen]).toEqual([null, '11:42', '23:36', null]);
+    expect(mondZeitenTeile(a)).toEqual(['Aufgang 23:36 (gestern)', 'Untergang 11:42']);
+  });
+
+  test('ein Jahr lang: kein Tag mit nur einem Mondereignis ohne Nachbarzeit; normale Tage unverändert', () => {
+    for (let i = 0; i < 366; i++) {
+      const iso = new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10);
+      const a = tag(iso);
+      const t = mondZeitenTeile(a);
+      if (a.moonrise && a.moonset) {
+        expect([a.moonsetMorgen, a.moonriseGestern]).toEqual([null, null]);
+        expect(t).toEqual([`Aufgang ${a.moonrise}`, `Untergang ${a.moonset}`]);
+      } else if (a.moonrise || a.moonset) {
+        expect(t.length).toBe(2);
+      }
+    }
   });
 });

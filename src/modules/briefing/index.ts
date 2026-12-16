@@ -35,7 +35,7 @@ export {
   listeBriefings, istZugestellt, speichereZeitzone, leseZeitzonen, mitZeitzone, ZEITZONEN_DATEI,
 } from './store.js';
 export {
-  astroOrtszeit, ortszeitHinweis, zoneAusOpenMeteo, zonenOffsetMin, ortsDatum, ortsMitternacht, BERLIN,
+  astroOrtszeit, mondZeitenTeile, ortszeitHinweis, zoneAusOpenMeteo, zonenOffsetMin, ortsDatum, ortsMitternacht, BERLIN,
 } from './ortszeit.js';
 export type { OrtsZeitzone, AstroDaten } from './ortszeit.js';
 export type { BriefingArt, BriefingStatus, BriefingEintrag } from './store.js';

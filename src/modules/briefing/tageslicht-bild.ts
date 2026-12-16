@@ -24,6 +24,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AstroDaten, OrtsZeitzone } from './ortszeit.js';
+import { mondZeitenTeile } from './ortszeit.js';
 import { bildunterschrift, sichtbareLaenge, CAPTION_MAX } from './kurz.js';
 
 /** Dashboard-Quellen (Geschwister-Repo im Workspace). */
@@ -48,7 +49,7 @@ export function tageslichtKopf(p: { tag: string; zeit: string; ort: string; astr
     `Sonne Aufgang ${p.astro.sunrise} · Untergang ${p.astro.sunset}`,
     `${p.astro.moonPhase} (${p.astro.illumination}%)`,
   ];
-  const mond = [p.astro.moonrise ? `Aufgang ${p.astro.moonrise}` : '', p.astro.moonset ? `Untergang ${p.astro.moonset}` : ''].filter(Boolean);
+  const mond = mondZeitenTeile(p.astro);
   if (mond.length) kopf.push(`Mond ${mond.join(' · ')}`);
   return kopf;
 }

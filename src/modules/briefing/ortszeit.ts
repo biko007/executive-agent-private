@@ -22,6 +22,10 @@ export interface AstroDaten {
   sunset: string;
   moonrise: string | null;
   moonset: string | null;
+  /** Nur wenn der Mond heute aufgeht, aber erst nach Mitternacht untergeht: Untergang am Folgetag. */
+  moonsetMorgen?: string | null;
+  /** Nur wenn der Mond heute untergeht, aber schon gestern aufging: Aufgang am Vortag. */
+  moonriseGestern?: string | null;
   moonIcon: string;
   moonPhase: string;
   illumination: number;
@@ -109,14 +113,58 @@ export function astroOrtszeit(jetzt: Date, lat: number, lon: number, zone: OrtsZ
   const erstes = (l: Date[]) => l.sort((a, b) => a.getTime() - b.getTime())[0];
   const mond = SunCalc.getMoonIllumination(jetzt);
 
+  /* Owner-Befund 16.12.2026 („Wo ist der Mond?“): Geht der Mond heute auf, aber
+     erst nach Mitternacht unter (oder heute unter, aber schon gestern auf), hat
+     der Ortstag nur ein Ereignis (einmal je Mondmonat und Richtung) — der Tagesbogen konnte die Bahn nicht zeichnen,
+     obwohl der Mond oben stand. Darum das fehlende Ereignis aus dem Nachbartag,
+     gerechnet, nicht geschätzt. */
+  const tagMs = 24 * 3600_000;
+  const alleZeiten = (art: 'rise' | 'set', von: number, bis: number): Date[] => {
+    const l: Date[] = [];
+    for (const k of [-2, -1, 0, 1, 2]) {
+      const mt: any = SunCalc.getMoonTimes(new Date(tag0 + k * 86_400_000), lat, lon, true);
+      const d: Date | undefined = mt[art];
+      if (d && d.getTime() >= von && d.getTime() < bis) l.push(d);
+    }
+    return l.sort((a, b) => a.getTime() - b.getTime());
+  };
+  const aufHeute = aufgaenge.length ? erstes(aufgaenge) : null;
+  const unterHeute = untergaenge.length ? erstes(untergaenge) : null;
+  let moonsetMorgen: string | null = null;
+  let moonriseGestern: string | null = null;
+  if (aufHeute && !unterHeute) {
+    const n = alleZeiten('set', ende.getTime(), ende.getTime() + tagMs)[0];
+    if (n) moonsetMorgen = fmt(n);
+  }
+  if (unterHeute && !aufHeute) {
+    const v = alleZeiten('rise', beginn.getTime() - tagMs, beginn.getTime()).pop();
+    if (v) moonriseGestern = fmt(v);
+  }
+
   return {
     sunrise: fmt(sonne.sunrise),
     sunset: fmt(sonne.sunset),
     moonrise: aufgaenge.length ? fmt(erstes(aufgaenge)) : null,
     moonset: untergaenge.length ? fmt(erstes(untergaenge)) : null,
+    moonsetMorgen,
+    moonriseGestern,
     ...mondphase(mond.phase),
     illumination: Math.round(mond.fraction * 100),
   };
+}
+
+/**
+ * Mondzeiten für die Kopfzeile des Briefings, z. B. ["Aufgang 12:04", "Untergang 00:15 (morgen)"].
+ * Die Zusätze „(gestern)“/„(morgen)“ liest der Tagesbogen des Dashboards
+ * (tagesuebersicht.js, heuteTagesbogenLesen) und zeichnet die Bahn über Mitternacht.
+ */
+export function mondZeitenTeile(a: AstroDaten): string[] {
+  const t: string[] = [];
+  if (a.moonriseGestern && a.moonset) t.push(`Aufgang ${a.moonriseGestern} (gestern)`);
+  if (a.moonrise) t.push(`Aufgang ${a.moonrise}`);
+  if (a.moonset) t.push(`Untergang ${a.moonset}`);
+  if (a.moonsetMorgen && a.moonrise) t.push(`Untergang ${a.moonsetMorgen} (morgen)`);
+  return t;
 }
 
 /**

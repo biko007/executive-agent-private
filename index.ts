@@ -112,7 +112,7 @@ import {
   ccAbschnittMorgen, nkAbschnitt, bankingAbschnitt, tradingZeilen, reisenAbschnitt,
   gewichtAlterZusatz, abendZeilen, ABEND_FRISTEN_TAGE,
   holeBriefing, speichereVersuch, markiereGesendet, markiereFehlerGemeldet,
-  astroOrtszeit, ortszeitHinweis, speichereZeitzone, type OrtsZeitzone,
+  astroOrtszeit, mondZeitenTeile, ortszeitHinweis, speichereZeitzone, type OrtsZeitzone,
   leseCcReports, leseNkFristen, leseKonten, leseTradingStatus, leseTradingTagesbuch, leseReisen,
   registerBriefingHttpRoutes, pruefeOffeneAktionen, leseSekretariatFristen, leseFristenErledigt,
   leseCcLoginStand, ccLoginZeile, yahooPostfachStand, postfaecherVereint,
@@ -2046,9 +2046,7 @@ export default function (api: any) {
     parts.push(`📍 ${locLabel}${ortszeitHinweis(ortsZone, now)}`);
     parts.push(`☀️ Aufgang ${astro.sunrise}  •  Untergang ${astro.sunset}`);
     parts.push(`${astro.moonIcon} ${astro.moonPhase} (${astro.illumination}%)`);
-    const moonTimeParts: string[] = [];
-    if (astro.moonrise) moonTimeParts.push(`Aufgang ${astro.moonrise}`);
-    if (astro.moonset) moonTimeParts.push(`Untergang ${astro.moonset}`);
+    const moonTimeParts = mondZeitenTeile(astro);
     const moonTimeStr = moonTimeParts.length ? moonTimeParts.join('  ·  ') : 'nicht sichtbar';
     parts.push(`🌙 ${moonTimeStr}`);
 

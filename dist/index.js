@@ -50,7 +50,7 @@ import { runMigrations, query as dbQuery } from "./src/shared/db/index.js";
 import { insertLocationEvent } from "./src/modules/location/store.js";
 import { sleep, fetchWithTimeout, berlinDate, targetsWithoutOrigin, } from "./src/shared/utils/index.js";
 import { loadSettings, getLocationSettings, setSetting, refreshSettingsCache, startSettingsCacheRefresh, ABEND_BRIEFING_STANDARD, } from "./src/shared/settings/index.js";
-import { ausfallZeile, alsTelegramHtml, ccAbschnittMorgen, nkAbschnitt, bankingAbschnitt, tradingZeilen, reisenAbschnitt, gewichtAlterZusatz, abendZeilen, ABEND_FRISTEN_TAGE, holeBriefing, speichereVersuch, markiereGesendet, markiereFehlerGemeldet, astroOrtszeit, ortszeitHinweis, speichereZeitzone, leseCcReports, leseNkFristen, leseKonten, leseTradingStatus, leseTradingTagesbuch, leseReisen, registerBriefingHttpRoutes, pruefeOffeneAktionen, leseSekretariatFristen, leseFristenErledigt, leseCcLoginStand, ccLoginZeile, yahooPostfachStand, postfaecherVereint, zuordnungsAbschnitt, leseVorbriefing, zonenOffsetMin, BERLIN as BRIEFING_BERLIN, leseZeitzonen, HANDELN_TAGE, morgenKurzZeilen, abendKurzZeilen, etappenAm, ccLoginKurz, zeilenZahl, leseReiseSegmente, leseBankingHandlung, leseReiseFluege, aktionNachVerspaetung, tagesplan, faelligerEintrag, schreibeZeitplan, zustellText, planZeile, ortsZoneVon, NACHHOL_FENSTER_MINUTEN, 
+import { ausfallZeile, alsTelegramHtml, ccAbschnittMorgen, nkAbschnitt, bankingAbschnitt, tradingZeilen, reisenAbschnitt, gewichtAlterZusatz, abendZeilen, ABEND_FRISTEN_TAGE, holeBriefing, speichereVersuch, markiereGesendet, markiereFehlerGemeldet, astroOrtszeit, mondZeitenTeile, ortszeitHinweis, speichereZeitzone, leseCcReports, leseNkFristen, leseKonten, leseTradingStatus, leseTradingTagesbuch, leseReisen, registerBriefingHttpRoutes, pruefeOffeneAktionen, leseSekretariatFristen, leseFristenErledigt, leseCcLoginStand, ccLoginZeile, yahooPostfachStand, postfaecherVereint, zuordnungsAbschnitt, leseVorbriefing, zonenOffsetMin, BERLIN as BRIEFING_BERLIN, leseZeitzonen, HANDELN_TAGE, morgenKurzZeilen, abendKurzZeilen, etappenAm, ccLoginKurz, zeilenZahl, leseReiseSegmente, leseBankingHandlung, leseReiseFluege, aktionNachVerspaetung, tagesplan, faelligerEintrag, schreibeZeitplan, zustellText, planZeile, ortsZoneVon, NACHHOL_FENSTER_MINUTEN, 
 /* Telegram-Diät (Owner-Freigabe 29.11.2026 22:05) */
 leseDiaet, schreibeDiaet, zombieAuswahl, handelnGezeigt, diaetVorhanden, grundstandDiaet, zuordnungGezeigtNeu, leseOffeneZuordnungen, zaehleGezeigt, zuordnungNeu, leseFaelligeEntscheidungen, morgenVon, handelnSchluessel, handelnFaellig, leseVorgaengeErledigtSeit, tageslichtKopf, rendereTageslicht, minutenVonUhrzeit, zustellenMitBild, } from "./src/modules/briefing/index.js";
 import { ImapFlow } from "imapflow";
@@ -1837,11 +1837,7 @@ export default function (api) {
         parts.push(`📍 ${locLabel}${ortszeitHinweis(ortsZone, now)}`);
         parts.push(`☀️ Aufgang ${astro.sunrise}  •  Untergang ${astro.sunset}`);
         parts.push(`${astro.moonIcon} ${astro.moonPhase} (${astro.illumination}%)`);
-        const moonTimeParts = [];
-        if (astro.moonrise)
-            moonTimeParts.push(`Aufgang ${astro.moonrise}`);
-        if (astro.moonset)
-            moonTimeParts.push(`Untergang ${astro.moonset}`);
+        const moonTimeParts = mondZeitenTeile(astro);
         const moonTimeStr = moonTimeParts.length ? moonTimeParts.join('  ·  ') : 'nicht sichtbar';
         parts.push(`🌙 ${moonTimeStr}`);
         // ── WETTER + INBOX + KALENDER parallel fetchen ──
