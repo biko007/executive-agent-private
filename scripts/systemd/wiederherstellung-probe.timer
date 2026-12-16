@@ -1,0 +1,13 @@
+[Unit]
+Description=bikosoc Wiederherstellungstest am 2. jedes Monats 06:00 Berliner Zeit
+
+[Timer]
+# Owner 16.12.2026: „Wiederherstellungstest monatlich automatisch einrichten“.
+# Der 2. liegt nach dem Monatsarchiv (1., 04:00 UTC); 06:00 Berlin liegt nach dem Tagesarchiv
+# (03:00 UTC) und vor dem Morgenbriefing. Zeitzone ausdrücklich, weil der Server auf UTC läuft.
+OnCalendar=*-*-02 06:00:00 Europe/Berlin
+AccuracySec=1min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,14 @@
+[Unit]
+Description=bikosoc Wiederherstellungstest der Borg-Sicherung (monatlich, gegenüber dem Betrieb nur lesend)
+Documentation=file:///home/biko/.openclaw/workspace/.openclaw/extensions/executive-agent/docs/SYSTEMHANDBUCH.md
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/.openclaw/workspace/.openclaw/extensions/executive-agent
+EnvironmentFile=-%h/.config/openclaw/env
+# Punkt 6 (Owner 10.12.2026): nur der zuletzt grün ausgerollte Stand, nie die Arbeitskopie (scripts/aus-deploy.sh)
+ExecStart=/bin/bash %h/.openclaw/workspace/.openclaw/extensions/executive-agent/scripts/aus-deploy.sh /home/biko/.bun/bin/bun scripts/wiederherstellung-probe.ts
+# Herausholen (~6 GB) und Einspielen dauern wenige Minuten; Reserve für eine langsame Storage Box und die Borg-Sperre (600 s).
+TimeoutStartSec=3600
+Nice=10
+IOSchedulingClass=idle

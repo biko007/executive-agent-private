@@ -4,6 +4,12 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 16.12.2026 — Wiederherstellungstest monatlich
+
+- Owner 16.12.2026: „Wiederherstellungstest monatlich automatisch einrichten“. Vorher am selben Tag von Hand getestet: cc-Sicherung und Borg-Tagesarchiv, beide vollständig wiederherstellbar mit zwei Pflichtschritten (pgvector als Administrator; HNSW-Index ohne Parallelaufbau wegen 64 MB `/dev/shm`). Systemhandbuch 4.6.
+- `scripts/wiederherstellung-probe.ts` + Timer `wiederherstellung-probe` (2. des Monats 06:00 Berlin, über `aus-deploy.sh`): borg check aller Reihen, jüngstes Tagesarchiv ≤ 36 h, openclaw_core und n8n in Probe-Datenbanken einspielen, Vergleich mit dem Betrieb (Objekte, Zeilen mit Zeitstempelerklärung, Vektorsuche, Ablage byteweise), Report `report-wiederherstellung-probe-*`, Aufräumen immer.
+- Bewertung `src/modules/wiederherstellung/logik.ts`, Tests `logik.test.ts` (9). Probelauf 16.12.2026: ok in 91 s; Fehlerlauf (falsche Repo-Adresse): Report `fehler`, Exit 1, ohne Adressen.
+
 ## 16.12.2026 — Sicherung vor Prod-Änderung bricht bei Fehler ab
 
 - Owner 16.12.2026: „Sicherungsfehler im Skript künftig mit Abbruch absichern“. Anlass: ELSTER-Ruhedatum (v-db47696d) wurde geändert, obwohl `pg_dump` mit falscher Verbindungsangabe scheiterte (Befehle mit `;` verkettet, 0-Byte-Datei blieb liegen).
