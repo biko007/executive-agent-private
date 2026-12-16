@@ -146,6 +146,8 @@ export async function einzelpruefungenAusfuehren(o: EinzelOptionen): Promise<{ g
     const n = await aendereVorgang(o.zustand, v.kennung, (x) => {
       if (titel) x.titel = titel;
       x.naechsterSchritt = r.neu.naechsterSchritt;
+      /* Owner 16.12.2026: Merker, dass nur ein Kommentar den Schritt umformuliert hat (akte.ts stelleSchritteSicher). */
+      if (ep.anlass === 'kommentar') x.kommentarSchritt = r.neu.naechsterSchritt; else delete x.kommentarSchritt;
       x.kurzfassung = r.neu.kurzfassung || x.kurzfassung;
       delete x.einzelpruefung;
       x.aktualisiert = zeit;

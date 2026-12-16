@@ -19,7 +19,7 @@
 import { geschaeftsfakten } from './fakten.js';
 import { ladeObjektTraeger } from './sperren.js';
 import { pruefePflichtdaten, bestaetigungPasst, type Pflichtfeld, type PflichtElement } from './pflichtdaten.js';
-import { ruhenBedingung, RuhenFehler, wiedervorlageRuhen, istWiedervorlage, faktGrund, type RuhenBedingung } from './ruhen.js';
+import { ruhenBedingung, RuhenFehler, wiedervorlageRuhen, faktGrund, istBegruendung, BEGRUENDUNG_MIN, type RuhenBedingung } from './ruhen.js';
 import { wartenBedingung, WartenFehler, setzeWarten, type WartenBedingung } from './warten.js';
 import { pruefeVorSchreiben, erlaubteOwnerAktionen, PROTOKOLL_AKTEUR } from './uebergaenge.js';
 import fs from 'node:fs';
@@ -124,7 +124,12 @@ export async function stelleSchritteSicher(): Promise<number> {
         /* „Ergebnis prüfen“ sperrt nur denselben Schritt. Hat cc einen Folgeschritt in die Akte geschrieben, wird er
            freigebbar (Owner 09.12.2026: „nur Ruhen lassen und Erledigt — wieder keine Freigabemöglichkeit“). */
         AND NOT EXISTS (SELECT 1 FROM sek_schritte s WHERE s.vorgang = v.id AND s.art = 'freigabe' AND s.status = 'pruefen'
-                          AND s.inhalt->>'naechsterSchritt' IS NOT DISTINCT FROM v.daten->>'naechsterSchritt')`, [[...FREIGABE_ARTEN]]);
+                          AND s.inhalt->>'naechsterSchritt' IS NOT DISTINCT FROM v.daten->>'naechsterSchritt')
+        /* Owner 16.12.2026 („doppelt gemoppelt“, v-8e724a8d): Hat nur ein Owner-Kommentar den Schritt umformuliert
+           (Einzelprüfung, Merker kommentarSchritt), bleibt die schon freigegebene Entscheidung im „Ergebnis prüfen“ —
+           keine zweite Freigabe. Schreibt cc oder neue Post den Schritt neu, gilt der Merker nicht mehr. */
+        AND NOT (v.daten ? 'kommentarSchritt' AND v.daten->>'kommentarSchritt' = v.daten->>'naechsterSchritt'
+                 AND EXISTS (SELECT 1 FROM sek_schritte s WHERE s.vorgang = v.id AND s.art = 'freigabe' AND s.status = 'pruefen'))`, [[...FREIGABE_ARTEN]]);
   for (const r of rows) {
     const inhalt = freigabeInhalt(r.daten);
     await query(`INSERT INTO sek_schritte (vorgang, art, inhalt, inhalt_hash) VALUES ($1, 'freigabe', $2::jsonb, $3)`,
@@ -427,15 +432,37 @@ export async function ereignis(schluessel: string, e: EreignisEingabe, akteur: s
       v.fristen = [...(v.fristen ?? []), { termin: e.datum!, was: `Wiedervorlage${text ? `: ${text}` : ''}`, angelegt: zeit } as any];
       v.frist = [v.frist, e.datum!].filter((x): x is string => !!x && x >= zeit.slice(0, 10)).sort()[0] ?? v.frist;
     }
+    /* Owner 16.12.2026 „Freigegeben, bauen – Ruhen-Kommentar weckt nicht“: Ein Owner-Kommentar zeitnah zum Setzen von
+       „Ruhen lassen“/„Wiedervorlage“ (± BEGRUENDUNG_MIN) ist die Begründung — er weckt nicht und stößt keine Einzelprüfung an.
+       Befund v-8e724a8d/v-efe74f08: Der Cursor sprang ins Notizfeld, die Begründung wurde als Kommentar gespeichert, die
+       Einzelprüfung schrieb den Schritt um, und es entstand eine zweite Freigabe für dieselbe Entscheidung. */
+    let begruendung = false;
+    if (e.art === 'kommentar' && ownerKanal && v.status === 'ruhend' && v.ruhen && istBegruendung(v.ruhen.seit, zeit)) {
+      begruendung = true;
+      v.ruhen.begruendung = [...(v.ruhen.begruendung ?? []), text.slice(0, 500)];
+    }
     /* Owner 15.12.2026 22:40: „Und natürlich wird die Ruhe auch durch einen neuen Fakt zum Vorgang abgebrochen“ — eine
-       Angabe des Owners (Kommentar, Anweisung aus Dashboard oder Telegram) ist ein neuer Fakt. */
-    if (!neuerStatus && (e.art === 'kommentar' || e.art === 'anweisung') && ownerKanal && istWiedervorlage(v)) {
+       spätere Angabe des Owners (Kommentar, Anweisung aus Dashboard oder Telegram) ist ein neuer Fakt; seit 16.12.2026 bei
+       Wiedervorlage und „Ruhen lassen“ gleich. */
+    if (!neuerStatus && !begruendung && (e.art === 'kommentar' || e.art === 'anweisung') && ownerKanal && v.status === 'ruhend' && v.ruhen?.seit) {   // Altbestand ohne „seit“ unverändert
       neuerStatus = 'offen';
-      v.geweckt = { zeit, grund: faktGrund(`${e.art === 'kommentar' ? 'Ihr Kommentar' : 'Ihre Anweisung'} „${text.slice(0, 60)}“`, zeit), bedingung: v.ruhen!.bedingung };
+      v.geweckt = { zeit, grund: faktGrund(`${e.art === 'kommentar' ? 'Ihr Kommentar' : 'Ihre Anweisung'} „${text.slice(0, 60)}“`, zeit,
+        v.ruhen.art === 'wiedervorlage' ? 'wiedervorlage' : 'ruhen'), bedingung: v.ruhen.bedingung };
     }
     if (e.art === 'erledigt') { dbArt = 'abschluss'; neuerStatus = 'erledigt'; v.verweis = `Dashboard ${zeit.slice(0, 10)}${text ? `: ${text}` : ''}`; }
     if (e.art === 'ruhend') { dbArt = 'statuswechsel'; neuerStatus = 'ruhend'; v.ruhen = ruhen!; }
     if (e.art === 'aufwecken') { dbArt = 'statuswechsel'; neuerStatus = 'offen'; }
+    /* Umgekehrte Reihenfolge: erst die Begründung als Kommentar gespeichert, dann „Ruhen lassen“/„Wiedervorlage“. Der
+       Kommentar wird Begründung; eine noch nicht gelaufene Einzelprüfung entfällt. */
+    if (ownerKanal && (e.art === 'ruhend' || dbArt === 'wiedervorlage') && v.ruhen && neuerStatus === 'ruhend') {
+      const { rows: kurzVorher } = await c.query(
+        `SELECT text FROM sek_ereignisse WHERE vorgang = $1 AND art = 'kommentar' AND kanal IN ('dashboard','telegram') AND text IS NOT NULL
+            AND zeit >= $2::timestamptz - make_interval(mins => $3) AND zeit <= $2::timestamptz ORDER BY zeit`, [v.kennung, zeit, BEGRUENDUNG_MIN]);
+      if (kurzVorher.length) {
+        v.ruhen.begruendung = [...(v.ruhen.begruendung ?? []), ...kurzVorher.map((r: any) => String(r.text).slice(0, 500))];
+        if (v.einzelpruefung?.anlass === 'kommentar') delete v.einzelpruefung;
+      }
+    }
     const vorher = v.status;
     /* Wiederholung ohne Änderung schreibt keinen Eintrag (Owner 13.12.2026: dreimal „wartet → wartet“ am 11.12.). */
     if (e.art === 'wartet' && v.status === 'wartet' && v.warten?.worauf === warten!.worauf && v.warten?.termin === warten!.termin) {
@@ -448,7 +475,7 @@ export async function ereignis(schluessel: string, e: EreignisEingabe, akteur: s
     if (neuerStatus) v.status = neuerStatus;
     if (e.art !== 'kommentar') v.aktualisiert = zeit;
     /* Owner 14.12.2026 „a und b“ (b3): Ein Owner-Kommentar löst die Einzelprüfung aus — als Kontext, nie als cc-Auftrag. */
-    const ownerKommentar = e.art === 'kommentar' && kanal !== 'agent' && akteur !== 'cc';
+    const ownerKommentar = e.art === 'kommentar' && kanal !== 'agent' && akteur !== 'cc' && !begruendung;
     if (ownerKommentar) kommentarMerker(v, text, zeit);
     /* Umbau Stufe 2 (Schreiber 7): vor dem Schreiben gegen die Übergangstabelle prüfen. Kanal „agent“ ist cc, alles
        andere der Owner. Ein unzulässiger Wechsel wird mit 409 abgewiesen; das Protokoll bleibt (nach dem ROLLBACK). */
@@ -466,7 +493,7 @@ export async function ereignis(schluessel: string, e: EreignisEingabe, akteur: s
     await c.query(
       `INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7)`,
       [v.kennung, dbArt, kanal, akteur, text || null,
-        JSON.stringify({ eingabe: e.art, ...(e.datum ? { datum: e.datum } : {}), ...(neuerStatus ? { von: vorher, nach: neuerStatus } : {}) }), zeit]);
+        JSON.stringify({ eingabe: e.art, ...(e.datum ? { datum: e.datum } : {}), ...(neuerStatus ? { von: vorher, nach: neuerStatus } : {}), ...(begruendung ? { begruendung: true } : {}) }), zeit]);
     /* Erledigt/ruhend/wartet: offene Freigaben erlöschen — es gibt nichts mehr freizugeben. Ein „Ergebnis prüfen“
        bleibt stehen und zeigt sich wieder, wenn das Warten endet. */
     if (neuerStatus === 'erledigt') {

@@ -37,6 +37,19 @@ export interface RuhenBedingung {
   /** Owner 15.12.2026 22:36/22:40: „Wiedervorlage“ = ruht bis zum Datum; nur ein neuer Fakt (Post, Zahlung,
       Owner-Angabe) weckt früher — keine Bedingungsprüfung. Fehlt bei „Ruhen lassen“ mit Bedingung. */
   art?: 'wiedervorlage';
+  /** Owner 16.12.2026 („Ruhen-Kommentar weckt nicht“): Kommentare, die der Owner beim Setzen dazu schreibt (bis
+      BEGRUENDUNG_MIN davor oder danach) — Begründung des Ruhens, kein neuer Fakt. */
+  begruendung?: string[];
+}
+
+/** Fenster, in dem ein Owner-Kommentar zum Setzen von „Ruhen lassen“/„Wiedervorlage“ gehört (Owner 16.12.2026: der Cursor
+    sprang ins Notizfeld, der Owner speicherte dort seine Begründung als Kommentar). Danach ist ein Kommentar ein neuer Fakt. */
+export const BEGRUENDUNG_MIN = 15;
+/** Gehört ein Owner-Kommentar zum Ruhen (zeitnah zu `seit`)? Rein, getestet. */
+export function istBegruendung(seit: string | undefined, zeit: string): boolean {
+  if (!seit) return false;
+  const d = Date.parse(zeit) - Date.parse(seit);
+  return Number.isFinite(d) && Math.abs(d) <= BEGRUENDUNG_MIN * 60_000;
 }
 
 export class RuhenFehler extends Error {
@@ -80,10 +93,10 @@ export function wiedervorlageRuhen(text: string | undefined, datum: string, zeit
 export const istWiedervorlage = (v: { status?: string; ruhen?: { art?: string } | null }): boolean =>
   v.status === 'ruhend' && v.ruhen?.art === 'wiedervorlage';
 /** Hinweistext beim Wecken einer Wiedervorlage durch einen neuen Fakt. */
-export function faktGrund(was: string, zeit: string): string {
+export function faktGrund(was: string, zeit: string, art: 'wiedervorlage' | 'ruhen' = 'wiedervorlage'): string {
   const d = new Date(zeit);
   const wann = `${String(d.getUTCDate()).padStart(2, '0')}.${String(d.getUTCMonth() + 1).padStart(2, '0')}.${d.getUTCFullYear()}`;
-  return `Wiedervorlage beendet durch neuen Fakt: ${was.slice(0, 120)} (${wann})`;
+  return `${art === 'ruhen' ? 'Ruhen' : 'Wiedervorlage'} beendet durch neuen Fakt: ${was.slice(0, 120)} (${wann})`;
 }
 
 /** Neue Post zu einer Wiedervorlage (lauf.ts): nur relevante Post, keine eigene Ablage von cc, weckt — rein, getestet. */

@@ -78,6 +78,8 @@ export interface Vorgang {
   kurzFrueher?: string[];
   /** Merker: Vorgang im nächsten Stundenlauf einzeln prüfen (Owner-Objektwechsel oder -Kommentar, Owner 14.12.2026). */
   einzelpruefung?: import('./einzelpruefung.js').Einzelpruefung;
+  /** Owner 16.12.2026: Text des nächsten Schritts, den zuletzt nur ein Owner-Kommentar (Einzelprüfung) umformuliert hat. */
+  kommentarSchritt?: string;
   titel: string;
   objekt: string | null;
   /**

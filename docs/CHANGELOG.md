@@ -4,6 +4,14 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 16.12.2026 — Ruhen-Kommentar weckt nicht, keine zweite Freigabe
+
+- Owner-Befund 16.12.2026 21:34 (v-8e724a8d L19-NK2025-W2-Rettenbacher, „doppelt gemoppelt“), Freigabe 21:35 „Freigegeben, bauen – Ruhen-Kommentar weckt nicht“, Nachtrag: „Wenn man auf ruhend klickt springt der cursor automatisch in die Kommentare. Den gibt man dann ab und speichert. Aber damit will man eigentlich das ruhend speichern.“
+- Ursache: „Ruhen lassen“ ohne Datum blieb im Dashboard stehen und sprang ins Notizfeld. „Speichern“ legte einen Kommentar an, der löste die Einzelprüfung aus (Schritt umformuliert), und `stelleSchritteSicher` legte Freigabe 345 neben dem schon erledigten „Ergebnis prüfen“ (325) an. Gleiches Muster bei Rotary v-efe74f08 (Schritt 338, ruhte).
+- `ruhen.ts`: `BEGRUENDUNG_MIN`, `istBegruendung`, `ruhen.begruendung`, `faktGrund(…, 'ruhen')`. `akte.ts` `ereignis`: Begründung ± 15 min weckt nicht, keine Einzelprüfung; späterer Owner-Kommentar weckt beide Ruhearten (nur mit `ruhen.seit`). `stelleSchritteSicher`: keine neue Freigabe, wenn nur ein Kommentar den Schritt umformuliert hat (`kommentarSchritt`, gesetzt in `einzelpruefung.ts`) und „Ergebnis prüfen“ steht.
+- Dashboard: Kasten „Ruhen lassen…“ am Knopf (Worauf/warum, Datum, Kalender-Häkchen).
+- Tests: `ruhen-begruendung-db.test.ts` (5), `akte-db.test.ts` angepasst (weckender Kommentar jetzt eine Stunde später), Dashboard `sekretariat-ruhen-knopf.test.mjs` (5).
+
 ## 16.12.2026 — Mond im Tagesbogen an Tagen mit nur einem Mondereignis
 
 - Owner-Befund 16.12.2026 12:57 („Wo ist der Mond?“), Freigabe „Freigegeben, bauen – Mond wiederherstellen“. Ursache: keine Codeänderung, sondern die Konstellation — am 16.12. ging der Mond in Tuttlingen um 12:04 auf und erst am 17.12. um 00:15 unter; ohne Untergang zeichnete der Tagesbogen keine Bahn.

@@ -214,8 +214,9 @@ describe('Ablehnen, Anweisung, Erledigt, Wiedervorlage', () => {
     expect((await akte.liste({ ansicht: 'fuer-sie' })).vorgaenge.map((v) => v.kurz)).not.toContain('MG24-Ruhend-E');
     const ruhendeListe = (await akte.liste({ ansicht: 'ruhend' })).vorgaenge;
     expect(ruhendeListe.find((v) => v.kurz === 'MG24-Ruhend-E')!.ruhen).toEqual({ bis: '2026-12-20', art: 'wiedervorlage', bedingung: 'Wiedervorlage (Owner): nachhaken' });
-    // Neuer Fakt: Kommentar des Owners → sofort wieder offen, mit Hinweis
-    await akte.ereignis('MG24-Ruhend-E', { art: 'kommentar', text: 'Mieter hat angerufen' }, 'owner', u);
+    // Neuer Fakt: späterer Kommentar des Owners (nach dem Begründungsfenster, Owner 16.12.2026) → sofort wieder offen, mit Hinweis
+    const spaeter = { ...u, jetzt: new Date(u.jetzt.getTime() + 60 * 60_000) };
+    await akte.ereignis('MG24-Ruhend-E', { art: 'kommentar', text: 'Mieter hat angerufen' }, 'owner', spaeter);
     d = await akte.detail('MG24-Ruhend-E');
     expect(d!.vorgang.status).toBe('offen');
     expect(d!.vorgang.geweckt!.grund).toMatch(/^Wiedervorlage beendet durch neuen Fakt: Ihr Kommentar „Mieter hat angerufen“ \(03\.12\.2026\)/);
@@ -237,7 +238,7 @@ describe('Ablehnen, Anweisung, Erledigt, Wiedervorlage', () => {
     await akte.ereignis('MG24-Ruhend-E', { art: 'wiedervorlage', datum: '2026-12-24' }, 'owner', u);
     await akte.ereignis('MG24-Ruhend-E', { art: 'kommentar', text: 'Notiz von cc', kanal: 'agent' }, 'cc', u);
     expect((await akte.detail('MG24-Ruhend-E'))!.vorgang.status).toBe('ruhend');
-    await akte.ereignis('MG24-Ruhend-E', { art: 'kommentar', text: 'Angebot liegt vor', kanal: 'telegram' }, 'hans-dampf', u);
+    await akte.ereignis('MG24-Ruhend-E', { art: 'kommentar', text: 'Angebot liegt vor', kanal: 'telegram' }, 'hans-dampf', { ...u, jetzt: new Date(u.jetzt.getTime() + 60 * 60_000) });
     const d = await akte.detail('MG24-Ruhend-E');
     expect(d!.vorgang.status).toBe('offen');
     expect(d!.vorgang.geweckt!.grund).toMatch(/Ihr Kommentar „Angebot liegt vor“/);
