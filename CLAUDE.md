@@ -119,6 +119,10 @@ Technisch erzwungen via `src/core/db-guard.ts` (Guard-Marker: OPENCLAW_TEST=1, g
 DB-Migrationen mit Datenanteil, Backfills, Hard-Deletes, `dry_run=false`-Läufe, Cleanup-Endpunkte,
 Token-Revokes und manuelle SQL-Änderungen an Produktiv-DBs erfordern IMMER: explizite Owner-Freigabe +
 frischen Dump-Beleg + Rollback-Kommando + Post-Check-Beweis im Report — AUTO wie REVIEW.
+Dump nur über `bash scripts/cc-pre-backup.sh [zusatz]` (bricht bei Fehler mit Exit 1 ab, schreibt nur nach
+Prüfung den Merker `~/backups/.letzte-sicherung`). Änderungsskripte rufen vor dem ersten Schreiben
+`verlangeSicherung()` aus `src/shared/sicherung.ts` auf (wirft ohne geprüfte Sicherung ≤ 60 min). Nie
+`pg_dump …; änderung` mit `;` verketten (Fehlerfall 16.12.2026).
 
 **C3 — Geld-Regel:**
 NIEMALS autonom Geld bewegen: keine Überweisung, kein Dauerauftrag, keine TAN absenden, keine

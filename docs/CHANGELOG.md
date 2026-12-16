@@ -4,6 +4,13 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 16.12.2026 — Sicherung vor Prod-Änderung bricht bei Fehler ab
+
+- Owner 16.12.2026: „Sicherungsfehler im Skript künftig mit Abbruch absichern“. Anlass: ELSTER-Ruhedatum (v-db47696d) wurde geändert, obwohl `pg_dump` mit falscher Verbindungsangabe scheiterte (Befehle mit `;` verkettet, 0-Byte-Datei blieb liegen).
+- `scripts/cc-pre-backup.sh`: prüft URL, Dump-Exit, Größe ≥ 1 MB und Lesbarkeit (`pg_restore -l`, ≥ 10 Tabellen); bei Fehler Teildatei löschen, Exit 1. Nur nach Prüfung Merker `~/backups/.letzte-sicherung`. Optionaler Namenszusatz.
+- `src/shared/sicherung.ts` `verlangeSicherung()`: Änderungsskripte brechen ohne geprüfte Sicherung ≤ 60 min ab. Tests `src/shared/__tests__/sicherung.test.ts` (5).
+- CLAUDE.md C2 ergänzt.
+
 ## 15.12.2026 — Wiedervorlage blendet aus (Vorgang ruht bis zum Datum, neuer Fakt weckt sofort); 24-h-Owner-Sperre entfernt
 
 - Owner 15.12.2026 22:36: „Wiedervorlage bedeutet für mich oft, dass ich den Vorgang aktuell nicht entscheiden möchte und ihn erst zum datum wieder sehen möchte“; 22:40: „Und natürlich wird die Ruhe auch durch einen neuen Fakt zum Vorgang abgebrochen“; Freigabe 23:01: „Freigegeben, bauen – 24h-Sperre überall entfernen“. Anlass: v-efe74f08 (Privat-Rotary-Neujahrsfeier) stand trotz Wiedervorlage 19.12. auf „Wartet auf Ihre Freigabe“.
