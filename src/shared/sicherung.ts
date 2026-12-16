@@ -32,7 +32,7 @@ export const SCHREIBSCHALTER = ['--ausfuehren', '--apply', '--anwenden', '--ruec
  * Für den Kopf jedes Änderungsskripts: Steht ein Schreibschalter in argv, muss eine geprüfte
  * Sicherung vorliegen, sonst Abbruch vor dem ersten Schreiben. Ohne Schalter (Probe, Anzeige) nichts.
  * `schalter`: zusätzliche Schreibschalter des Skripts. `ausserMit`: Skript schreibt ohne Schalter
- * und nur dieser Schalter schaltet das Schreiben ab (z. B. ['--probe']).
+ * und nur dieser Schalter schaltet das Schreiben ab (z. B. ['--probe']; [] = schreibt immer, z. B. alte Rückwege ohne Probelauf).
  * Unter OPENCLAW_TEST=1 (Test-DB, C1) entfällt die Prüfung.
  */
 export function sicherungFuerSchalter(

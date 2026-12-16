@@ -6,6 +6,8 @@
  *   bun run scripts/rollback-v027.ts --drop      # Drop all 4 banking tables + schema_version entry
  *   bun run scripts/rollback-v027.ts --reapply    # Drop + re-apply V027 DDL (empty tables)
  */
+import { sicherungFuerSchalter } from '../src/shared/sicherung.js';
+sicherungFuerSchalter({ ausserMit: [] }); // C2: Schreiben nur mit geprüfter Sicherung (cc-pre-backup.sh), Owner 16.12.2026
 import pg from 'pg';
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';

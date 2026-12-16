@@ -61,13 +61,14 @@ describe('sicherungFuerSchalter', () => {
 });
 
 describe('Änderungsskripte in scripts/', () => {
-  test('jedes Skript mit Schreibschalter ruft sicherungFuerSchalter vor dem ersten Schreiben', () => {
+  test('jedes Skript mit Schreibschalter und jeder Rückweg ruft sicherungFuerSchalter vor dem ersten Schreiben', () => {
     const dir = path.join(import.meta.dir, '../../../scripts');
     const ohne: string[] = [];
     for (const b of fs.readdirSync(dir)) {
-      if (!b.endsWith('.ts') || b.startsWith('rollback-') || b.startsWith('migrate-')) continue;   // rote Zone (red-zone.conf): eigener Schritt mit /arm
+      if (!b.endsWith('.ts')) continue;
       const s = fs.readFileSync(path.join(dir, b), 'utf8');
-      if (/'--(ausfuehren|apply|anwenden|rueckweg|zusammenfuehren)'/.test(s) && !/^sicherungFuerSchalter\(/m.test(s)) ohne.push(b);
+      const schreibt = b.startsWith('rollback-') || /'--(ausfuehren|apply|anwenden|rueckweg|zusammenfuehren)'/.test(s);
+      if (schreibt && !/^sicherungFuerSchalter\(/m.test(s)) ohne.push(b);
     }
     expect(ohne).toEqual([]);
   });

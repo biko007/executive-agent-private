@@ -14,6 +14,8 @@
  * verloren — vorher sichern: der Dump aus cc-pre-backup.sh enthält sie.
  * Dashboard und Kern-Routen zeigen danach „Akte nicht verfügbar“.
  */
+import { sicherungFuerSchalter } from '../src/shared/sicherung.js';
+sicherungFuerSchalter(); // C2: Schreiben nur mit geprüfter Sicherung (cc-pre-backup.sh), Owner 16.12.2026
 import os from 'node:os';
 import path from 'node:path';
 import { getClient, closePool, query } from '../src/shared/db/index.js';

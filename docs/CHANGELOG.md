@@ -10,7 +10,7 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 - `scripts/cc-pre-backup.sh`: prüft URL, Dump-Exit, Größe ≥ 1 MB und Lesbarkeit (`pg_restore -l`, ≥ 10 Tabellen); bei Fehler Teildatei löschen, Exit 1. Nur nach Prüfung Merker `~/backups/.letzte-sicherung`. Optionaler Namenszusatz.
 - `src/shared/sicherung.ts` `verlangeSicherung()`: Änderungsskripte brechen ohne geprüfte Sicherung ≤ 60 min ab. Tests `src/shared/__tests__/sicherung.test.ts` (5).
 - CLAUDE.md C2 ergänzt.
-- Nachtrag (Owner: „Alte Änderungsskripte auf verlangeSicherung umstellen“): `sicherungFuerSchalter()` am Kopf von 61 Skripten in `scripts/`; mit `--ausfuehren`, `--apply`, `--anwenden`, `--rueckweg` oder `--zusammenfuehren` (banking-korrektur zusätzlich `--sitzungen/--laeufe/--neuabruf`, vertraege-objekt-anlegen ohne `--probe`) Abbruch ohne geprüfte Sicherung. Statischer Test hält neue Skripte dazu an. Rote Zone getrennt: `scripts/migrate-*.ts` (7) im eigenen Commit nach `/arm`, `scripts/rollback-*.ts` nicht umgestellt.
+- Nachtrag (Owner: „Alte Änderungsskripte auf verlangeSicherung umstellen“): `sicherungFuerSchalter()` am Kopf von 61 Skripten in `scripts/`; mit `--ausfuehren`, `--apply`, `--anwenden`, `--rueckweg` oder `--zusammenfuehren` (banking-korrektur zusätzlich `--sitzungen/--laeufe/--neuabruf`, vertraege-objekt-anlegen ohne `--probe`) Abbruch ohne geprüfte Sicherung. Statischer Test hält neue Skripte dazu an. Rote Zone getrennt: `scripts/migrate-*.ts` (7) und `scripts/rollback-*.ts` (10; v025/v027/v030/v031 schreiben ohne Schalter und prüfen immer) in eigenen Commits nach `/arm`.
 
 ## 15.12.2026 — Wiedervorlage blendet aus (Vorgang ruht bis zum Datum, neuer Fakt weckt sofort); 24-h-Owner-Sperre entfernt
 
