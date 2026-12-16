@@ -23,6 +23,8 @@
  * zurückgerollt und das Skript bricht ab — eine halb angewandte Migration
  * wäre schlimmer als gar keine.
  */
+import { sicherungFuerSchalter } from '../src/shared/sicherung.js';
+sicherungFuerSchalter(); // C2: Schreiben nur mit geprüfter Sicherung (cc-pre-backup.sh), Owner 16.12.2026
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';

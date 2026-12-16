@@ -8,6 +8,8 @@
  *
  * Override DB: DB_NAME=health_sprint4_test npm run migrate:sprint4 -- --apply
  */
+import { sicherungFuerSchalter } from '../src/shared/sicherung.js';
+sicherungFuerSchalter(); // C2: Schreiben nur mit geprüfter Sicherung (cc-pre-backup.sh), Owner 16.12.2026
 import fs from 'node:fs';
 import path from 'node:path';
 import pg from 'pg';

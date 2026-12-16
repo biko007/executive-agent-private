@@ -26,6 +26,8 @@
  * nur die Ruhend-Änderung steht nach dem Abbild-Schreiben auch dort, ein
  * Zurückkopieren aus archiv-vor-db-20261203/ stellt den Stand ganz her).
  */
+import { sicherungFuerSchalter } from '../src/shared/sicherung.js';
+sicherungFuerSchalter(); // C2: Schreiben nur mit geprüfter Sicherung (cc-pre-backup.sh), Owner 16.12.2026
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
