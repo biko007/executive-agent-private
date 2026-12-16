@@ -19,6 +19,8 @@
  * --ausfuehren ist eine Produktiv-Mutation (C2): vorher frischer Dump (scripts/cc-pre-backup.sh).
  * Rückweg: Sicherung `elemente.json`/`vorgaenge.json.vor-nachbewertung-<zeit>` und der Dump.
  */
+import { sicherungFuerSchalter } from '../src/shared/sicherung.js';
+sicherungFuerSchalter(); // C2: Schreiben nur mit geprüfter Sicherung (cc-pre-backup.sh), Owner 16.12.2026
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';

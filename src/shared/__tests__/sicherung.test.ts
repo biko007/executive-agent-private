@@ -35,3 +35,40 @@ describe('verlangeSicherung', () => {
     expect(() => verlangeSicherung({ merker, jetzt })).toThrow(/unlesbar/);
   });
 });
+
+import { sicherungFuerSchalter } from '../sicherung';
+
+describe('sicherungFuerSchalter', () => {
+  test('ohne Schreibschalter: keine Prüfung', () => {
+    fs.writeFileSync(merker, 'kaputt');
+    expect(sicherungFuerSchalter({ argv: ['bun', 'x.ts', '--probe'], merker, jetzt })).toBeNull();
+  });
+  test('Schreibschalter ohne Sicherung: Abbruch', () => {
+    for (const s of ['--ausfuehren', '--apply', '--anwenden', '--rueckweg', '--zusammenfuehren'])
+      expect(() => sicherungFuerSchalter({ argv: ['bun', 'x.ts', s], merker, jetzt })).toThrow();
+  });
+  test('Schreibschalter mit frischer Sicherung: läuft', () => {
+    fs.writeFileSync(dump, Buffer.alloc(1_000_001));
+    schreibe(dump, jetzt / 1000 - 60);
+    expect(sicherungFuerSchalter({ argv: ['bun', 'x.ts', '--ausfuehren'], merker, jetzt })).toBe(dump);
+  });
+  test('eigene Schalter und ausserMit', () => {
+    fs.writeFileSync(merker, 'kaputt');
+    expect(() => sicherungFuerSchalter({ argv: ['bun', 'x.ts', '--laeufe'], schalter: ['--laeufe'], merker, jetzt })).toThrow();
+    expect(() => sicherungFuerSchalter({ argv: ['bun', 'x.ts'], ausserMit: ['--probe'], merker, jetzt })).toThrow();
+    expect(sicherungFuerSchalter({ argv: ['bun', 'x.ts', '--probe'], ausserMit: ['--probe'], merker, jetzt })).toBeNull();
+  });
+});
+
+describe('Änderungsskripte in scripts/', () => {
+  test('jedes Skript mit Schreibschalter ruft sicherungFuerSchalter vor dem ersten Schreiben', () => {
+    const dir = path.join(import.meta.dir, '../../../scripts');
+    const ohne: string[] = [];
+    for (const b of fs.readdirSync(dir)) {
+      if (!b.endsWith('.ts') || b.startsWith('rollback-') || b.startsWith('migrate-')) continue;   // rote Zone (red-zone.conf): eigener Schritt mit /arm
+      const s = fs.readFileSync(path.join(dir, b), 'utf8');
+      if (/'--(ausfuehren|apply|anwenden|rueckweg|zusammenfuehren)'/.test(s) && !/^sicherungFuerSchalter\(/m.test(s)) ohne.push(b);
+    }
+    expect(ohne).toEqual([]);
+  });
+});

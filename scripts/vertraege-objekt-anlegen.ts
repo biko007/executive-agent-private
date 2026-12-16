@@ -9,6 +9,8 @@
  * Vorher Dump (scripts/cc-pre-backup.sh). Rückweg: siehe Report report-umsetzung-objekt-leistungsort-*.
  * Ausgabe kürzt die Nummern (C5-Stil).
  */
+import { sicherungFuerSchalter } from '../src/shared/sicherung.js';
+sicherungFuerSchalter({ ausserMit: ['--probe'] }); // C2: Schreiben nur mit geprüfter Sicherung (cc-pre-backup.sh), Owner 16.12.2026
 import fs from 'node:fs';
 
 function ladeEnv(): void {

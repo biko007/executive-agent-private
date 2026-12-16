@@ -15,6 +15,8 @@
  * stehen als `move_in` in meter_readings; seit 27.10.2026 gehen sie in
  * `findeEinzugsstand()` (nk/nutzerzeit.ts) einer naeheren Logger-Ablesung vor.
  */
+import { sicherungFuerSchalter } from '../src/shared/sicherung.js';
+sicherungFuerSchalter(); // C2: Schreiben nur mit geprüfter Sicherung (cc-pre-backup.sh), Owner 16.12.2026
 import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';

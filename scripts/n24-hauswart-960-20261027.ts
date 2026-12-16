@@ -7,6 +7,8 @@
  * Vorher `bash scripts/cc-pre-backup.sh`. Sicherung der Zeile in ~/backups/n24-nk2025-20261027/,
  * Audit nach dem Commit. Report: report-n24-hauswart-v4-20261027.md.
  */
+import { sicherungFuerSchalter } from '../src/shared/sicherung.js';
+sicherungFuerSchalter(); // C2: Schreiben nur mit geprüfter Sicherung (cc-pre-backup.sh), Owner 16.12.2026
 import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';

@@ -9,6 +9,8 @@
  * hängt einen Vermerk an notes an, Audit „frist.erledigt“. Rückweg: stellt erledigt_am und notes
  * aus der Sicherung wieder her, nur solange die Zeile seither unverändert ist.
  */
+import { sicherungFuerSchalter } from '../src/shared/sicherung.js';
+sicherungFuerSchalter(); // C2: Schreiben nur mit geprüfter Sicherung (cc-pre-backup.sh), Owner 16.12.2026
 import fs from 'node:fs';
 import path from 'node:path';
 import { closePool, getClient } from '../src/shared/db/index.js';

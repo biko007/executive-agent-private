@@ -7,6 +7,8 @@
  * Sicherung der betroffenen Zeilen nach ~/backups/freigabe-inhaber-20261129/.
  * Rückweg: bun run scripts/freigabe-inhaber-kautionskonto-20261129.ts --rueckweg
  */
+import { sicherungFuerSchalter } from '../src/shared/sicherung.js';
+sicherungFuerSchalter(); // C2: Schreiben nur mit geprüfter Sicherung (cc-pre-backup.sh), Owner 16.12.2026
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

@@ -34,6 +34,8 @@
  *
  * Aufruf:  bun run scripts/zaehler-n24.ts [--apply]
  */
+import { sicherungFuerSchalter } from '../src/shared/sicherung.js';
+sicherungFuerSchalter(); // C2: Schreiben nur mit geprüfter Sicherung (cc-pre-backup.sh), Owner 16.12.2026
 import { readFileSync } from 'node:fs';
 import { query as dbQuery } from '../src/shared/db/index.js';
 

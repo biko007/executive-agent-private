@@ -11,6 +11,8 @@
  * vorher als JSON gesichert (~/backups/n24-nk2025-20261027/), jede Aenderung
  * bekommt einen Audit-Eintrag. Report: report-n24-nk2025-schaetzprotokolle-20261027.md.
  */
+import { sicherungFuerSchalter } from '../src/shared/sicherung.js';
+sicherungFuerSchalter(); // C2: Schreiben nur mit geprüfter Sicherung (cc-pre-backup.sh), Owner 16.12.2026
 import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';

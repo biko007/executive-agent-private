@@ -17,6 +17,8 @@
  * Rückweg: Zeilen aus der Sicherung zurück (nur wenn seither unverändert), familie.json entfernen
  * bzw. die alte Fassung zurück.
  */
+import { sicherungFuerSchalter } from '../src/shared/sicherung.js';
+sicherungFuerSchalter(); // C2: Schreiben nur mit geprüfter Sicherung (cc-pre-backup.sh), Owner 16.12.2026
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';

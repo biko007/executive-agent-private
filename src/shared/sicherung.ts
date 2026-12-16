@@ -24,3 +24,30 @@ export function verlangeSicherung(opt: { maxMinuten?: number; merker?: string; j
     throw new Error(`Sicherungsdatei fehlt oder ist zu klein: ${datei} – ${hinweis}`);
   return datei;
 }
+
+/** Schalter, mit denen die Änderungsskripte in scripts/ schreiben (Stand 16.12.2026). `--probe` rollt zurück. */
+export const SCHREIBSCHALTER = ['--ausfuehren', '--apply', '--anwenden', '--rueckweg', '--zusammenfuehren'];
+
+/**
+ * Für den Kopf jedes Änderungsskripts: Steht ein Schreibschalter in argv, muss eine geprüfte
+ * Sicherung vorliegen, sonst Abbruch vor dem ersten Schreiben. Ohne Schalter (Probe, Anzeige) nichts.
+ * `schalter`: zusätzliche Schreibschalter des Skripts. `ausserMit`: Skript schreibt ohne Schalter
+ * und nur dieser Schalter schaltet das Schreiben ab (z. B. ['--probe']).
+ * Unter OPENCLAW_TEST=1 (Test-DB, C1) entfällt die Prüfung.
+ */
+export function sicherungFuerSchalter(
+  opt: { argv?: string[]; schalter?: string[]; ausserMit?: string[]; merker?: string; jetzt?: number } = {},
+): string | null {
+  const argv = opt.argv ?? process.argv;
+  if (process.env.OPENCLAW_TEST === '1' && !opt.argv) return null;
+  const schreibt = opt.ausserMit
+    ? !opt.ausserMit.some((s) => argv.includes(s))
+    : [...SCHREIBSCHALTER, ...(opt.schalter ?? [])].some((s) => argv.includes(s));
+  if (!schreibt) return null;
+  try {
+    return verlangeSicherung({ merker: opt.merker, jetzt: opt.jetzt });
+  } catch (e) {
+    console.error(`ABBRUCH vor dem Schreiben: ${(e as Error).message}`);
+    throw e;
+  }
+}

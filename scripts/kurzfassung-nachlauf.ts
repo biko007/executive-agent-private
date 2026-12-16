@@ -12,6 +12,8 @@
  * Rückweg: `UPDATE sek_vorgaenge SET daten = daten - 'kurzfassung'` — das Dashboard zeigt dann
  * wieder den nächsten Schritt.
  */
+import { sicherungFuerSchalter } from '../src/shared/sicherung.js';
+sicherungFuerSchalter(); // C2: Schreiben nur mit geprüfter Sicherung (cc-pre-backup.sh), Owner 16.12.2026
 import path from 'node:path';
 import os from 'node:os';
 import { anthropicClient } from '../src/modules/sekretariat/ki.js';

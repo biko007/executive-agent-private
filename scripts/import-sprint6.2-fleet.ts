@@ -9,6 +9,8 @@
  *   bun run scripts/import-sprint6.2-fleet.ts              # dry-run (default)
  *   bun run scripts/import-sprint6.2-fleet.ts --apply      # import into DB
  */
+import { sicherungFuerSchalter } from '../src/shared/sicherung.js';
+sicherungFuerSchalter(); // C2: Schreiben nur mit geprüfter Sicherung (cc-pre-backup.sh), Owner 16.12.2026
 import pg from 'pg';
 import xlsx from 'xlsx';
 import { readFileSync, existsSync } from 'node:fs';

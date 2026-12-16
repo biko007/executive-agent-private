@@ -17,6 +17,8 @@
  * Quelle wird erledigt mit Verweis; offene Freigaben erledigter Vorgänge erlöschen; jeder Wechsel
  * steht im Verlauf (Ereignis `statuswechsel`, Akteur `bereinigung`). Rückweg: Sicherung der Akte.
  */
+import { sicherungFuerSchalter } from '../src/shared/sicherung.js';
+sicherungFuerSchalter(); // C2: Schreiben nur mit geprüfter Sicherung (cc-pre-backup.sh), Owner 16.12.2026
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

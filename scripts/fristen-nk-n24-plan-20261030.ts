@@ -14,6 +14,8 @@
  * Probe: alles in einer Transaktion, danach ROLLBACK. Rückweg: löscht nur die vier
  * Fristen dieses Skripts, und nur solange sie unbearbeitet sind (Quelle gleich, nicht erledigt).
  */
+import { sicherungFuerSchalter } from '../src/shared/sicherung.js';
+sicherungFuerSchalter(); // C2: Schreiben nur mit geprüfter Sicherung (cc-pre-backup.sh), Owner 16.12.2026
 import { closePool, getClient } from '../src/shared/db/index.js';
 import * as audit from '../src/shared/audit/index.js';
 

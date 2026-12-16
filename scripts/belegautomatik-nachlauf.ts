@@ -13,6 +13,8 @@
  * POST /api/sekretariat/buchungen/<id>/rueckgaengig je Buchung (archiviert, löscht nicht).
  * Erfasst werden Objektrechnungen offener, wartender und ruhender Vorgänge sowie alle offenen Bankvorschläge.
  */
+import { sicherungFuerSchalter } from '../src/shared/sicherung.js';
+sicherungFuerSchalter(); // C2: Schreiben nur mit geprüfter Sicherung (cc-pre-backup.sh), Owner 16.12.2026
 import { belegautomatik, bankvorschlaegeAutomatik } from '../src/modules/sekretariat/belegautomatik.js';
 import { schreibeAbbild } from '../src/modules/sekretariat/speicher.js';
 import { anthropicClient } from '../src/modules/sekretariat/ki.js';

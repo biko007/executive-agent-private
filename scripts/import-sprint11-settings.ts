@@ -6,6 +6,8 @@
  *   bun run scripts/import-sprint11-settings.ts --dry-run   (default)
  *   bun run scripts/import-sprint11-settings.ts --apply
  */
+import { sicherungFuerSchalter } from '../src/shared/sicherung.js';
+sicherungFuerSchalter(); // C2: Schreiben nur mit geprüfter Sicherung (cc-pre-backup.sh), Owner 16.12.2026
 import fs from 'node:fs';
 import path from 'node:path';
 import pg from 'pg';
