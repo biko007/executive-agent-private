@@ -110,7 +110,9 @@ export function postWecktWiedervorlage(v: Pick<Vorgang, 'status' | 'ruhen' | 'ge
 }
 
 export interface NeuerUmsatz { id: number; betrag: number; text: string; datum: string; konto: string }
-export interface NeuePost { kennung: string; titel: string; von: string; betraege: number[] }
+/* `vorgang`: Vorgang, dem die Post schon zugeordnet ist; `absender`: Absender nur für den Anlasstext (warten.ts leert `von`,
+   damit der Absender nicht als Stichwort zählt — der Anlass nannte dann „von unbekannt“, Befund 17.12.2026 m-ac668ce7). */
+export interface NeuePost { kennung: string; titel: string; von: string; betraege: number[]; vorgang?: string | null; absender?: string | null }
 
 /* Stufe 6 (c): die eine Betragsregel auch beim Wecken — exakt; ±2 % nur, wenn eine Nummer aus der Bedingung
    (≥ 4 Ziffern) im Text steht. Bis 14.12.2026 ±2 % immer; die Wiedervorlage fängt verfehlte Wecker auf.
@@ -142,7 +144,7 @@ export function bedingungErfuellt(r: RuhenBedingung & { quelle?: string }, umsae
     if (!wort) continue;
     /* Kein Betreff im Anlass (Owner 17.12.2026: Text des nächsten Schritts nicht aus Betreffen zusammenstückeln) —
        der Anlass nennt Absender und Element; der Betreff steht im Verlauf beim Element selbst. */
-    if (r.betrag == null || p.betraege.some((b) => passtBetrag(r.betrag!, b, r.worte, text, owner))) return `Neue Post von ${p.von || 'unbekannt'} (${p.kennung})`;
+    if (r.betrag == null || p.betraege.some((b) => passtBetrag(r.betrag!, b, r.worte, text, owner))) return `Neue Post von ${p.absender || p.von || 'unbekannt'} (${p.kennung})`;
   }
   return null;
 }
@@ -170,7 +172,7 @@ export async function wecken(zustand: string, v: Vorgang, grund: string, zeit: s
 /** Neue Umsätze und neue Post seit `aeltester` — einmal laden, dann je Vorgang ab seinem `seit` filtern (auch warten.ts). */
 export interface NeueDaten {
   u: Array<{ id: string; amount: string; counterparty_name: string | null; reference: string | null; booking_date: Date; konto: string | null; imported_at: Date }>;
-  e: Array<{ kennung: string; titel: string | null; von: string | null; betraege: any; erfasst: string | null }>;
+  e: Array<{ kennung: string; titel: string | null; von: string | null; betraege: any; erfasst: string | null; vorgang?: string | null; absender?: string | null }>;
 }
 export async function ladeNeueDaten(aeltester: string): Promise<NeueDaten> {
   const { rows: u } = await query<NeueDaten['u'][number]>(
@@ -179,7 +181,7 @@ export async function ladeNeueDaten(aeltester: string): Promise<NeueDaten> {
       WHERE t.duplicate_of IS NULL AND t.imported_at >= $1`, [aeltester]);
   const { rows: e } = await query<NeueDaten['e'][number]>(
     `SELECT id AS kennung, daten->>'titel' AS titel, daten->>'von' AS von, daten->'bewertung'->'fakten'->'betraege' AS betraege,
-            daten->>'datum' AS erfasst
+            daten->>'datum' AS erfasst, nullif(daten->>'vorgang', '') AS vorgang
        FROM sek_elemente WHERE updated_at >= $1 AND daten->>'datum' >= $2
         /* Aussortierte Post weckt nie (Owner 17.12.2026, ZZ5: Spam-Newsletter weckte einen wartenden Vorgang):
            ohne Vorgang abgelegt = Vorfilter, Newsletter, Spam, Kopie. Eigene Mails sind keine Post der Gegenseite. */
@@ -189,12 +191,17 @@ export async function ladeNeueDaten(aeltester: string): Promise<NeueDaten> {
 }
 
 /** Anlass aus den Daten seit `r.seit` oder null (gleiche Regel für Ruhen und Warten). */
-export function anlassSeit(r: Pick<RuhenBedingung, 'seit' | 'betrag' | 'worte'>, d: NeueDaten): string | null {
+export function anlassSeit(r: Pick<RuhenBedingung, 'seit' | 'betrag' | 'worte'>, d: NeueDaten, eigenerVorgang?: string): string | null {
   const neuU: NeuerUmsatz[] = d.u.filter((x) => new Date(x.imported_at).toISOString() >= r.seit).map((x) => ({
     id: Number(x.id), betrag: Number(x.amount), text: `${x.counterparty_name ?? ''} ${x.reference ?? ''}`.trim(),
     datum: new Date(x.booking_date).toISOString().slice(0, 10), konto: x.konto ?? 'Konto' }));
-  const neuP: NeuePost[] = d.e.filter((x) => (x.erfasst ?? '') >= r.seit).map((x) => ({
-    kennung: x.kennung, titel: x.titel ?? '', von: x.von ?? '',
+  /* Ein neuer Fakt weckt nur, wenn er ZUM VORGANG gehört (Owner 15.12.2026; Fehlweckung 17.12.2026: die Verbandsmail
+     m-ac668ce7, richtig v-cc9be6d1 zugeordnet, weckte über das Wort „Rückmeldung“ zwei wartende MG24-Vorgänge).
+     Post, die schon einem ANDEREN Vorgang zugeordnet ist, weckt keinen fremden Vorgang; Post zum eigenen Vorgang weckt
+     ohnehin beim Zuordnen (lauf.ts). Stichwort-Wecken bleibt für Post ohne Vorgang. */
+  const neuP: NeuePost[] = d.e.filter((x) => (x.erfasst ?? '') >= r.seit)
+    .filter((x) => !x.vorgang || !eigenerVorgang || x.vorgang === eigenerVorgang).map((x) => ({
+    kennung: x.kennung, titel: x.titel ?? '', von: x.von ?? '', absender: x.absender ?? null, vorgang: x.vorgang ?? null,
     betraege: (Array.isArray(x.betraege) ? x.betraege : []).map((b: any) => Number(b?.betrag)).filter((n: number) => Number.isFinite(n)) }));
   return bedingungErfuellt(r as RuhenBedingung, neuU, neuP);
 }
@@ -216,7 +223,7 @@ export async function ruhendePruefen(o: { zustand: string; jetzt?: Date; log?: (
       let grund: string | null = null;
       if (r.wiedervorlage <= heute) grund = r.art === 'wiedervorlage' ? `Wiedervorlage ${r.wiedervorlage} erreicht` : `Wiedervorlage ${r.wiedervorlage} erreicht (Bedingung: ${r.bedingung})`;
       else if (r.art !== 'wiedervorlage') {   // Wiedervorlage: nur Datum oder neuer Fakt (lauf.ts, zahlungsabgleich.ts, akte.ts)
-        const anlass = anlassSeit(r, daten);
+        const anlass = anlassSeit(r, daten, v.kennung);
         if (anlass) grund = `Bedingung erfüllt (${r.bedingung}): ${anlass}`;
       }
       if (!grund) continue;

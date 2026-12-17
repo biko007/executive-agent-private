@@ -4,6 +4,13 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 17.12.2026 — Fehlweckung durch fremd zugeordnete Post behoben
+
+- **Befund:** Im Stundenlauf 14:07 weckte die weitergeleitete Verbandsmail m-ac668ce7 (richtig v-cc9be6d1) die wartenden MG24-Vorgänge v-01044079 und v-dc62cde3: Wartewort „rückmeldung“ (aus „Rückmeldung von Matthias“) im Betreff „… RÜCKMELDUNG erforderlich“. „von unbekannt“, weil `warten.ts` den Absender leert, damit er nicht als Stichwort zählt.
+- **Freigabe:** Owner 17.12.2026 15:00 „Freigegeben, bauen – Fehlweckung MG24 durch Vereinspost beheben“.
+- `ruhen.ts` `anlassSeit(…, eigenerVorgang)`: Post mit anderem Vorgang weckt nicht (Warten und Ruhen); Anlass mit echtem Absender (`absender`). Test `fremde-post-weckt-nicht.test.ts`.
+- Daten: beide Vorgänge zurück auf „wartet“ (Termin 12.01.2027 bzw. 23.12.2026), Vermerk im Verlauf; Rückblick 90 Tage ohne weitere offene Fehlweckung.
+
 ## 17.12.2026 — Rechnungen nie als Newsletter aussortieren
 
 - Owner-Freigabe 13:04 „Freigegeben, bauen – Rechnungen nie als Newsletter aussortieren“ (Befund der Kontrolle „nicht zugeordnet“: Apple- und OTTO-Payments-Rechnungen als „Newsletter“).

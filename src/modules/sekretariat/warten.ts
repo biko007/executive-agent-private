@@ -180,11 +180,11 @@ export async function wartendePruefen(o: { zustand: string; jetzt?: Date; log?: 
     const mitRueckblick = !w.rueckblick && !w.art;
     /* Post: nur der Betreff zählt, nicht der Absender — sonst weckt jede Tesla-Mail die Cybertruck-Erstattung
        (Probe 11.12.2026). Post, die dem Vorgang zugeordnet wird, weckt ohnehin (lauf.ts). */
-    const post = daten.e.map((x) => ({ ...x, von: '' }));
+    const post = daten.e.map((x) => ({ ...x, von: '', absender: x.von }));
     const umsaetze = richtung ? daten.u.filter((x) => (Number(x.amount) > 0) === (richtung === 'ein')) : daten.u;
     /* Angekündigte Zahlung: Wecken nur über den Zahlungsabgleich (der setzt Umsatz und Gegenkonto und beendet das
        Warten, zahlungsabgleich.ts anwenden) — ein bloßer Betragstreffer hier brächte den Vorgang ohne Gegenkonto vor. */
-    const anlass = w.art ? null : anlassSeit(w, { u: umsaetze, e: post });
+    const anlass = w.art ? null : anlassSeit(w, { u: umsaetze, e: post }, v.kennung);
     const frueher = !anlass && mitRueckblick ? rueckblickAnlass(w, rueckblickAb(v), alteUmsaetze, richtung) : null;
     let grund: string | null = null;
     let ueberfaellig = false;
