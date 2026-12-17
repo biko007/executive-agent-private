@@ -22,6 +22,7 @@ import { aendereVorgang, schreibeAbbild } from './speicher.js';
 import { kurzfassungKuerzen } from './schema.js';
 import { betragAus, worteAus, ladeNeueDaten, anlassSeit, bedingungErfuellt, type NeueDaten, type NeuerUmsatz } from './ruhen.js';
 import type { Vorgang } from './lauf.js';
+import { ERSTATTUNG_HOECHSTENS_TAGE, OWNER_HANDLUNG } from './wartegrund.js';
 
 export interface WartenBedingung {
   /** worauf gewartet wird (Owner- oder cc-Text) */
@@ -250,9 +251,8 @@ const tagDe = (t: string) => `${t.slice(8, 10)}.${t.slice(5, 7)}.${t.slice(0, 4)
 
 /** Erwartete Zahlung (Erstattung) nur mit nahem Termin: ein Datum Jahre voraus ist eine Antragsfrist, keine Ankündigung
     (Probe Bestand 14.12.2026: CH-Quellensteuer „fällig 31.12.2029“ = Rückforderungsfrist, der Owner muss entscheiden). */
-export const ERSTATTUNG_HOECHSTENS_TAGE = 45;
-/** Verlangt der Schritt eine Handlung des Owners, wird nicht gewartet. */
-const OWNER_HANDLUNG = /(entscheid|einreich|beantrag|antrag stellen|zurückforder|zurueckforder|widerspruch|einspruch|kündig|kuendig)/i;
+/* Beide Regeln stehen in wartegrund.ts (eine Quelle für „wartet automatisch“ und den angezeigten Wartegrund, 17.12.2026). */
+export { ERSTATTUNG_HOECHSTENS_TAGE } from './wartegrund.js';
 type LastschriftVorgang = Pick<Vorgang, 'status' | 'zahlungsplan' | 'zahlung'> & { naechsterSchritt?: string; lastschriftWarten?: { hash: string; zeit: string } };
 /** Rein: Bedingung für das Warten auf eine angekündigte Zahlung, oder null. */
 export function lastschriftWarten(v: LastschriftVorgang, zeit: string): WartenBedingung | null {

@@ -18,6 +18,7 @@
  */
 import { geschaeftsfakten } from './fakten.js';
 import { ladeObjektTraeger } from './sperren.js';
+import { wartegruende, type Wartegrund } from './wartegrund.js';
 import { pruefePflichtdaten, bestaetigungPasst, type Pflichtfeld, type PflichtElement } from './pflichtdaten.js';
 import { ruhenBedingung, RuhenFehler, wiedervorlageRuhen, faktGrund, istBegruendung, BEGRUENDUNG_MIN, type RuhenBedingung } from './ruhen.js';
 import { wartenBedingung, WartenFehler, setzeWarten, type WartenBedingung } from './warten.js';
@@ -168,6 +169,9 @@ export interface ListenZeile {
   bezuege: Array<{ art: string; titel: string }>;
   /** „wartet“ mit Termin: worauf und bis wann (Liste „Wartet“, nach Termin sortiert). */
   warten: { worauf: string; termin: string } | null;
+  /** Offener Vorgang, dem nur noch etwas Externes fehlt (Bankumsatz, Lastschrift, Kartenbelastung) — sichtbar schon in
+      der Übersicht, mit Vorschlag für „Wartet…“ (wartegrund.ts, Owner-Freigabe 17.12.2026). */
+  wartegrund: Wartegrund | null;
   /** ruhend: bis wann und warum (Wiedervorlage oder Bedingung) */
   ruhen: { bis: string; art: 'wiedervorlage' | 'bedingung'; bedingung: string } | null;
   /** Stufe 2: welche Statusknöpfe die Übergangstabelle dem Owner hier erlaubt (Dashboard zeigt nur diese). */
@@ -243,6 +247,7 @@ export async function liste(f: ListenFilter = {}, jetzt = new Date()) {
     bezuegeVon.set(r.vorgang, l);
   }
   const heute = jetzt.getTime();
+  const grund = await wartegruende(rows.map((r) => r.daten), jetzt.toISOString().slice(0, 10));
   const alle: ListenZeile[] = rows.map(({ daten: v, schritt }) => ({
     kennung: v.kennung, kurz: v.kurz ?? null, titel: v.titel, objekt: v.objekt ?? null, mandant: v.mandant ?? null,
     status: v.status, vorschlag: v.vorschlag, vorschlagText: VORSCHLAG_TEXT[v.vorschlag] ?? v.vorschlag,
@@ -251,6 +256,7 @@ export async function liste(f: ListenFilter = {}, jetzt = new Date()) {
     betrag: betragVon.get(v.kennung) ?? null, absender: v.absender ?? null, schritt: schritt ?? null,
     ansicht: ansichtVon(v.status, v.vorschlag, schritt?.status ?? null, !!v.warten),
     warten: v.status === 'wartet' && v.warten ? { worauf: v.warten.worauf, termin: v.warten.termin } : null,
+    wartegrund: grund.get(v.kennung) ?? null,
     ruhen: v.status === 'ruhend' && v.ruhen ? { bis: v.ruhen.wiedervorlage, art: v.ruhen.art === 'wiedervorlage' ? 'wiedervorlage' : 'bedingung', bedingung: v.ruhen.bedingung } : null,
     aktionen: erlaubteOwnerAktionen(v.status),
     anzeige: anzeigeVon(v.status, schritt ?? null, !!v.warten),
@@ -358,6 +364,8 @@ export async function detail(schluessel: string) {
     aktionen: erlaubteOwnerAktionen(v.status),
     /* Stufe 3: Anzeigezustand (jüngster offener/übergebener/zu prüfender Schritt, wie in der Liste). */
     anzeige: anzeigeVon(v.status, [...sch.rows].reverse().find((x: any) => ['offen', 'uebergeben', 'pruefen'].includes(x.status)) ?? null, !!v.warten),
+    /* Owner 17.12.2026: worauf der Vorgang wartet, mit Vorschlag für „Wartet…“ (wartegrund.ts). */
+    wartegrund: (await wartegruende([v], new Date().toISOString().slice(0, 10))).get(v.kennung) ?? null,
     /* Owner 11.12.2026: wo steht die Frist, wann wird erinnert, was passiert danach (fristinfo.ts). */
     fristInfo: vorgangFristInfo(v as any, new Date().toISOString().slice(0, 10)),
     /* Stufe 6 (d): Geschäftsfakten mit Beleg-Quelle je Feld (fakten.ts). */

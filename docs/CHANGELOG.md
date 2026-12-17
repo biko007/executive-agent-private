@@ -4,6 +4,14 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 17.12.2026 — Wartegrund in der Übersicht, „Wartet…“ mit Datumsvorschlag
+
+- Owner-Befund 17.12.2026 08:17 („Hier in der Übersicht sehe ich eigentlich nicht, was das Problem ist.“), Freigabe 08:18 „Freigegeben, bauen – Wartegrund sichtbar und Wartet-Datum vorschlagen“. Beispiel v-f111c419 Porsche Connect 911 Turbo.
+- Ursache: Der fehlende Bankumsatz stand nur in der Pflichtdaten-Warnung der Freigabe-Vorschau („Gegenkonto/Quelle fehlt“).
+- Neu `sekretariat/wartegrund.ts` (rein + ein Abruf `banking_transactions` je Liste). `akte.ts` Liste/Detail Feld `wartegrund`; `speicher.ts` Abbild mit `wartegrund`; `briefing/quellen.ts` Fristzeile; `hans-dampf/lesen.ts` `vorgang_stand`.
+- Dashboard: Zeile oben auf Karte und Detail, Knopf „Wartet…“ auf der Karte, Kasten „Wartet…“ vorausgefüllt (Grund, Datum = erwartet + 1 Tag, Quellenhinweis).
+- Kein automatisches „wartet“ ohne Owner-Klick; Übergangstabelle und Freigabeweg unverändert.
+
 ## 16.12.2026 — Ruhen-Kommentar weckt nicht, keine zweite Freigabe
 
 - Owner-Befund 16.12.2026 21:34 (v-8e724a8d L19-NK2025-W2-Rettenbacher, „doppelt gemoppelt“), Freigabe 21:35 „Freigegeben, bauen – Ruhen-Kommentar weckt nicht“, Nachtrag: „Wenn man auf ruhend klickt springt der cursor automatisch in die Kommentare. Den gibt man dann ab und speichert. Aber damit will man eigentlich das ruhend speichern.“

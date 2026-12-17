@@ -242,7 +242,9 @@ export function leseSekretariatFristen(heute: string, datei = SEKRETARIAT_VORGAE
       const vorlauf = roh !== null && roh !== '' && Number.isFinite(Number(roh)) ? Number(roh) : SEKRETARIAT_VORLAUF_TAGE;
       if (tage > vorlauf) continue;
       const unberuehrt = String(v.aktualisiert || '').slice(0, 10) <= f.termin;
-      const was = String(f.was || v.titel);
+      /* Owner 17.12.2026: worauf der Vorgang wartet, steht gleich in der Zeile (Abbild-Feld `wartegrund`, sekretariat/wartegrund.ts). */
+      const wg = v.wartegrund?.worauf ? ` – wartet auf ${v.wartegrund.worauf}${v.wartegrund.erwartet ? `, erwartet ${String(v.wartegrund.erwartet).slice(8, 10)}.${String(v.wartegrund.erwartet).slice(5, 7)}.` : ''}` : '';
+      const was = `${String(f.was || v.titel)}${wg}`;
       liste.push({ objekt: String(v.objekt || 'Sekretariat'),
         bezeichnung: ruhtBis ? `ruht, aber Frist ${f.termin.slice(8, 10)}.${f.termin.slice(5, 7)}.: ${was}` : was, termin: f.termin, tage,
         stand: `${v.status}|${v.aktualisiert || ''}`,

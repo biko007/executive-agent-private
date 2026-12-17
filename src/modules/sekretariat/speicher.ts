@@ -26,6 +26,7 @@
  * weiter auf den Dateien, damit kein Lauf auf leeren Tabellen beginnt und das
  * Abbild leer überschreibt. In Tests (OPENCLAW_TEST=1) gilt ohne Angabe json.
  */
+import { wartegruende } from './wartegrund.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { query, getClient } from '../../shared/db/index.js';
@@ -298,7 +299,9 @@ export async function schreibeAbbild(zustand: string): Promise<void> {
   const p = datei(zustand);
   fs.mkdirSync(zustand, { recursive: true });
   schreibeJson(p.elemente, elemente);
-  schreibeJson(p.vorgaenge, { vorgaenge: vr.rows.map((r) => r.daten) });
+  /* Wartegrund (Owner 17.12.2026) nur im Abbild, nicht in der Akte: abgeleitet, damit Briefing und Hans Dampf ihn zeigen. */
+  const grund = await wartegruende(vr.rows.map((r) => r.daten), new Date().toISOString().slice(0, 10)).catch(() => new Map());
+  schreibeJson(p.vorgaenge, { vorgaenge: vr.rows.map((r) => (grund.has(r.daten.kennung) ? { ...r.daten, wartegrund: grund.get(r.daten.kennung) } : r.daten)) });
 }
 
 /** Übernahme: alle Datensätze schreiben (migrate-sekretariat-json.ts). */

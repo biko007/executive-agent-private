@@ -33,3 +33,4 @@ export { zuordnungsFragen, vorgaengeSeitVorlauf, SAMMEL_STUNDEN, VORBRIEFING_DEC
 /* Hans Dampf (Bauauftrag 15.12.2026): Anträge aus dem Gespräch gehen über dieselben Wege wie das Dashboard. */
 export { ereignis as aktenEreignis, vorschau as aktenVorschau, freigeben as aktenFreigeben, standardUmgebung as aktenUmgebung, AkteFehler, EREIGNIS_ARTEN } from './akte.js';
 export { hansDampfText, HANS_DAMPF_MAX_ZEICHEN } from './hans-dampf.js';
+export { wartegruende, wartegrundVon, type Wartegrund } from './wartegrund.js';

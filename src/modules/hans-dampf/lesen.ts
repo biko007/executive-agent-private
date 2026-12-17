@@ -19,6 +19,7 @@ import pg from 'pg';
 import { ImapFlow } from 'imapflow';
 import { query as hauptQuery } from '../../shared/db/index.js';
 import { graphToken } from '../../shared/m365/index.js';
+import { wartegruende } from '../sekretariat/index.js';
 
 const env = (k: string) => (process.env[k] ?? '').trim();
 const HOME = os.homedir();
@@ -250,6 +251,8 @@ export const LESEN: Record<string, (p: P) => Promise<any>> = {
     const sch = await q(`SELECT art, status, left(inhalt::text, 400) inhalt FROM sek_schritte WHERE vorgang = $1 AND status NOT IN ('erledigt','verworfen') ORDER BY id DESC LIMIT 5`, [v.id]);
     return { datenstand: 'live', kurz: v.kurz, kennung: v.id, status: v.status, objekt: v.objekt, mandant: v.mandant, frist: tag(v.frist), stand: tag(v.updated_at),
       titel: d.titel, kurzfassung: d.kurzfassung, naechster_schritt: d.naechsterSchritt, wartet_auf: d.wartetAuf,
+      /* Owner 17.12.2026: offen, aber es fehlt nur Externes (Bankumsatz, Lastschrift, Kartenbelastung) — mit Datumsvorschlag für „Wartet…“. */
+      wartegrund: (await wartegruende([{ ...d, kennung: v.id, status: v.status }], new Date().toISOString().slice(0, 10)).catch(() => new Map())).get(v.id) ?? null,
       ruht: v.status === 'ruhend' && d.ruhen ? { bis: d.ruhen.wiedervorlage, art: d.ruhen.art ?? 'bedingung', bedingung: d.ruhen.bedingung } : null, geweckt: d.geweckt ?? null, begruendung: d.begruendung,
       abschluss: d.abschluss, zahlung: d.zahlung, buchung: d.buchung, offene_schritte: sch, elemente: el, verlauf: er };
   },
