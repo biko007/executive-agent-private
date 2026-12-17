@@ -31,6 +31,7 @@ Ablage: SharePoint-Site „bikolino GmbH“ (`/sites/dms`), Bibliothek „Dokume
 | 11-S28 | privat | S28 | aktiv |
 | 12-I83 | privat | I83 | aktiv |
 | FoTA | privat, Kontext **FoTA** | FoTA | aktiv bis 31.12.2026 (Kassier), danach Historie |
+| 13-Familie | familie (Eltern Klaus und Waltraud Bickel) | FAM (Vorschlag) | aktiv seit 17.12.2026 (Owner: „Ordner Familie mit Unterordner Mama anlegen. Dort alles was meine Eltern angeht ablegen.“); alles zu den Eltern in `13-Familie/Mama`, ohne Sachgruppen-Unterordner; Bibliothek bikolino GmbH/Dokumente |
 | IT, Sonstiges | bikolino (vermutlich) / – | – | 8-Sonstiges |
 
 Feste Kürzel des Owners: JB, MG24, L19, N24, ZZ5, S28, D4, D37, I83, YY. Vorschläge bis zur Bestätigung: MG22, MX, 911, SH, BuS, IHK, KSK, LKH.
