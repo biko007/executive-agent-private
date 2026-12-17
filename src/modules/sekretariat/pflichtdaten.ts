@@ -26,9 +26,12 @@ export const PFLICHT_KURZ: Record<Pflichtfeld, string> = {
   beleg: 'Beleg/Rechnung',
 };
 /** Was in der Übersicht als „Es fehlt“ erscheint: nur für Vorgänge, die noch etwas vom Owner oder cc brauchen. */
-export function fehltKurz(v: PflichtVorgang & { status?: string }, elemente: PflichtElement[]): string[] {
+export function fehltKurz(v: PflichtVorgang & { status?: string; mandant?: string | null; kurz?: string | null }, elemente: PflichtElement[]): string[] {
   if (!['offen', 'freigegeben'].includes(String(v.status ?? ''))) return [];
-  return pruefePflichtdaten(v, elemente).fehlt.map((f) => PFLICHT_KURZ[f]);
+  /* Familie: deren Umsätze liegen getrennt, der Zahlungsabgleich liest sie nicht (Bereich Familie, 29.11.2026) — ein fehlender
+     Bankumsatz wäre dort Dauerzustand, kein Hinweis. Gleiche Erkennung wie wartegrund.ts. */
+  const familie = v.mandant === 'familie' || /^fam(ilie)?[-_]/i.test(v.kurz ?? '');
+  return pruefePflichtdaten(v, elemente).fehlt.filter((f) => !(familie && f === 'gegenkonto')).map((f) => PFLICHT_KURZ[f]);
 }
 
 export interface PflichtVorgang {

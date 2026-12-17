@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { entpackeSmime, istSmime, wortDekodieren } from '../smime.js';
 import { hatWort } from '../ruhen.js';
+import { wartenBedingung } from '../warten.js';
 import { fehltKurz } from '../pflichtdaten.js';
 import { auswahl, nichtZugeordnetZeile } from '../nicht-zugeordnet.js';
 import { bildAbschrift } from '../belegdaten.js';
@@ -76,6 +77,11 @@ describe('Werbung weckt nicht (ZZ5: „stand“ traf „Instandhaltungsleitung�
     expect(hatWort(['krusche'], 'Zahlung an Krusche Outdoor', 5)).toBe(true);
     expect(hatWort(['a.b+'], 'axb', 3)).toBe(false);   // Sonderzeichen werden nicht als Muster gelesen
   });
+  test('Owner-Name ist kein Suchwort beim Warten (WGV/ZAS: „[Jürgen Bickel]: Firewall …“ weckte „Klaus Bickel“)', () => {
+    const w = wartenBedingung('Inhaltliche Antwort der WGV zu Klaus Bickel †', '2026-12-28', '2026-12-14T18:20:00Z', 'owner');
+    expect(w.worte).not.toContain('bickel');
+    expect(w.worte).toContain('klaus');
+  });
   test('ruhen.ts lädt keine aussortierte Post und baut den Anlass ohne Betreff', () => {
     const quelle = fs.readFileSync(path.join(import.meta.dir, '..', 'ruhen.ts'), 'utf-8');
     expect(quelle).toContain(`AND NOT (daten->>'status' = 'abgelegt' AND coalesce(daten->>'vorgang', '') = '')`);
@@ -92,6 +98,10 @@ describe('Pflichtangaben in der Übersicht', () => {
   });
   test('mit Rechnung im Mailtext und Bankumsatz: nichts', () => {
     expect(fehltKurz({ ...beleg, zahlung: { betrag: -900.18, konto: 'x' } }, [{ typ: 'mail', bewertung: { fakten: { betraege: [{ betrag: 900.18 }] } } }])).toEqual([]);
+  });
+  test('Familie: Bankumsatz fehlt nie (Familienumsätze liegen getrennt), Beleg schon', () => {
+    expect(fehltKurz({ ...beleg, kurz: 'Fam-Waltraud-Rundfunkbeitrag' }, [])).toEqual(['Betrag', 'Beleg/Rechnung']);
+    expect(fehltKurz({ ...beleg, mandant: 'familie' }, [{ typ: 'dokument' }])).toEqual(['Betrag']);
   });
   test('wartend, ruhend, erledigt, ohne Geldbezug: keine Zeile', () => {
     for (const status of ['wartet', 'ruhend', 'erledigt']) expect(fehltKurz({ ...beleg, status }, [])).toEqual([]);

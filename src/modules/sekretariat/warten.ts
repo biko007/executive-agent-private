@@ -57,7 +57,10 @@ export class WartenFehler extends Error {
  */
 const WARTEN_FUELL = new Set(['gmbh', 'mbh', 'gbr', 'ohg', 'zahlungseingang', 'erstattung', 'rückerstattung', 'rueckerstattung',
   'gutschrift', 'rückzahlung', 'rueckzahlung', 'rückgabe', 'lastschrift', 'abbuchung', 'überweisung', 'anzahlung', 'zahlungslauf',
-  'bestätigung', 'bestaetigung', 'lieferung', 'versand', 'termin', 'frist', 'kunde', 'kundennummer']);
+  'bestätigung', 'bestaetigung', 'lieferung', 'versand', 'termin', 'frist', 'kunde', 'kundennummer',
+  /* Owner-Name (17.12.2026): steht in fast jeder Mail, auch in Systemmeldungen („[Jürgen Bickel]: Firewall …“), und weckte
+     Familienvorgänge (WGV, ZAS), deren Wartetext „Klaus Bickel“ bzw. „Waltraud Bickel“ enthält. */
+  'bickel', 'jürgen', 'juergen']);
 
 export function wartenBedingung(text: string | undefined, termin: string | undefined, zeit: string, quelle: WartenBedingung['quelle']): WartenBedingung {
   const worauf = String(text ?? '').trim();
