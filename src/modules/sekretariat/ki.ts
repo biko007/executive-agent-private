@@ -12,6 +12,7 @@ import { ANTHROPIC_MODEL, fetchWithTimeout } from '../../shared/utils/index.js';
 import { SCHEMA_TEXT, pruefeBewertung, type Bewertung } from './schema.js';
 import { gesundheitImText, gmxAdressat, pruefeModellEingabe, type Element } from './element.js';
 import { maskiere, maskiere as maskiereIban } from '../mail-register/relevanz.js';
+import { abrechnungsSperre, vermerkeSperre, vermerkeErfolg, KiSperreFehler } from '../../shared/ki-sperre.js';
 
 export interface Kontext {
   objekte: Array<{ kuerzel: string; adresse: string }>;
@@ -72,7 +73,14 @@ export function anthropicClient(apiKey: string, model = SEK_MODELL, maxTokens = 
         system: systemBloeckeApi(system),
         messages: [{ role: 'user', content: nutzer }] }),
     }, 60_000);
-    if (!res.ok) throw new Error(`Anthropic ${res.status}: ${(await res.text().catch(() => '')).slice(0, 160)}`);
+    if (!res.ok) {
+      const f = await res.text().catch(() => '');
+      /* Guthaben-Alarm (17.12.2026): Abrechnungs-/Kontosperre vermerken und eigens kennzeichnen (kein Fehlversuch). */
+      const sperre = abrechnungsSperre(res.status, f);
+      if (sperre) { vermerkeSperre(sperre, 'sekretariat'); throw new KiSperreFehler(sperre, `Anthropic ${res.status}: ${f.slice(0, 160)}`); }
+      throw new Error(`Anthropic ${res.status}: ${f.slice(0, 160)}`);
+    }
+    vermerkeErfolg();
     const d: any = await res.json();
     const u = d?.usage ?? {};
     return {

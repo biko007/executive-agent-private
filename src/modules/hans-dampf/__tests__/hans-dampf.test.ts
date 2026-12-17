@@ -161,3 +161,21 @@ describe('Freigabe nur vom Owner in Telegram (C7)', () => {
   });
 });
 
+
+/* „Freigabe Hans-Dampf-Rückmeldung“ (17.12.2026): Ziel „telegram:<id>“ ergab 814× „chat not found“. */
+describe('Rückmeldung – Telegram-Chat-ID', () => {
+  test('Vorsatz telegram: wird abgeschnitten, Zahl bleibt', async () => {
+    const { telegramChatId } = await import('../index.js');
+    expect(telegramChatId('telegram:123456789')).toBe('123456789');
+    expect(telegramChatId('123456789')).toBe('123456789');
+    expect(telegramChatId('-1001234567890')).toBe('-1001234567890');
+    expect(telegramChatId(' TELEGRAM:987654321 ')).toBe('987654321');
+  });
+  test('ungültiges Ziel wird nicht gesendet', async () => {
+    const { telegramChatId } = await import('../index.js');
+    expect(telegramChatId('telegram:')).toBeNull();
+    expect(telegramChatId('dashboard')).toBeNull();
+    expect(telegramChatId(null)).toBeNull();
+    expect(telegramChatId('telegram:12; rm x')).toBeNull();
+  });
+});

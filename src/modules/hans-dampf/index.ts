@@ -136,6 +136,16 @@ export async function inboxNachtragen(doneDir = path.join(HOME, 'inbox', 'done')
   return n;
 }
 
+/**
+ * Telegram-Chat-ID aus dem gespeicherten Ziel. Hans Dampf speichert den Chat als „telegram:<id>“ (Sitzungsschlüssel);
+ * Telegram kennt nur die Zahl. Befund 17.12.2026: 814 Fehlversuche „chat not found“ seit 06:49 UTC
+ * („Freigabe Hans-Dampf-Rückmeldung“). Keine gültige ID → null (dann wird nicht gesendet, statt endlos zu scheitern).
+ */
+export function telegramChatId(chat: unknown): string | null {
+  const roh = String(chat ?? '').trim().replace(/^telegram:/i, '');
+  return /^-?\d{3,20}$/.test(roh) ? roh : null;
+}
+
 /** Bericht zu einem Telegram-Auftrag in denselben Chat zurück (Kopfblock `auftrag: telegram-<nr>`). */
 export async function berichteZurueck(senden: (chat: string, text: string) => Promise<boolean>, specDir = path.join(HOME, 'bikosoc-spec')): Promise<number> {
   const offen = (await query(`SELECT nr, chat, zeit FROM hd_cc_auftraege WHERE gemeldet_at IS NULL AND zeit > now() - interval '7 days'`)).rows;
@@ -156,7 +166,9 @@ export async function berichteZurueck(senden: (chat: string, text: string) => Pr
         ...(k?.ergebnis ?? []).slice(0, 3).map((e) => `• ${e}`),
         k?.aktion && k.aktion !== 'keine' ? `Ihre Aktion: ${k.aktion}` : 'Owner-Aktion: keine.',
       ].join('\n');
-      if (await senden(o.chat, text)) {
+      const chat = telegramChatId(o.chat);
+      if (!chat) break;   // ungültiges Ziel: nicht senden (Audit sieht den offenen Auftrag)
+      if (await senden(chat, text)) {
         await query(`UPDATE hd_cc_auftraege SET report = $2, gemeldet_at = now() WHERE nr = $1`, [o.nr, f]);
         n++;
       }

@@ -20,6 +20,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { fetchWithTimeout } from '../../shared/utils/index.js';
 import { SEK_MODELL, kostenUsd } from './ki.js';
+import { abrechnungsSperre, vermerkeSperre, vermerkeErfolg, KiSperreFehler } from '../../shared/ki-sperre.js';
 
 export type Lesart = 'zugferd' | 'text' | 'bild' | 'leer';
 
@@ -126,7 +127,13 @@ export function anthropicBildLeser(apiKey: string, model = SEK_MODELL): BildLese
         { type: 'text', text: auftrag ?? ABSCHRIFT },
       ] }] }),
     }, 120_000);
-    if (!res.ok) throw new Error(`Anthropic Bild ${res.status}: ${(await res.text().catch(() => '')).slice(0, 160)}`);
+    if (!res.ok) {
+      const f = await res.text().catch(() => '');
+      const sperre = abrechnungsSperre(res.status, f);
+      if (sperre) { vermerkeSperre(sperre, 'bildleser'); throw new KiSperreFehler(sperre, `Anthropic Bild ${res.status}: ${f.slice(0, 160)}`); }
+      throw new Error(`Anthropic Bild ${res.status}: ${f.slice(0, 160)}`);
+    }
+    vermerkeErfolg();
     const d: any = await res.json();
     const u = d?.usage ?? {};
     return {

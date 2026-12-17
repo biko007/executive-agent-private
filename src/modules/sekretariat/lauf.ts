@@ -39,6 +39,7 @@ import type { DokRegeln } from '../doc-register/relevanz.js';
 import { findeEigeneAblage, type EigeneAblage } from '../doc-register/eigene-ablage.js';
 import { eigenesArtefakt } from './eigene-artefakte.js';
 import { vertragImText, vorgangZumVertrag, kurzMerkmal, titelMitObjekt, strasseVon, kurzMitObjekt, type VertragObjekt } from './vertrag-objekt.js';
+import { istSperreFehler } from '../../shared/ki-sperre.js';
 
 export type Status = 'erfasst' | 'abgelegt' | 'wartet' | 'fehler' | 'vorschlag' | 'netz';
 
@@ -451,6 +452,8 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
   const zeit = jetzt.toISOString();
   const log = d.log ?? (() => {});
   const s = await ladeStand(d.zustand);
+  /** Fehlertext der ersten Abrechnungssperre dieses Laufs (Guthaben-Alarm 17.12.2026). */
+  let kiGesperrt: string | null = null;
   const z: Zaehler = { erfasst: 0, vorgefiltert: 0, bewertet: 0, abgelegtKi: 0, vorschlag: 0, netzEinzeln: 0, wartet: 0, fehler: 0 };
   const ergebnis: LaufErgebnis = { zaehler: z, vorgaenge: [], einzeln: [], tokensEin: 0, tokensAus: 0, cacheLesen: 0, cacheSchreiben: 0, kostenUsd: 0, alarm: [], elemente: [] };
   const beruehrt = new Set<string>();
@@ -595,6 +598,15 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
       continue;
     }
 
+    /* Guthaben-Alarm (17.12.2026): Ist die API in diesem Lauf schon gesperrt, wird nicht weiter angefragt
+       (vor der Kandidatensuche: die lokale Einbettung ist langsam). */
+    if (kiGesperrt) {
+      Object.assign(st, { status: 'fehler', fehler: kiGesperrt, begruendung: 'nicht bewertet (Guthaben) — nächster Lauf' });
+      st.kette.fehler = zeit;
+      z.fehler++;
+      await sichere(d, s);
+      continue;
+    }
     /* Thread-Regel VOR der Relevanz: eine Antwort im Thread gehört zum Vorgang,
        auch wenn das Modell sie für sich allein unwichtig findet. */
     const perThread = e.typ === 'mail' ? vorgangPerThread(e, s) : null;
@@ -643,6 +655,18 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
       tokensAus: antwort.tokensAus, cacheLesen: lesen, cacheSchreiben: schreiben,
       kostenUsd: kostenUsd(antwort.tokensEin, antwort.tokensAus, lesen, schreiben), modell: SEK_MODELL, deckel: d.deckelProStunde });
 
+    /* Abrechnungs-/Kontosperre: kein Fehlversuch (sonst nach drei gesperrten Läufen Einzelmeldung), Status
+       „nicht bewertet (Guthaben)“; der Gateway-Taktgeber meldet die Sperre einmal je Stunde (shared/ki-sperre.ts). */
+    if (!antwort.bewertung && istSperreFehler(antwort.fehler)) {
+      kiGesperrt = String(antwort.fehler);
+      Object.assign(st, { status: 'fehler', fehler: kiGesperrt, begruendung: 'nicht bewertet (Guthaben) — nächster Lauf' });
+      st.kette.fehler = zeit;
+      z.fehler++;
+      /* Nur Protokoll: `ergebnis.alarm` ginge jede Stunde an Telegram; gemeldet wird allein über den Taktgeber. */
+      d.log?.(`[sekretariat] KI gesperrt: ${kiGesperrt.slice(0, 120)} — restliche Post dieses Laufs nicht bewertet`);
+      await sichere(d, s);
+      continue;
+    }
     if (!antwort.bewertung) {
       st.versuche = (st.versuche ?? 0) + 1;
       if (st.versuche >= MAX_VERSUCHE) {

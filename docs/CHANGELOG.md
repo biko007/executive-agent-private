@@ -13,6 +13,12 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 - **Hintergrundarbeit:** `scripts/waechter-merken.ts`, Merkdatei mit Ablauf (höchstens 12 h).
 - **Tests:** `waechter-korrektur.test.ts` (14 Fälle, davon 6 Missbrauch); fünf ältere Fälle mit Testzeit ins 12-h-Fenster gezogen, Prüfinhalt unverändert.
 
+## 17.12.2026 — Guthaben-Alarm Anthropic und Hans-Dampf-Rückmeldung
+
+- **Freigabe:** Owner 17.12.2026 22:21 „Freigabe Guthaben-Alarm Freigabe Hans-Dampf-Rückmeldung“ (Vorschläge aus `report-stundenlauf-ki-fehler-20261217-2200.md`).
+- Neu `src/shared/ki-sperre.ts`: Erkennung (Guthaben, Monatslimit, Abrechnung, Arbeitsbereich), Zustand in `artifacts/personal/ki-sperre.json`, Meldung nur über den Taktgeber `__ea_kiSperreRegistered` (⚠️ Dringend höchstens 1×/Stunde, Freigabeprüfung per `count_tokens` alle 10 min, Entwarnung einmal). Eingehängt in `sekretariat/ki.ts`, `belegdaten.ts` (Bildleser), `hans-dampf/vermittler.ts`. Sekretariat-Lauf: „nicht bewertet (Guthaben)“, kein Fehlversuch, kein weiterer Aufruf im Lauf. Tests `shared/__tests__/ki-sperre.test.ts`, `ki-first.test.ts`.
+- Hans Dampf: `telegramChatId` schneidet `telegram:` vor dem Senden ab (814× „chat not found“ seit 17.12. 06:49 UTC); die zwei offenen Rückmeldungen 1518e0fe und b240b0f9 gehen nach dem Einspielen im nächsten 2-Minuten-Takt einmal raus. Test `hans-dampf.test.ts`.
+
 ## 17.12.2026 — Sekretariat KI-first nach Panel
 
 - **Freigabe:** Owner 17.12.2026 15:43 „Freigegeben, bauen – Sekretariat KI-first nach Panel (Vorfilter entmachten, Netz auf alles, Kandidatensuche, KI weckt, Recall-Messung)“; Vorgabe 15:25: Kosten kein Kriterium, Funktion zählt. Grundlage: Regelwerk-Inventur und Panel-Gutachten.

@@ -158,6 +158,8 @@ import {
   ergebnisKnoepfe, erzeugeNachlauf,
 } from './src/modules/report-telegram/index.js';
 import { registerHansDampf } from './src/modules/hans-dampf/index.js';
+import { kiSperreTakt, countTokensProbe } from './src/shared/ki-sperre.js';
+import { SEK_MODELL } from './src/modules/sekretariat/ki.js';
 import {
   systemNachricht, freigabeZeile, uhrzeit as systemUhrzeit,
   htmlEscape as htmlEscapeSystem, roteZoneKlartext, stillBeantwortet,
@@ -4327,6 +4329,24 @@ export default function (api: any) {
       }
     }, 60_000);
     api.logger.info(`[report-ablage] angemeldet (täglich ${ABLAGE_UHRZEIT} Europe/Berlin)`);
+  }
+
+  // ── Guthaben-Alarm Anthropic (Owner-Freigabe 17.12.2026 22:21 „Freigabe Guthaben-Alarm“) ──
+  // Sekretariat, Belegautomatik, Zahlungslauf (Client sekretariat/ki.ts, Bildleser) und Hans Dampf (Vermittler)
+  // vermerken Sperren in einer Datei; nur dieser Taktgeber meldet: ⚠️ Dringend höchstens 1×/Stunde, Entwarnung einmal.
+  if (!g.__ea_kiSperreRegistered) {
+    g.__ea_kiSperreRegistered = true;
+    const letzteProbe = { zeit: 0 };
+    setInterval(() => {
+      const key = process.env.ANTHROPIC_API_KEY ?? '';
+      kiSperreTakt({
+        senden: (text) => sendTelegramToRole('operativ', text),
+        probe: key ? () => countTokensProbe(key, SEK_MODELL) : undefined,
+        letzteProbe,
+      }).then((art) => { if (art) api.logger.warn(`[ki-sperre] ${art} gesendet`); })
+        .catch((e: any) => api.logger.warn(`[ki-sperre] ${e?.message ?? e}`));
+    }, 60_000).unref?.();
+    api.logger.info('[ki-sperre] angemeldet (jede Minute, Alarm höchstens 1×/Stunde)');
   }
 
   // ── Wöchentlicher Health-Report → src/modules/health/commands.ts (Timer) ──

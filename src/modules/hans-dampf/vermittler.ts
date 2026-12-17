@@ -14,6 +14,7 @@
  * (OpenClaw) und wird weder gespeichert noch protokolliert.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { abrechnungsSperre, vermerkeSperre, vermerkeErfolg } from '../../shared/ki-sperre.js';
 
 export const VERMITTLER_PFAD = '/api/internal/hd-anthropic';
 export const BINDUNG_BETA = 'thinking-binding-controls-2026-08-01';
@@ -68,9 +69,13 @@ export async function vermittle(req: IncomingMessage, res: ServerResponse, log: 
   if (r.status >= 400) {
     const f = await r.text();
     log(`[hans-dampf] Anthropic ${r.status}: ${f.replace(/\s+/g, ' ').slice(0, 300)}`);
+    /* Guthaben-Alarm (17.12.2026): auch Hans Dampf vermerkt eine Abrechnungs-/Kontosperre. */
+    const sperre = abrechnungsSperre(r.status, f);
+    if (sperre) vermerkeSperre(sperre, 'hans-dampf');
     res.end(f);
     return true;
   }
+  vermerkeErfolg();
   if (!r.body) { res.end(); return true; }
   const leser = r.body.getReader();
   try {

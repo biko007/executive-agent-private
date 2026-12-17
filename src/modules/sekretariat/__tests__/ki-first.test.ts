@@ -266,3 +266,40 @@ describe('KI-first – Bilder werden gelesen', () => {
     expect(brauchtText({ name: 'IMG_1.heic', pfad: '/Austausch/IMG_1.heic' })).toBe(false);
   });
 });
+
+/* Guthaben-Alarm (Owner-Freigabe 17.12.2026 22:21): Sperre zählt nicht als Fehlversuch, keine weiteren Aufrufe im Lauf. */
+describe('Guthaben-Alarm – Sekretariat-Lauf', () => {
+  const echtesFetch = globalThis.fetch;
+  afterEach(() => { globalThis.fetch = echtesFetch; });
+
+  test('Abrechnungssperre: „nicht bewertet (Guthaben)“, kein Fehlversuch, Rest des Laufs ohne Aufruf, nie still', async () => {
+    const { KiSperreFehler } = await import('../../../shared/ki-sperre.js');
+    const z = tmp();
+    let aufrufe = 0;
+    const ki: any = async () => { aufrufe++; throw new KiSperreFehler('Monatslimit erreicht', 'Anthropic 400: You have reached your specified API usage limits'); };
+    const els = [mail({ kennung: 'm-s0000001', messageId: '<s1@x>' }), mail({ kennung: 'm-s0000002', messageId: '<s2@x>' }), mail({ kennung: 'm-s0000003', messageId: '<s3@x>' })];
+    await verarbeite(els, deps(z, ki));
+    await verarbeite(els, deps(z, ki, '2026-12-17T09:00:00Z'));
+    await verarbeite(els, deps(z, ki, '2026-12-17T10:00:00Z'));
+    expect(aufrufe).toBe(3);   // je Lauf genau ein Aufruf, dann Halt
+    const s = ladeSpeicher(z);
+    for (const k of ['m-s0000001', 'm-s0000002', 'm-s0000003']) {
+      const st: any = s.elemente[k];
+      expect(st.status).toBe('fehler');
+      expect(st.begruendung).toContain('nicht bewertet (Guthaben)');
+      expect(st.versuche ?? 0).toBe(0);   // drei gesperrte Läufe → keine Einzelmeldung
+    }
+  });
+
+  test('der Client kennzeichnet die echte API-Antwort als Sperre und vermerkt sie', async () => {
+    const d = path.join(tmp(), 'ki-sperre.json');
+    const { KI_SPERRE_DATEI, istSperreFehler } = await import('../../../shared/ki-sperre.js');
+    expect(KI_SPERRE_DATEI.startsWith(os.tmpdir())).toBe(true);   // nie die echte Datei
+    globalThis.fetch = (async () => new Response('{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."}}', { status: 400 })) as any;
+    let fehler = '';
+    try { await anthropicClient('k')('System', 'Von: a@b.example\nBetreff: Test'); } catch (x: any) { fehler = String(x.message); }
+    expect(istSperreFehler(fehler)).toBe(true);
+    expect(fehler).toContain('Guthaben leer');
+    void d;
+  });
+});
