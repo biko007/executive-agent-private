@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ausModelltest, faelleAusKorrekturen, pruefeAntwort, gate, kiStand, type Fall, type Lauf } from '../regression.js';
+import { ausModelltest, faelleAusKorrekturen, faelleAusOwnerEntscheidungen, pruefeAntwort, gate, kiStand, type Fall, type Lauf } from '../regression.js';
 
 const s = {
   vorgaenge: [{ kennung: 'v-1', objekt: 'MG24', elemente: ['m-1', 'm-2', 'm-3'] }, { kennung: 'v-2', objekt: null, elemente: ['m-9'] }],
@@ -91,5 +91,26 @@ describe('Pflichtfälle K12', () => {
     expect(PFLICHT.some((p) => p.was === 'Krusche')).toBe(true);
     expect(PFLICHT.some((p) => p.kennung === 'm-ac668ce7' && p.vorgang === 'v-cc9be6d1')).toBe(true);
     expect(PFLICHT.some((p) => p.was.startsWith('Q05'))).toBe(true);
+  });
+});
+
+describe('Owner-Knöpfe „Nicht zugeordnet“ (17.12.2026): Fehlerbilder werden Prüffälle', () => {
+  const korr = [
+    { art: 'fehler', zeit: 'z1', befund: 'gehört zu v-1', element: 'm-1', entscheidung: 'vorgang', sollVorgang: 'v-1', sollObjekt: 'MG24' },
+    { art: 'bestaetigt', zeit: 'z2', befund: 'unwichtig, KI hatte unwichtig', element: 'm-3', entscheidung: 'unwichtig' },
+    { art: 'fehler', zeit: 'z3', befund: 'Datei', element: 'm-2', entscheidung: 'neu', sollVorgang: 'v-2', sollObjekt: null },
+    { art: 'fehler', zeit: 'z4', befund: 'unwichtig, KI hatte relevant', element: 'm-9', entscheidung: 'unwichtig' },
+  ];
+  test('nur Fehlerbilder, nur Mails, Soll des Owners; unwichtig → nicht relevant', () => {
+    const f = faelleAusOwnerEntscheidungen(korr, s as any, new Set());
+    expect(f.map((x) => x.kennung)).toEqual(['m-1', 'm-9']);
+    expect(f[0].soll).toEqual({ vorgang: 'v-1', objekt: 'MG24', ersteMail: false, relevant: true });
+    expect(f[1].soll).toMatchObject({ relevant: false });
+    expect(pruefeAntwort(f[1], { objekt: 'MG24', bestehend: 'v-1', relevant: false }).relevanzOk).toBe(true);
+  });
+  test('vorhandene Fälle werden nicht doppelt angelegt; jüngste Entscheidung je Element zählt', () => {
+    expect(faelleAusOwnerEntscheidungen(korr, s as any, new Set(['m-1'])).map((x) => x.kennung)).toEqual(['m-9']);
+    const spaeter = [...korr, { art: 'bestaetigt', zeit: 'z5', befund: 'doch bestätigt', element: 'm-1', entscheidung: 'vorgang', sollVorgang: 'v-1', sollObjekt: 'MG24' }];
+    expect(faelleAusOwnerEntscheidungen(spaeter, s as any, new Set()).map((x) => x.kennung)).toEqual(['m-9']);
   });
 });

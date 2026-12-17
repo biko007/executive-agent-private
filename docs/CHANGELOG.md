@@ -4,6 +4,15 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 17.12.2026 — Knöpfe an „Nicht zugeordnet“ (direkt, mit Lernschleife)
+
+- **Freigabe:** Owner 17.12.2026 23:27 „Freigegeben, bauen – Nicht zugeordnet mit Knöpfen (zu Vorgang, neuer Vorgang, unwichtig, später), direkt und mit Lernschleife“. Anlass: „Ich kann nichts einstellen/rückmelden“.
+- **Core** `sekretariat/zuordnen.ts`: Vorschlag (3 Kandidaten mit Grund), Suche über alle Vorgänge, Entscheidung (vorgang/neu/unwichtig/spaeter), Zurücknehmen, Liste der Entschiedenen. Speicher: `schreibeVorgangZeileIn`/`schreibeElementZeileIn`; Übergangstabelle: neu → offen auch `owner`, Quelle `nicht-zugeordnet` verbindlich.
+- **Liste** `nicht-zugeordnet.ts`: blendet „unwichtig“ und laufendes „später“ aus; abgelaufenes „später“ erscheint wieder.
+- **Lernschleife:** `entscheidungen.jsonl`, Owner-Korrekturen mit `element`/`entscheidung`/Soll (`korrektur.ts`), Prüffälle im Regressionsskript (`faelleAusOwnerEntscheidungen`).
+- **Dashboard** `sekretariat.js`: vier Knöpfe je Eintrag, Formular klappt darunter auf (iPhone-tauglich), Ergebnis sofort, „Zurück in die Liste“.
+- **Tests:** `zuordnen-db.test.ts` (12), `regression.test.ts` (+2), Dashboard `sekretariat-nz-knoepfe.test.mjs` (5).
+
 ## 17.12.2026 — Leerlauf-Wächter: Erledigt-Erkennung, Kennzeichen, Hintergrundarbeit
 
 - **Freigabe:** Owner 17.12.2026 19:23 „Freigabe Wächter-Korrektur“ (Vorschlag Punkte 1–3 aus `report-diagnose-fremde-terminal-auftraege-20261217-1820.md`).

@@ -111,6 +111,10 @@ async function schreibeElementZeile(c: { query: typeof query }, e: ElementStand)
     [s.id, s.vorgang, s.status, s.datum, JSON.stringify(e)]);
 }
 
+/** Für Schreiber mit eigener Transaktion (zuordnen.ts, Owner-Knöpfe „Nicht zugeordnet“, 17.12.2026): dieselben Zeilenschreiber. */
+export const schreibeVorgangZeileIn = schreibeVorgangZeile;
+export const schreibeElementZeileIn = schreibeElementZeile;
+
 // ── Laden ───────────────────────────────────────────────────────────────
 
 export async function ladeStand(zustand: string): Promise<Stand> {

@@ -95,6 +95,29 @@ export function faelleAusKorrekturen(korr: { vorgang: string; herkunft: Herkunft
   return aus;
 }
 
+/**
+ * Owner-Knöpfe „Nicht zugeordnet“ (Owner-Freigabe 17.12.2026 23:27, „bestätigte Fehlerbilder als Prüffall ins Gate“):
+ * Jede Owner-Entscheidung, bei der die KI danebenlag (Korrektur `art: 'fehler'` mit `element`), wird ein Fall mit genau
+ * dem Soll des Owners — zu Vorgang/neu: relevant + Vorgang + Objekt; unwichtig: nicht relevant. Nur Mails (das Skript
+ * bewertet nur Mails), keine Gesundheitspost (steht ohnehin nie als Korrektur), keine schon vorhandenen Kennungen (rein).
+ */
+export function faelleAusOwnerEntscheidungen(korr: Array<{ art: string; zeit: string; befund: string; element?: string; entscheidung?: string; sollVorgang?: string; sollObjekt?: string | null }>,
+  s: { elemente: Record<string, Pick<StandE, 'kennung' | 'typ' | 'titel'> | undefined> }, vorhanden: Set<string>): Fall[] {
+  const aus: Fall[] = [];
+  /* Die jüngste Entscheidung je Element zählt (ein später zurückgenommenes „unwichtig“ ersetzt der neue Stand). */
+  const juengste = new Map<string, (typeof korr)[number]>();
+  for (const k of korr) if (k.element && k.entscheidung) juengste.set(k.element, k);
+  for (const k of juengste.values()) {
+    const e = s.elemente[k.element!];
+    if (k.art !== 'fehler' || !e || e.typ !== 'mail' || vorhanden.has(e.kennung)) continue;
+    vorhanden.add(e.kennung);
+    const unwichtig = k.entscheidung === 'unwichtig';
+    aus.push({ kennung: e.kennung, titel: e.titel.slice(0, 80), herkunft: 'dashboard', zeit: k.zeit, korrektur: k.befund.slice(0, 200),
+      soll: { vorgang: unwichtig ? '' : k.sollVorgang ?? '', objekt: unwichtig ? null : k.sollObjekt ?? null, ersteMail: k.entscheidung === 'neu', relevant: !unwichtig } });
+  }
+  return aus;
+}
+
 /** Antwort des Modells gegen das Soll (rein). „privat“ und kein Objekt gelten als gleich (wie im Modelltest). */
 export function pruefeAntwort(f: Fall, a: { objekt: string | null; bestehend: string | null; relevant?: boolean }): { objektOk: boolean; vorgangOk: boolean; relevanzOk: boolean | null } {
   const norm = (o: string | null) => (!o || /^privat$/i.test(o) ? null : o.toUpperCase());

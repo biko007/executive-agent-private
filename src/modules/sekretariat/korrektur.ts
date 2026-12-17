@@ -23,6 +23,11 @@ export interface Korrektur {
   befund: string;
   /** Allgemeine Regel für die KI (ein Satz) — nur, wenn es über den Einzelfall hinausgeht. */
   regel?: string;
+  /** Owner-Knöpfe „Nicht zugeordnet“ (17.12.2026): Element und Entscheidung; Soll für den Prüffall im Regressionsgate. */
+  element?: string;
+  entscheidung?: 'vorgang' | 'neu' | 'unwichtig';
+  sollVorgang?: string;
+  sollObjekt?: string | null;
   aenderung?: {
     vorgang: string;
     status?: 'offen' | 'wartet' | 'erledigt';

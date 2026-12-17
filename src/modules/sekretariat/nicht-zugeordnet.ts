@@ -12,6 +12,7 @@
  */
 import { query } from '../../shared/db/index.js';
 import { ladeOffeneEigene } from './gesendet.js';
+import { entscheidungAktiv, type OwnerEntscheidung } from './zuordnen.js';
 
 export interface NichtZugeordnet {
   /** `pruefung`: KI unwichtig, aber Netz-Treffer, unvollständig gelesen oder relevant aus Spam (KI-first 17.12.2026);
@@ -33,7 +34,9 @@ export const MERKMAL = /\b(rechnung\w*|invoice|beleg\w*|quittung|gutschrift|vert
 /** Erst nach dieser Zeit gilt ein Element als „liegt ohne Vorgang“ (der Stundenlauf braucht einen Durchgang). */
 const KARENZ_MS = 2 * 3_600_000;
 
-type Zeile = { id: string; typ: string | null; quelle: string | null; datum: string | null; titel: string | null; von: string | null; status: string | null; begruendung: string | null; vorfilter?: string | null };
+type Zeile = { id: string; typ: string | null; quelle: string | null; datum: string | null; titel: string | null; von: string | null; status: string | null; begruendung: string | null; vorfilter?: string | null;
+  /** Owner-Knöpfe (17.12.2026): „unwichtig“ blendet aus, „später“ bis zum Datum. */
+  oe?: OwnerEntscheidung | null };
 
 /** Prüfpositionen und Gesundheitspost bleiben länger sichtbar als die übrige Liste (Tage). */
 export const PRUEF_TAGE = 30;
@@ -44,6 +47,7 @@ export function auswahl(zeilen: Zeile[], jetzt: Date): NichtZugeordnet[] {
   for (const z of zeilen) {
     const zeit = String(z.datum ?? '');
     if (!zeit || jetzt.getTime() - Date.parse(zeit) < KARENZ_MS) continue;
+    if (entscheidungAktiv(z.oe, jetzt.toISOString().slice(0, 10))) continue;
     const grund = String(z.begruendung ?? '');
     const typ = z.typ === 'dokument' ? 'dokument' as const : 'mail' as const;
     /* KI-first (Owner-Freigabe 17.12.2026 15:43, Punkt 0/2): Netz-Treffer ohne Vorgang und ohne Betreff-Merkmal sind
@@ -58,7 +62,9 @@ export function auswahl(zeilen: Zeile[], jetzt: Date): NichtZugeordnet[] {
       raus.push({ art: 'gesundheit', typ, element: z.id, zeit, titel: String(z.titel ?? ''), wo: String(z.von ?? z.quelle ?? ''), grund: grund.replace(/^Vorfilter: /, '') || 'Gesundheit' });
       continue;
     }
-    if (jetzt.getTime() - Date.parse(zeit) > 7 * 86_400_000) continue;
+    /* „Später“ abgelaufen: wieder in der Liste, auch wenn die Post älter ist als die übliche Anzeigedauer. */
+    const wieder = z.oe?.art === 'spaeter';
+    if (!wieder && jetzt.getTime() - Date.parse(zeit) > 7 * 86_400_000) continue;
     if (/^Eigene Ablage|^Eigenes Artefakt|Kopie/i.test(grund)) continue;
     /* Bewusst aussortiert, kein Durchrutschen: Fotos/Bildschirmfotos und Datentypen ohne Dokument (CSV, HTML) aus dem
        Vorfilter sowie alles, was der Owner selbst in einen „_Aussortiert“-Ordner gelegt hat. */
@@ -79,13 +85,16 @@ export async function nichtZugeordnet(zustand: string, o: { jetzt?: Date; tage?:
   const seitPruef = new Date(jetzt.getTime() - Math.max(o.tage ?? 7, PRUEF_TAGE) * 86_400_000).toISOString();
   const { rows } = await query<Zeile>(
     `SELECT id, daten->>'typ' AS typ, daten->>'quelle' AS quelle, daten->>'datum' AS datum, daten->>'titel' AS titel,
-            daten->>'von' AS von, daten->>'status' AS status, daten->>'begruendung' AS begruendung, daten->>'vorfilter' AS vorfilter
+            daten->>'von' AS von, daten->>'status' AS status, daten->>'begruendung' AS begruendung, daten->>'vorfilter' AS vorfilter,
+            daten->'ownerEntscheidung' AS oe
        FROM sek_elemente
       WHERE coalesce(vorgang, '') = '' AND coalesce(daten->>'vorgang', '') = ''
         AND coalesce(daten->>'richtung', '') <> 'gesendet'
         AND (daten->>'datum' >= $1
              /* Nachprüfung bei der KI-first-Umschaltung (17.12.2026): bis zu 90 Tage alte Eingänge bleiben sichtbar, bis erledigt. */
-             OR (daten ? 'kiFirstNachpruefung' AND daten->>'status' = 'netz'))`, [seitPruef]);
+             OR (daten ? 'kiFirstNachpruefung' AND daten->>'status' = 'netz')
+             /* Owner-Knopf „Später“: nach dem Datum wieder sichtbar, gleich wie alt (aktive filtert auswahl). */
+             OR daten->'ownerEntscheidung'->>'art' = 'spaeter')`, [seitPruef]);
   const liste = auswahl(rows, jetzt);
   /* Gesendete Owner-Mails ohne Vorgang (gesendet.ts führt die Liste; inzwischen zugeordnete fallen heraus). */
   const eigene = ladeOffeneEigene(zustand).filter((m) => m.zeit >= seit && jetzt.getTime() - Date.parse(m.zeit) >= 3_600_000);

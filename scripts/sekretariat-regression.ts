@@ -31,7 +31,7 @@ import { regelnMitEigenenAdressen } from '../src/modules/neuheiten/mail-lauf.js'
 import { gesundheitImText } from '../src/modules/sekretariat/element.js';
 import { query, closePool } from '../src/shared/db/index.js';
 import {
-  REGRESSION_ABLAGE, ladeFaelle, speichereFaelle, ausModelltest, faelleAusKorrekturen, pflichtFaelle, pruefeAntwort, kiStand, haengeLauf, gate, ladeLaeufe,
+  REGRESSION_ABLAGE, ladeFaelle, speichereFaelle, ausModelltest, faelleAusKorrekturen, faelleAusOwnerEntscheidungen, pflichtFaelle, pruefeAntwort, kiStand, haengeLauf, gate, ladeLaeufe,
   type Fall, type Herkunft,
 } from '../src/modules/sekretariat/regression.js';
 
@@ -62,7 +62,10 @@ async function nachziehen(s: any): Promise<Fall[]> {
       korr.push({ vorgang: v, herkunft: k.quelle === 'owner' ? 'chat' : 'cc', zeit: k.zeit ?? zeit, text: k.befund ?? '' });
     }
   }
-  const neu = faelleAusKorrekturen(korr, s, new Set(faelle.map((f) => f.kennung)));
+  const vorhanden = new Set(faelle.map((f) => f.kennung));
+  /* Owner-Knöpfe „Nicht zugeordnet“ (17.12.2026): Fehlerbilder mit dem Soll des Owners, vor den Vorgangsfällen. */
+  const ausKnoepfen = faelleAusOwnerEntscheidungen(ladeKorrekturen(Z) as any, s as any, vorhanden);
+  const neu = [...ausKnoepfen, ...faelleAusKorrekturen(korr, s, vorhanden)];
   faelle.push(...neu);
   /* Pflichtfälle (17.12.2026): ersetzen einen gleichnamigen Fall, damit die Soll-Relevanz gilt. */
   const pflicht = pflichtFaelle(s as any, zeit);

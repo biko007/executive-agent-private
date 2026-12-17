@@ -65,7 +65,7 @@ export interface Uebergang {
  *     Akteur cc und ist darum erlaubt; gezählt wird er über `daten.anlass` im Bericht
  */
 export const UEBERGAENGE: Uebergang[] = [
-  { von: 'neu', nach: 'offen', akteure: ['stundenlauf'], anlass: 'Post ohne passenden Vorgang' },
+  { von: 'neu', nach: 'offen', akteure: ['stundenlauf', 'owner'], anlass: 'Post ohne passenden Vorgang (Stundenlauf oder Owner-Knopf „Neuer Vorgang“)' },
   { von: 'neu', nach: 'abgelegt', akteure: ['stundenlauf'], anlass: 'nie ein Anliegen (Vorfilter, eigene Ablage)' },
 
   { von: 'offen', nach: 'freigegeben', akteure: ['owner'], anlass: 'Freigabe bestätigt → Auftrag an cc' },
@@ -177,6 +177,7 @@ export const VERBINDLICH: string[] = [
   'warten.wecken',               // 11: Erwartetes eingetroffen / Termin erreicht
   'warten.lastschrift',          // 12: angekündigte Lastschrift → wartet
   'ruhen.wecken',                // 13: Bedingung erfüllt / Wiedervorlage
+  'nicht-zugeordnet',            // Owner-Knöpfe an „Nicht zugeordnet“ (17.12.2026): zuordnen (weckt), neuer Vorgang
   'akte.ereignis',               // 7: Owner/cc im Dashboard (erledigt, ruhend, wartet, aufwecken)
   'akte.freigeben',              // 8: Owner-Freigabe → freigegeben
   'sekretariat-korrektur',       // 15: Korrekturskript (Owner/cc), Pflichtangaben gelten auch hier

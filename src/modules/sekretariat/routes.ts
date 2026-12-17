@@ -19,6 +19,11 @@
  *   GET  /api/sekretariat/zahlungen                             Zahlungslauf: überweisen, abgebucht, Eingang, unklar, Konten
  *   GET  /api/sekretariat/bewegungen                            Bewegungen > 100 € ohne Vorgang (Punkt 2, 10.12.2026)
  *   GET  /api/sekretariat/nicht-zugeordnet                      Dateien, Rechnungsmails, gesendete Mails ohne Vorgang, 7 Tage (17.12.2026)
+ *   GET  /api/sekretariat/nicht-zugeordnet/entschieden          „unwichtig“/„später“ der letzten 30 Tage (auffindbar, zurücknehmbar)
+ *   GET  /api/sekretariat/nicht-zugeordnet/<element>/vorschlag  drei passende Vorgänge (Treffergrund), KI-Vorschlag, Vorbelegung „Neuer Vorgang“
+ *   GET  /api/sekretariat/vorgang-suche?q=&familie=1            Suchfeld „Zu Vorgang …“ über alle Vorgänge inkl. ruhend/erledigt
+ *   POST /api/sekretariat/nicht-zugeordnet/<element>/entscheiden  { art: vorgang|neu|unwichtig|spaeter, … } direkt wirksam (Owner 17.12.2026 23:27)
+ *   POST /api/sekretariat/nicht-zugeordnet/<element>/zuruecknehmen  „unwichtig“/„später“ zurücknehmen
  *   GET  /api/sekretariat/stichprobe                            Stichprobe stiller Ablagen mit KI-Zweitprüfung, jüngste Woche zuerst (KI-first 17.12.2026)
  *   POST /api/sekretariat/bewegungen/:id/zuordnen               { vorgang } oder { grund } = ohne Vorgang
  *   GET  /api/sekretariat/privatausgaben[?jahr=JJJJ]             Privatausgaben je Kategorie/Monat, Burn Rate (11.12.2026)
@@ -40,6 +45,7 @@ import { autoBuchungen, rueckgaengig, vorschlagBuchen, autoSchluesse } from './b
 import { zahlungsliste } from './zahlungslauf.js';
 import { nichtZugeordnet } from './nicht-zugeordnet.js';
 import { ladeStichproben } from './stichprobe.js';
+import { zuordnungsVorschlag, vorgangSuche, elementEntscheiden, entscheidungZuruecknehmen, entschiedeneListe } from './zuordnen.js';
 import { bewegungenOhneVorgang, bewegungZuordnen, vorschlagEntscheiden } from './bewegungen.js';
 import { privatausgaben, regelSetzen } from './privatausgaben.js';
 import { originalAnsicht, originalDatei } from './original.js';
@@ -158,6 +164,18 @@ export function registerSekretariatHttpRoutes(api: any) {
         if (methode === 'GET' && pfad === '/api/sekretariat/zahlungen') { json(res, 200, await zahlungsliste()); return true; }
         /* Punkt 2 (Owner 10.12.2026): Bewegungen > 100 € der letzten 30 Tage ohne Vorgang. */
         if (methode === 'GET' && pfad === '/api/sekretariat/nicht-zugeordnet') { json(res, 200, { eintraege: await nichtZugeordnet(u.zustand) }); return true; }
+        /* Owner-Knöpfe „Nicht zugeordnet“ (Owner-Freigabe 17.12.2026 23:27): lesende Teile. */
+        if (methode === 'GET' && pfad === '/api/sekretariat/nicht-zugeordnet/entschieden') { json(res, 200, await entschiedeneListe()); return true; }
+        if (methode === 'GET' && pfad === '/api/sekretariat/vorgang-suche') {
+          json(res, 200, await vorgangSuche(url.searchParams.get('q') ?? '', { familie: url.searchParams.get('familie') === '1' })); return true;
+        }
+        const nzv = pfad.match(/^\/api\/sekretariat\/nicht-zugeordnet\/([A-Za-z0-9_-]{3,60})\/vorschlag$/);
+        if (methode === 'GET' && nzv) {
+          /* Vektor nur über den lokalen Einbettungsdienst; ohne ihn sucht die Kandidatensuche über Text und Nummern. */
+          const { einbetten } = await import('../hans-dampf/einbettung.js');
+          json(res, 200, await zuordnungsVorschlag(nzv[1], { zustand: u.zustand, vektor: async (t: string[]) => (await einbetten(t, 15_000).catch(() => null))?.vektoren ?? null }));
+          return true;
+        }
         if (methode === 'GET' && pfad === '/api/sekretariat/stichprobe') { json(res, 200, { stichproben: ladeStichproben(u.zustand).slice(0, 8) }); return true; }
         if (methode === 'GET' && pfad === '/api/sekretariat/bewegungen') { json(res, 200, await bewegungenOhneVorgang(u.zustand)); return true; }
         /* Privatausgaben (Owner 10./11.12.2026): Regelwerk Runde 3, Monatssummen je Kategorie, Burn Rate. Gesundheit nur als Summe. */
@@ -177,6 +195,14 @@ export function registerSekretariatHttpRoutes(api: any) {
         /* Ab hier schreibend: Akteur und Sitzung kommen nur vom Dashboard-Proxy. */
         if (!actor || !sessionId) { json(res, 403, { error: 'Dashboard-Sitzung fehlt', code: 'SITZUNG_FEHLT' }); return true; }
         if (pfad === '/api/sekretariat/aktualisieren') { json(res, 200, await aktualisieren(actor)); return true; }
+        /* Owner-Knöpfe „Nicht zugeordnet“: direkt wirksam (ohne Inbox/cc), Verlauf + Audit + Lernschleife in zuordnen.ts. */
+        const nze = pfad.match(/^\/api\/sekretariat\/nicht-zugeordnet\/([A-Za-z0-9_-]{3,60})\/(entscheiden|zuruecknehmen)$/);
+        if (nze) {
+          const r = nze[2] === 'entscheiden' ? await elementEntscheiden(u.zustand, nze[1], await leseKoerper(req), actor)
+            : await entscheidungZuruecknehmen(u.zustand, nze[1], actor);
+          json(res, 200, r);
+          return true;
+        }
         /* Feld „Hans Dampf“ (Owner 13.12.2026): allgemeiner Owner-Auftrag ohne Vorgang → Prompt-Inbox. */
         if (pfad === '/api/sekretariat/hans-dampf') { json(res, 200, await hansDampfAuftrag(await leseKoerper(req), { actor, sessionId }, u)); return true; }
         /* Bezüge und Abschlussvermerk (Gedächtnis) — schreibend, mit Audit. */

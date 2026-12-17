@@ -1,0 +1,387 @@
+/**
+ * sekretariat/zuordnen — Knöpfe an der Liste „❓ Nicht zugeordnet“ (Owner-Freigabe 17.12.2026 23:27:
+ * „Freigegeben, bauen – Nicht zugeordnet mit Knöpfen (zu Vorgang, neuer Vorgang, unwichtig, später), direkt und mit
+ * Lernschleife“; Anlass: „Wie soll ich die nicht zugeordneten Elemente/Vorgänge prüfen? Ich kann nichts einstellen/rückmelden“).
+ *
+ * Vier Owner-Entscheidungen je Eintrag, direkt wirksam (ohne Prompt-Inbox, ohne cc):
+ *   1. vorgang   — Element einem bestehenden Vorgang zuordnen (auch ruhend/erledigt). Owner-Grundsatz 15.12.2026:
+ *                  ein neuer Fakt zum Vorgang weckt (ruhend, Wiedervorlage, wartet, erledigt → offen; während eines
+ *                  cc-Auftrags nur vermerkt wie im Stundenlauf). Der Owner kann „nur ablegen, nicht wecken“ wählen.
+ *   2. neu       — neuer Vorgang aus genau diesem Element (Titel, Objekt, nächster Schritt vorbelegt mit dem KI-Vorschlag).
+ *   3. unwichtig — still abgelegt mit Grund (Auswahl + Freitext), bleibt auffindbar (Element behält alles, Status abgelegt).
+ *   4. spaeter   — bis zu einem Datum aus der Liste; danach erscheint der Eintrag von selbst wieder.
+ *
+ * Gleicher Schreibweg wie der Rest des Sekretariats: eine Transaktion, Vorgangs- und Elementzeile über die Speicherschicht
+ * (`schreibeVorgangZeile`/`schreibeElementZeile`), Übergangstabelle (`pruefeVorSchreiben`, Quelle verbindlich), Verlauf
+ * (`sek_ereignisse`, Akteur = Dashboard-Akteur) und Audit. Mandantgrenze hart wie im Lauf (Familienpost nie in eine Akte
+ * des Owners und umgekehrt).
+ *
+ * Lernschleife: Jede Entscheidung steht in `entscheidungen.jsonl` (Element, KI-Vorschlag, Owner-Entscheidung, Grund).
+ * Zuordnung, Neuanlage und „unwichtig“ werden zusätzlich Owner-Korrekturen (`korrekturen.jsonl`): `passendeKorrekturen`
+ * zieht sie bei ähnlicher Post in die Bewertung, und das Regressionsskript macht Fehlerbilder (KI lag daneben) zu Prüffällen.
+ * „Später“ sagt nichts über die Bewertung und lernt deshalb nicht. Gesundheitspost lernt nie (Titel ginge an die KI, C5).
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { query, getClient } from '../../shared/db/index.js';
+import { log as auditLog } from '../../shared/audit/index.js';
+import { schreibeAbbild, schreibeVorgangZeileIn, schreibeElementZeileIn } from './speicher.js';
+import { pruefeVorSchreiben } from './uebergaenge.js';
+import { speichereKorrektur, type Korrektur } from './korrektur.js';
+import { sucheKandidaten, VektorSpeicher, vektorDatei, type Vektorisierer } from './kandidatensuche.js';
+import { istWiedervorlage, postWecktWiedervorlage, faktGrund } from './ruhen.js';
+import { beendeWarten } from './warten.js';
+import { vergibKurz } from './kurz.js';
+import { VORSCHLAEGE, VORSCHLAG_TEXT, type Vorschlag } from './schema.js';
+import { vorgangKennung, type ElementStand, type Vorgang } from './lauf.js';
+import { originalAnsicht } from './original.js';
+
+export class ZuordnenFehler extends Error { constructor(public status: number, public code: string, msg: string) { super(msg); } }
+
+/** Gründe für „unwichtig“ (Auswahl im Dashboard); Freitext ergänzt oder ersetzt sie. */
+export const UNWICHTIG_GRUENDE = ['Werbung/Newsletter', 'nur zur Kenntnis', 'schon erledigt', 'Kopie/doppelt', 'betrifft mich nicht'] as const;
+
+export type Entscheidung =
+  | { art: 'vorgang'; vorgang: string; wecken?: boolean }
+  | { art: 'neu'; titel: string; objekt?: string | null; naechsterSchritt: string; vorschlag?: Vorschlag }
+  | { art: 'unwichtig'; grund: string; text?: string }
+  | { art: 'spaeter'; bis: string };
+
+/** Am Element vermerkt; die Liste blendet „unwichtig“ aus und „später“ bis zum Datum. */
+export interface OwnerEntscheidung {
+  art: Entscheidung['art'];
+  zeit: string;
+  von: string;
+  grund?: string;
+  bis?: string;
+  vorgang?: string;
+}
+
+/** Ist die Entscheidung noch wirksam (rein)? „später“ endet am Datum; „unwichtig“ gilt, bis sie zurückgenommen wird. */
+export function entscheidungAktiv(oe: OwnerEntscheidung | null | undefined, heute: string): boolean {
+  if (!oe) return false;
+  if (oe.art === 'spaeter') return !!oe.bis && oe.bis > heute;
+  return oe.art === 'unwichtig';
+}
+
+/** Kandidatenwert, unter dem ein Treffer als schwach gilt (Probe 17.12.2026: Zufallstreffer liegen bei 0,29–0,32). */
+export const SCHWACH_UNTER = 0.5;
+const OBJEKT = /^(privat|[A-Z0-9]{2,6})$/;
+const DATUM = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Eingabe prüfen und glätten (rein). Wirft ZuordnenFehler 400 mit dem, was fehlt. */
+export function pruefeEingabe(roh: any, heute: string): Entscheidung {
+  const art = String(roh?.art ?? '');
+  if (art === 'vorgang') {
+    const vorgang = String(roh.vorgang ?? '').trim();
+    if (!vorgang) throw new ZuordnenFehler(400, 'VORGANG_FEHLT', 'Vorgang fehlt');
+    return { art, vorgang, wecken: roh.wecken !== false };
+  }
+  if (art === 'neu') {
+    const titel = String(roh.titel ?? '').replace(/\s+/g, ' ').trim().slice(0, 140);
+    const naechsterSchritt = String(roh.naechsterSchritt ?? '').trim().slice(0, 1000);
+    if (titel.length < 3) throw new ZuordnenFehler(400, 'TITEL_FEHLT', 'Titel fehlt');
+    if (naechsterSchritt.length < 3) throw new ZuordnenFehler(400, 'SCHRITT_FEHLT', 'Nächster Schritt fehlt');
+    const o = roh.objekt == null || String(roh.objekt).trim() === '' ? null : String(roh.objekt).trim();
+    const objekt = o && /^privat$/i.test(o) ? 'privat' : o?.toUpperCase() ?? null;
+    if (objekt && !OBJEKT.test(objekt)) throw new ZuordnenFehler(400, 'OBJEKT_UNGUELTIG', `Objekt „${o}“ ist kein Kürzel`);
+    const vorschlag = (VORSCHLAEGE as readonly string[]).includes(roh.vorschlag) ? roh.vorschlag as Vorschlag : undefined;
+    return { art, titel, objekt, naechsterSchritt, vorschlag };
+  }
+  if (art === 'unwichtig') {
+    const grund = String(roh.grund ?? '').trim().slice(0, 80);
+    const text = String(roh.text ?? '').trim().slice(0, 300);
+    if (!grund && text.length < 3) throw new ZuordnenFehler(400, 'GRUND_FEHLT', '„Unwichtig“ braucht einen kurzen Grund');
+    return { art, grund: grund || 'sonstiges', ...(text ? { text } : {}) };
+  }
+  if (art === 'spaeter') {
+    const bis = String(roh.bis ?? '');
+    if (!DATUM.test(bis) || Number.isNaN(Date.parse(bis))) throw new ZuordnenFehler(400, 'DATUM_FEHLT', 'Datum JJJJ-MM-TT fehlt');
+    if (bis <= heute) throw new ZuordnenFehler(400, 'DATUM_VERGANGEN', '„Später“ braucht ein Datum nach heute');
+    return { art, bis };
+  }
+  throw new ZuordnenFehler(400, 'ART_UNBEKANNT', `Art unbekannt: ${art}`);
+}
+
+const istFamilie = (e: Pick<ElementStand, 'quelle'>) => e.quelle === 'gmx';
+const istGesundheit = (e: Partial<ElementStand>) => e.vorfilter === 'Gesundheit' || !!e.gesundheit;
+
+/** Text der Post für die Suche: was das Element ohne Postfachzugriff hergibt. */
+function suchText(e: ElementStand): string {
+  const b = e.bewertung;
+  return [e.wartend?.text?.slice(0, 1500), b?.begruendung, b?.naechsterSchritt, b?.vorgang?.titel, ...(b?.fakten?.nummern ?? [])].filter(Boolean).join('\n');
+}
+
+/** Vorschlag der KI aus der gespeicherten Bewertung (kein neuer Modellaufruf) — für den Dialog „Neuer Vorgang“. */
+export function neuVorschlag(e: ElementStand): { titel: string; objekt: string | null; naechsterSchritt: string; vorschlag: Vorschlag; ausKi: boolean } {
+  const b = e.bewertung;
+  if (b && !istGesundheit(e)) {
+    return { titel: b.vorgang?.titel || e.titel.slice(0, 120), objekt: istFamilie(e) ? null : b.objekt ?? null,
+      naechsterSchritt: b.naechsterSchritt || 'Post sichten und nächsten Schritt festlegen.', vorschlag: b.vorschlag ?? 'f', ausKi: true };
+  }
+  return { titel: e.titel.slice(0, 120), objekt: null, naechsterSchritt: 'Post sichten und nächsten Schritt festlegen.', vorschlag: 'f', ausKi: false };
+}
+
+async function ladeElement(kennung: string): Promise<ElementStand> {
+  const { rows } = await query<{ daten: ElementStand; vorgang: string | null }>(`SELECT daten, vorgang FROM sek_elemente WHERE id = $1`, [kennung]);
+  if (!rows[0]) throw new ZuordnenFehler(404, 'ELEMENT_UNBEKANNT', 'Element unbekannt');
+  return rows[0].daten;
+}
+
+/**
+ * Für den Dialog „Zu Vorgang …“: die drei passendsten Vorgänge aus der Kandidatensuche (mit Treffergrund), dazu der
+ * KI-Vorschlag des Elements und die Vorbelegung für „Neuer Vorgang“. Nur lesend.
+ */
+export async function zuordnungsVorschlag(kennung: string, o: { zustand: string; vektor?: Vektorisierer | null; zeitMs?: number }) {
+  const e = await ladeElement(kennung);
+  const familie = istFamilie(e);
+  const [vr, er] = await Promise.all([
+    query<{ daten: Vorgang }>(`SELECT daten FROM sek_vorgaenge`),
+    query<{ daten: ElementStand }>(`SELECT daten FROM sek_elemente WHERE coalesce(vorgang, '') <> ''`),
+  ]);
+  const vorgaenge = vr.rows.map((r) => r.daten);
+  const elemente: Record<string, ElementStand> = {};
+  for (const r of er.rows) elemente[r.daten.kennung] = r.daten;
+  /* Gesundheitspost: nur Titel und Absender (lokal), nie Inhalt; der Vektordienst ist lokal (Ollama). Sonst wie im Stundenlauf
+     der Originaltext (Mail bzw. Datei) — ohne ihn findet die Suche nur über den Betreff (Probe 17.12.2026: nur „Text ähnlich 0.30“). */
+  let text = istGesundheit(e) ? '' : suchText(e);
+  if (!istGesundheit(e)) {
+    const original = await Promise.race([originalAnsicht(e as any).catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), o.zeitMs ?? 5000))]);
+    if (original?.text) text = `${String(original.text).slice(0, 2000)}\n${text}`;
+  }
+  const kandidaten = await sucheKandidaten({ typ: e.typ, quelle: e.quelle, familie, titel: e.titel, von: e.von,
+    text, nummern: e.bewertung?.fakten?.nummern },
+    vorgaenge as any, elemente as any, { vektor: o.vektor ?? null, speicher: new VektorSpeicher(vektorDatei(o.zustand)), max: 3 }).catch(() => []);
+  const nach = new Map(vorgaenge.map((v) => [v.kennung, v]));
+  const ki = e.bewertung && !istGesundheit(e) ? {
+    relevant: e.bewertung.relevant, begruendung: e.bewertung.begruendung, bestehend: e.bewertung.vorgang?.bestehend ?? null,
+  } : null;
+  return {
+    element: { kennung: e.kennung, typ: e.typ, titel: e.titel, von: e.von, datum: e.datum, familie, grund: e.begruendung ?? '' },
+    ki,
+    kandidaten: kandidaten.slice(0, 3).map((k) => {
+      const v = nach.get(k.kennung)!;
+      /* „schwach“: nur Textähnlichkeit unter 0,5 — der Owner soll dann eher suchen als einen Zufallstreffer nehmen. */
+      return { kennung: v.kennung, kurz: v.kurz ?? null, titel: v.titel, status: v.status, objekt: v.objekt ?? null, gruende: k.gruende, schwach: k.wert < SCHWACH_UNTER };
+    }),
+    neu: neuVorschlag(e),
+    unwichtigGruende: UNWICHTIG_GRUENDE,
+  };
+}
+
+/** Suchfeld „Zu Vorgang …“: alle Vorgänge inkl. ruhend und erledigt (ohne abgelegt), Mandantgrenze wie beim Zuordnen. */
+export async function vorgangSuche(q: string, o: { familie?: boolean } = {}) {
+  const t = String(q ?? '').trim().slice(0, 80);
+  if (t.length < 2) return { treffer: [] };
+  const muster = `%${t.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
+  const { rows } = await query<{ id: string; kurz: string | null; status: string; objekt: string | null; titel: string }>(
+    `SELECT id, kurz, status, objekt, daten->>'titel' AS titel FROM sek_vorgaenge
+      WHERE status <> 'abgelegt' AND (coalesce(mandant, '') = 'familie') = $2
+        AND (id ILIKE $1 OR kurz ILIKE $1 OR daten->>'titel' ILIKE $1 OR coalesce(objekt, '') ILIKE $1)
+      ORDER BY (status IN ('offen','wartet','freigegeben')) DESC, updated_at DESC LIMIT 20`, [muster, !!o.familie]);
+  return { treffer: rows.map((r) => ({ kennung: r.id, kurz: r.kurz, titel: r.titel, status: r.status, objekt: r.objekt })) };
+}
+
+/**
+ * Wecken nach Owner-Grundsatz (rein, getestet): Ein neuer Fakt zum Vorgang weckt — wie im Stundenlauf für relevante Post.
+ * Liefert den Klartext für den Verlauf oder null (nichts geweckt).
+ */
+export function weckeDurchOwner(v: Vorgang, e: Pick<ElementStand, 'kennung' | 'titel' | 'datum'>, zeit: string): string | null {
+  const was = `Ihre Zuordnung „${e.titel.slice(0, 60)}“`;
+  if (istWiedervorlage(v)) { postWecktWiedervorlage(v, { titel: e.titel, datum: zeit }, true, zeit); return 'Wiedervorlage beendet (neuer Fakt)'; }
+  if (v.status === 'ruhend') {
+    v.status = 'offen';
+    if (v.ruhen) { v.geweckt = { zeit, grund: faktGrund(was, zeit, 'ruhen'), bedingung: v.ruhen.bedingung }; delete v.ruhen; }
+    return 'Ruhen beendet (neuer Fakt)';
+  }
+  if (v.status === 'wartet') {
+    beendeWarten(v, `${was} (${e.kennung})`, zeit, false);
+    return 'Warten beendet (neuer Fakt)';
+  }
+  if (v.status === 'erledigt') {
+    v.wiedereroeffnet = { zeit, element: e.kennung, vorherVerweis: v.verweis ?? null };
+    v.status = 'offen';
+    return 'wieder geöffnet (neuer Fakt)';
+  }
+  if (v.status === 'freigegeben') {
+    /* Wie im Stundenlauf (Umbau Stufe 2): Post während eines laufenden cc-Auftrags öffnet nicht, sie wird vermerkt. */
+    const liste = v.waehrendAuftrag ?? [];
+    if (!liste.some((x) => x.element === e.kennung)) liste.push({ zeit, element: e.kennung, titel: e.titel.slice(0, 120) });
+    v.waehrendAuftrag = liste.slice(-20);
+    return 'am laufenden Auftrag vermerkt';
+  }
+  return null;
+}
+
+const entscheidungenDatei = (zustand: string) => path.join(zustand, 'entscheidungen.jsonl');
+
+/** Lernschleife: alle Entscheidungen (auch „später“), eine JSON-Zeile je Entscheidung. */
+export function ladeEntscheidungen(zustand: string): any[] {
+  try { return fs.readFileSync(entscheidungenDatei(zustand), 'utf-8').split('\n').filter(Boolean).map((z) => JSON.parse(z)); } catch { return []; }
+}
+
+/**
+ * Korrektur für die Lernschleife (rein, getestet). `art`: `fehler`, wenn die KI etwas anderes vorgeschlagen hatte
+ * (Fehlerbild → Prüffall im Gate), sonst `bestaetigt`. Null bei „später“ und bei Gesundheitspost.
+ */
+export function korrekturAus(e: ElementStand, ent: Entscheidung, ziel: { kennung: string; titel: string; objekt?: string | null } | null, zeit: string): Korrektur | null {
+  if (ent.art === 'spaeter' || istGesundheit(e)) return null;
+  const b = e.bewertung;
+  const post = `Post „${e.titel.slice(0, 100)}“ von ${e.von || 'unbekannt'}`;
+  let fehler: boolean;
+  let befund: string;
+  if (ent.art === 'unwichtig') {
+    fehler = !!b?.relevant;
+    befund = `${post} ist für den Owner unwichtig (${ent.grund}${ent.text ? `: ${ent.text}` : ''})${b ? ` — KI hatte ${b.relevant ? 'relevant' : 'unwichtig'}` : ''}.`;
+  } else {
+    const kiZiel = b?.vorgang?.bestehend ?? null;
+    fehler = !b || !b.relevant || (ent.art === 'vorgang' ? kiZiel !== ziel!.kennung : kiZiel != null);
+    befund = `${post} gehört ${ent.art === 'neu' ? 'in einen NEUEN Vorgang' : 'zum Vorgang'} ${ziel!.kennung} „${ziel!.titel.slice(0, 80)}“`
+      + `${ziel!.objekt ? ` (Objekt ${ziel!.objekt})` : ''}${b ? ` — KI hatte ${!b.relevant ? 'unwichtig' : kiZiel ? `Vorgang ${kiZiel}` : 'neuen Vorgang'}` : ''}.`;
+  }
+  return { zeit, quelle: 'dashboard nicht-zugeordnet', art: fehler ? 'fehler' : 'bestaetigt', bezug: [e.kennung, ...(ziel ? [ziel.kennung] : [])], befund,
+    element: e.kennung, entscheidung: ent.art === 'unwichtig' ? 'unwichtig' : ent.art === 'neu' ? 'neu' : 'vorgang',
+    ...(ziel ? { sollVorgang: ziel.kennung, sollObjekt: ziel.objekt ?? null } : {}) };
+}
+
+/**
+ * Owner-Entscheidung zu einem Eintrag der Liste „Nicht zugeordnet“ ausführen. Eine Transaktion; Verlauf, Audit, Lernschleife.
+ */
+export async function elementEntscheiden(zustand: string, kennung: string, roh: unknown, actor: string, jetzt = new Date()) {
+  const zeit = jetzt.toISOString();
+  const ent = pruefeEingabe(roh, zeit.slice(0, 10));
+  const c = await getClient();
+  let e: ElementStand;
+  let ziel: Vorgang | null = null;
+  let hinweis: string | null = null;
+  try {
+    await c.query('BEGIN');
+    const { rows: er } = await c.query(`SELECT daten, vorgang FROM sek_elemente WHERE id = $1 FOR UPDATE`, [kennung]);
+    if (!er[0]) throw new ZuordnenFehler(404, 'ELEMENT_UNBEKANNT', 'Element unbekannt');
+    e = er[0].daten as ElementStand;
+    if (er[0].vorgang || e.vorgang) throw new ZuordnenFehler(409, 'SCHON_ZUGEORDNET', `Das Element gehört schon zu ${er[0].vorgang ?? e.vorgang}`);
+    const oe: OwnerEntscheidung = { art: ent.art, zeit, von: actor };
+    const vorherElement = { status: e.status, begruendung: e.begruendung };
+
+    if (ent.art === 'vorgang') {
+      const { rows } = await c.query(
+        `SELECT daten FROM sek_vorgaenge WHERE id = $1 OR kurz = $1 OR daten->'kurzFrueher' ? $1 ORDER BY (id = $1 OR kurz = $1) DESC LIMIT 1 FOR UPDATE`, [ent.vorgang]);
+      if (!rows[0]) throw new ZuordnenFehler(404, 'VORGANG_UNBEKANNT', 'Vorgang unbekannt');
+      ziel = rows[0].daten as Vorgang;
+      if (ziel.status === 'abgelegt') throw new ZuordnenFehler(409, 'VORGANG_ABGELEGT', 'Ein abgelegter Vorgang nimmt keine Post an');
+      /* Mandantgrenze hart (Owner 08.12.2026), wie im Stundenlauf. */
+      if ((ziel.mandant === 'familie') !== istFamilie(e)) throw new ZuordnenFehler(409, 'MANDANTGRENZE', istFamilie(e) ? 'Familienpost gehört nur in einen Familienvorgang' : 'Diese Post gehört nicht in einen Familienvorgang');
+      const vorher = ziel.status;
+      if (!ziel.elemente.includes(e.kennung)) ziel.elemente.push(e.kennung);
+      ziel.aktualisiert = zeit;
+      if (ent.wecken !== false) hinweis = weckeDurchOwner(ziel, e, zeit);
+      const r = await pruefeVorSchreiben(c as any, { kennung: ziel.kennung, von: vorher, nach: ziel.status, akteur: 'owner', quelle: 'nicht-zugeordnet.zuordnen', v: ziel, jetzt: zeit, inTransaktion: true });
+      if (r?.abgewiesen) {
+        await c.query('ROLLBACK');
+        await r.protokolliere({ nachRollback: true });
+        throw new ZuordnenFehler(409, 'UEBERGANG_UNZULAESSIG', `${vorher} → ${ziel.status} ist nicht zulässig: ${r.pruefung.verstoesse.join('; ')}`);
+      }
+      await schreibeVorgangZeileIn(c as any, ziel);
+      await r?.protokolliere();
+      oe.vorgang = ziel.kennung;
+      Object.assign(e, { status: 'vorschlag', vorgang: ziel.kennung, wartend: undefined, begruendung: `Owner-Zuordnung zu ${ziel.kennung} (Dashboard)` });
+      e.kette = { ...e.kette, vorschlag: zeit };
+      await c.query(`INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ($1,'bezug','dashboard',$2,$3,$4::jsonb,$5)`,
+        [ziel.kennung, actor, `Post zugeordnet (Nicht zugeordnet): ${e.titel.slice(0, 120)}${hinweis ? ` — ${hinweis}` : ''}`,
+          JSON.stringify({ eingabe: 'nicht-zugeordnet', aktion: 'zuordnen', element: e.kennung, ...(vorher !== ziel.status ? { von: vorher, nach: ziel.status } : {}) }), zeit]);
+    } else if (ent.art === 'neu') {
+      const { rows: alle } = await c.query(`SELECT kurz, daten->>'titel' AS titel, objekt FROM sek_vorgaenge`);
+      const objekt = istFamilie(e) ? null : ent.objekt && ent.objekt !== 'privat' ? ent.objekt : ent.objekt === 'privat' ? 'privat' : null;
+      const vorschlag: Vorschlag = ent.vorschlag ?? e.bewertung?.vorschlag ?? 'f';
+      ziel = {
+        kennung: vorgangKennung(ent.titel, `${zeit}|${e.kennung}`),
+        kurz: vergibKurz({ titel: ent.titel, objekt }, e.bewertung?.vorgang?.kurz ?? null, alle as any),
+        titel: ent.titel, objekt, status: 'offen', erstellt: zeit, aktualisiert: zeit, frist: null, vorschlag,
+        naechsterSchritt: ent.naechsterSchritt, kurzfassung: null, elemente: [e.kennung],
+        begruendung: `Vom Owner aus nicht zugeordneter Post angelegt (${VORSCHLAG_TEXT[vorschlag]}).`,
+        ...(istFamilie(e) ? { mandant: 'familie' } : {}),
+      } as Vorgang;
+      const r = await pruefeVorSchreiben(c as any, { kennung: ziel.kennung, von: 'neu', nach: 'offen', akteur: 'owner', quelle: 'nicht-zugeordnet.neu', v: ziel, jetzt: zeit, inTransaktion: true });
+      if (r?.abgewiesen) {
+        await c.query('ROLLBACK');
+        await r.protokolliere({ nachRollback: true });
+        throw new ZuordnenFehler(409, 'UEBERGANG_UNZULAESSIG', `Neuanlage nicht zulässig: ${r.pruefung.verstoesse.join('; ')}`);
+      }
+      await schreibeVorgangZeileIn(c as any, ziel);
+      await r?.protokolliere();
+      oe.vorgang = ziel.kennung;
+      Object.assign(e, { status: 'vorschlag', vorgang: ziel.kennung, wartend: undefined, begruendung: `Owner legte Vorgang ${ziel.kennung} an (Dashboard)` });
+      e.kette = { ...e.kette, vorschlag: zeit };
+      await c.query(`INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten, zeit) VALUES ($1,'bezug','dashboard',$2,$3,$4::jsonb,$5)`,
+        [ziel.kennung, actor, `Vorgang aus nicht zugeordneter Post angelegt: ${e.titel.slice(0, 120)}`,
+          JSON.stringify({ eingabe: 'nicht-zugeordnet', aktion: 'neu', element: e.kennung, von: 'neu', nach: 'offen' }), zeit]);
+    } else if (ent.art === 'unwichtig') {
+      oe.grund = `${ent.grund}${ent.text ? `: ${ent.text}` : ''}`;
+      /* Still abgelegt, auffindbar: Element bleibt mit Bewertung, Netz-Treffern und Grund in der Akte. */
+      Object.assign(e, { status: 'abgelegt', wartend: undefined, begruendung: `Owner: unwichtig – ${oe.grund}` });
+      e.kette = { ...e.kette, abgelegt: zeit };
+    } else {
+      oe.bis = ent.bis;
+    }
+    (e as any).ownerEntscheidung = oe;
+    (e as any).ownerVorher = vorherElement;
+    await schreibeElementZeileIn(c as any, e);
+    await c.query('COMMIT');
+  } catch (err) {
+    await c.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally { c.release(); }
+
+  await auditLog({ actor, module: 'sekretariat', action: `element.${ent.art}`, entityType: 'element', entityId: kennung,
+    before: { status: (e as any).ownerVorher?.status ?? null }, after: { status: e.status, vorgang: ziel?.kennung ?? null, ...(ent.art === 'spaeter' ? { bis: ent.bis } : {}) }, source: 'dashboard' });
+  /* Lernschleife: Datei nach dem Festschreiben — ein Fehler hier macht die Entscheidung nicht ungeschehen. */
+  try {
+    fs.mkdirSync(zustand, { recursive: true });
+    const b = e.bewertung;
+    fs.appendFileSync(entscheidungenDatei(zustand), JSON.stringify({ zeit, element: kennung, von: actor, entscheidung: ent,
+      vorgang: ziel?.kennung ?? null, ki: b && !istGesundheit(e) ? { relevant: b.relevant, bestehend: b.vorgang?.bestehend ?? null, titel: b.vorgang?.titel ?? null, objekt: b.objekt ?? null } : null,
+      gesundheit: istGesundheit(e) }) + '\n');
+    const k = korrekturAus(e, ent, ziel ? { kennung: ziel.kennung, titel: ziel.titel, objekt: ziel.objekt ?? null } : null, zeit);
+    if (k) speichereKorrektur(zustand, k);
+  } catch (err: any) { console.error(`[sekretariat] Lernschleife ${kennung}: ${String(err?.message ?? err).slice(0, 120)}`); }
+  await schreibeAbbild(zustand);
+  return { ok: true, art: ent.art, element: kennung, ...(ziel ? { vorgang: ziel.kennung, kurz: ziel.kurz ?? null, status: ziel.status } : {}), ...(hinweis ? { hinweis } : {}) };
+}
+
+/** „Unwichtig“ oder „später“ zurücknehmen: der Eintrag steht wieder in der Liste. Zuordnungen nimmt der Vorgang zurück, nicht dies. */
+export async function entscheidungZuruecknehmen(zustand: string, kennung: string, actor: string, jetzt = new Date()) {
+  const c = await getClient();
+  let e: ElementStand;
+  try {
+    await c.query('BEGIN');
+    const { rows } = await c.query(`SELECT daten FROM sek_elemente WHERE id = $1 FOR UPDATE`, [kennung]);
+    if (!rows[0]) throw new ZuordnenFehler(404, 'ELEMENT_UNBEKANNT', 'Element unbekannt');
+    e = rows[0].daten as ElementStand;
+    const oe = (e as any).ownerEntscheidung as OwnerEntscheidung | undefined;
+    if (!oe || !['unwichtig', 'spaeter'].includes(oe.art)) throw new ZuordnenFehler(409, 'NICHTS_ZURUECKZUNEHMEN', 'Keine Entscheidung „unwichtig“ oder „später“ am Element');
+    const vorher = (e as any).ownerVorher as { status: ElementStand['status']; begruendung: string } | undefined;
+    if (oe.art === 'unwichtig' && vorher) Object.assign(e, { status: vorher.status, begruendung: vorher.begruendung });
+    (e as any).ownerFrueher = [...((e as any).ownerFrueher ?? []), { ...oe, zurueck: jetzt.toISOString(), durch: actor }].slice(-10);
+    delete (e as any).ownerEntscheidung;
+    delete (e as any).ownerVorher;
+    await schreibeElementZeileIn(c as any, e);
+    await c.query('COMMIT');
+  } catch (err) {
+    await c.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally { c.release(); }
+  await auditLog({ actor, module: 'sekretariat', action: 'element.zuruecknehmen', entityType: 'element', entityId: kennung, after: { status: e.status }, source: 'dashboard' });
+  fs.appendFileSync(entscheidungenDatei(zustand), JSON.stringify({ zeit: jetzt.toISOString(), element: kennung, von: actor, entscheidung: { art: 'zurueck' } }) + '\n');
+  await schreibeAbbild(zustand);
+  return { ok: true, element: kennung, status: e.status };
+}
+
+/** Auffindbar: Owner-Entscheidungen „unwichtig“/„später“ der letzten `tage` Tage, jüngste zuerst. */
+export async function entschiedeneListe(tage = 30, jetzt = new Date()) {
+  const seit = new Date(jetzt.getTime() - tage * 86_400_000).toISOString();
+  const { rows } = await query<{ id: string; titel: string; von: string; datum: string; oe: OwnerEntscheidung; typ: string }>(
+    `SELECT id, daten->>'titel' AS titel, daten->>'von' AS von, daten->>'datum' AS datum, daten->>'typ' AS typ, daten->'ownerEntscheidung' AS oe
+       FROM sek_elemente WHERE daten->'ownerEntscheidung'->>'art' IN ('unwichtig','spaeter') AND daten->'ownerEntscheidung'->>'zeit' >= $1
+      ORDER BY daten->'ownerEntscheidung'->>'zeit' DESC LIMIT 200`, [seit]);
+  return { eintraege: rows.map((r) => ({ element: r.id, typ: r.typ, titel: r.titel, wo: r.von, zeit: r.datum, art: r.oe.art, grund: r.oe.grund ?? null, bis: r.oe.bis ?? null, entschieden: r.oe.zeit })) };
+}
