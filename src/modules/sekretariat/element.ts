@@ -47,6 +47,8 @@ export function vorfilter(e: Element, regeln: Regelwerk, dok: DokRegeln): string
   if (e.typ === 'mail') {
     const grund = kopfAusschluss({
       absender: e.von, absenderName: e.vonName ?? '', betreff: e.titel, ordner: e.ordner ?? '', kopf: e.kopf ?? {},
+      /* Anhang und Text zählen für das Rechnungsmerkmal (Owner-Freigabe 17.12.2026 13:04). */
+      text: e.text, anhaenge: e.anhaenge,
     }, regeln);
     /* Nur Offensichtliches. Bewerbung, Werbeordner und Vereinspost sind
        Ermessensfragen — die bewertet jetzt die KI (Owner 27.10.2026:

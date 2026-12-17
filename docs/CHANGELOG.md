@@ -4,6 +4,12 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 17.12.2026 — Rechnungen nie als Newsletter aussortieren
+
+- Owner-Freigabe 13:04 „Freigegeben, bauen – Rechnungen nie als Newsletter aussortieren“ (Befund der Kontrolle „nicht zugeordnet“: Apple- und OTTO-Payments-Rechnungen als „Newsletter“).
+- Ursache: Absenderregel `NEWSLETTER_ABSENDER` (`email.`/`mail.`-Unterdomain) und List-Unsubscribe-Kopf schlugen vor jedem Rechnungsmerkmal zu.
+- Neu `belegMerkmal` in `mail-register/relevanz.ts` (Betreff, Absender, Anhang, Text) vor Newsletter/Werbung in `kopfAusschluss`; `element.ts` gibt Text und Anhänge mit; `mail-lauf.ts` liest den Text auch bei Newsletter-Kopf. Test `sekretariat/__tests__/rechnung-kein-newsletter.test.ts`.
+
 ## 17.12.2026 — Erkennung reparieren (Gesendet, p7m, Scans, Werbung), Pflichtangaben, „nicht zugeordnet“
 
 - Owner 09:57–10:05 („wir müssen bei der erkennungsquote bei 99,999% liegen“), Freigabe 10:06 „Freigegeben, bauen – Erkennung reparieren (Gesendet, p7m, Scans, Werbung) und Pflichtangaben in der Übersicht“.

@@ -300,9 +300,11 @@ export async function mailLauf(o: MailLaufOptionen): Promise<MailLaufErgebnis> {
       if (o.sekretariat.bekannt(kennung) || elemente.some((x) => x.kennung === kennung)) continue;
       const k = g.mail.kopf;
       const grund = kopfAusschluss({ absender: g.mail.absender, absenderName: g.mail.absenderName,
-        betreff: g.mail.betreff, ordner: g.ordner, kopf: k }, regeln);
+        betreff: g.mail.betreff, ordner: g.ordner, kopf: k, anhaenge: anhaenge.get(mid) }, regeln);
       let text = '';
-      if (!grund || !OFFENSICHTLICH.has(grund)) {
+      /* Newsletter-Kopf: Text trotzdem lesen — steht darin eine Rechnungsnummer, geht die Mail zur Bewertung
+         (Owner-Freigabe 17.12.2026 13:04 „Rechnungen nie als Newsletter aussortieren“; Vorfilter im Sekretariat). */
+      if (!grund || !OFFENSICHTLICH.has(grund) || grund === 'Newsletter') {
         try { text = (await zugang.text(g.mail.id)).slice(0, 3000); } catch { textFehlerS++; continue; }
       }
       const thread = `${k['references'] ?? ''} ${k['in-reply-to'] ?? ''}`.match(/<[^<>\s]+>/g) ?? [];

@@ -235,6 +235,8 @@ export interface BewertungsEingang {
   kopf: Record<string, string>;
   /** Mailtext, gekuerzt. Fehlt er, wird nur der Kopf bewertet. */
   text?: string;
+  /** Anhangnamen, wenn bekannt — für das Rechnungsmerkmal (17.12.2026). */
+  anhaenge?: string[];
 }
 
 export interface Bewertung {
@@ -273,6 +275,9 @@ export function kopfAusschluss(m: BewertungsEingang, r: Regelwerk): string | nul
   if (re(a.socialAbsender).test(adresse) || re(a.socialOrdner).test(m.ordner)) return 'Social';
   if (re(a.bewerbung).test(m.betreff)) return 'Bewerbung';
   if (re(a.vereinAbsender).test(adresse) || re(a.vereinBetreff).test(m.betreff)) return 'Verein/Social';
+  /* Rechnungen nie als Newsletter/Werbung (Owner-Freigabe 17.12.2026 13:04): Apple- und OTTO-Payments-Rechnungen
+     kommen von email.-/mail.-Unterdomains mit List-Unsubscribe und fielen sonst hier heraus. */
+  if (belegMerkmal(m)) return null;
   if (m.kopf['list-unsubscribe'] || /^(bulk|list|junk)$/i.test((m.kopf['precedence'] ?? '').trim())) {
     return 'Newsletter';
   }
@@ -280,6 +285,32 @@ export function kopfAusschluss(m: BewertungsEingang, r: Regelwerk): string | nul
     return 'Newsletter';
   }
   if (re(a.werbungOrdner).test(m.ordner) || re(a.werbungBetreff).test(m.betreff)) return 'Werbung';
+  return null;
+}
+
+/*
+ * Rechnungs-, Zahlungs- und Vertragsmerkmal (Owner-Freigabe 17.12.2026 13:04: „Rechnungen nie als Newsletter
+ * aussortieren“). Ganze Wörter: „Rechnungswesen“ (DATEV-Newsletter) ist kein Merkmal. Im Mailtext zählen nur
+ * Angaben, die in einer Rechnung stehen — „Kauf auf Rechnung“ steht in jeder Shop-Fußzeile.
+ */
+const W = '(?![a-zäöüß])';
+const BELEG_BETREFF = new RegExp(`(?<![a-zäöüß])(rechnung(en|skopie|skorrektur|snummer|snr|sbetrag|sdatum)?|e-rechnung|x-?rechnung|invoice|receipt|quittung|beleg|`
+  + `zahlungsinformation(en)?|zahlungsbest(ä|ae)tigung|zahlungseingang|zahlungserinnerung|zahlungsaufforderung|mahnung|gutschrift|`
+  + `kontoauszug|[a-zäöü]*abrechnung|lastschrift(ankündigung|ankuendigung)?|abbuchung|`
+  + `vertrag|vertragsbest(ä|ae)tigung|vertragsunterlagen|vertrags(ä|ae)nderung|k(ü|ue)ndigungsbest(ä|ae)tigung|widerrufsbest(ä|ae)tigung)${W}`, 'i');
+/** Lokalteil oder Domain eines Rechnungsversenders (noreply@mail.otto-payments.de, billing@…, emea_invoicing@…, rechnung@…). */
+const BELEG_ABSENDER = /^([a-z0-9]+[._-])?(rechnung(en)?|invoic(e|es|ing)|billing|receipts?|payments?|zahlung(en)?|buchhaltung|accounting)[@.+_-]|@([a-z0-9-]+\.)*[a-z0-9-]*(payments?|billing|invoic(e|ing)|rechnung)[a-z0-9-]*\./i;
+const BELEG_ANHANG = /(rechnung|invoice|receipt|quittung|beleg|gutschrift|abrechnung|vertrag|zugferd|xrechnung)[^/\\]*\.(pdf|xml)$/i;
+const BELEG_TEXT = /\b(rechnungs-?(nummer|nr\.?|betrag|datum)|rechnung\s+(nr\.?|nummer)|invoice\s+(number|no\.?|#)|zahlungsbetrag|rechnungsempf(ä|ae)nger|vertragsnummer|ihre rechnung (vom|zu|f(ü|ue)r|nr))/i;
+/* Getarnte Werbung („Ihre Rechnung: Sparen Sie 20 %“): ein Rabattversprechen im Betreff hebt das Betreff-Merkmal auf. */
+const WERBE_BETREFF = /\b(sparen sie|jetzt sparen|\d+\s?%|rabatt|gutschein|angebot)/i;
+
+/** Hat die Mail ein Rechnungs-, Zahlungs- oder Vertragsmerkmal in Betreff, Absender, Anhang oder Text? */
+export function belegMerkmal(m: Pick<BewertungsEingang, 'absender' | 'betreff' | 'text' | 'anhaenge'>): string | null {
+  if (BELEG_BETREFF.test(m.betreff) && !WERBE_BETREFF.test(m.betreff)) return 'Betreff';
+  if (BELEG_ABSENDER.test(m.absender.toLowerCase().trim())) return 'Absender';
+  if ((m.anhaenge ?? []).some((n) => BELEG_ANHANG.test(n))) return 'Anhang';
+  if (m.text && BELEG_TEXT.test(m.text.slice(0, 3000))) return 'Text';
   return null;
 }
 
