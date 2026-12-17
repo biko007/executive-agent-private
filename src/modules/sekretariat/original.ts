@@ -27,6 +27,7 @@ import { textAusKoerper } from '../mail-eingang/index.js';
 import { textTeil, imapOrdnerUebergehen } from '../mail-register/lesend.js';
 import { dropboxVollzugang } from '../../adapters/dropbox-zugang.js';
 import type { ElementStand } from './lauf.js';
+import { istSmime, entpackeSmime, type Entpackt } from './smime.js';
 
 const GRAPH = 'https://graph.microsoft.com/v1.0';
 /** Größte Datei, die durchgereicht wird (Dashboard-Proxy, Telefon). */
@@ -275,10 +276,19 @@ export async function originalAnsicht(elementId: string | ElementStand): Promise
     const u = `${GRAPH}/users/${encodeURIComponent(postfach)}/messages/${encodeURIComponent(id)}`;
     const m = await graphJson(`${u}?$select=subject,from,toRecipients,ccRecipients,receivedDateTime,body`, 'outlook.body-content-type="text"');
     const a = await graphJson(`${u}/attachments?$select=id,name,contentType,size,isInline`);
-    const anhaenge = (a?.value ?? []).filter((x: any) => !x.isInline && x['@odata.type'] === '#microsoft.graph.fileAttachment')
+    const liste = (a?.value ?? []).filter((x: any) => !x.isInline && x['@odata.type'] === '#microsoft.graph.fileAttachment');
+    const anhaenge: Anhang[] = liste
       .map((x: any, i: number) => ({ nr: i + 1, name: String(x.name ?? `anhang-${i + 1}`), typ: String(x.contentType ?? typVon(String(x.name ?? ''))), groesse: Number(x.size ?? 0) }));
+    /* S/MIME (Owner 17.12.2026, SWT 0001-ARV-2026-21568): Die Teile im Container erscheinen als weitere Anhänge
+       (Nummern hinter den echten), der Text im Container ersetzt einen leeren Mailtext. */
+    let text = String(m?.body?.content ?? '').trim();
+    const innen = await smimeInhalt(u, liste);
+    if (innen) {
+      innenAnhaenge(innen).forEach((t, i) => anhaenge.push({ nr: liste.length + i + 1, name: t.name, typ: t.typ, groesse: t.inhalt.length }));
+      if (text.replace(/\s+/g, ' ').length < 40 || /smime|signiert|signed/i.test(text)) text = `${text}\n${innen.text}`.trim();
+    }
     return { ...basis, art: 'mail', von: m?.from?.emailAddress?.address ?? e.von, an: [adressen(m?.toRecipients), adressen(m?.ccRecipients)].filter(Boolean).join(' · cc ')
-      , datum: m?.receivedDateTime ?? e.datum, titel: m?.subject ?? e.titel, text: String(m?.body?.content ?? '').trim().slice(0, 60_000), anhaenge };
+      , datum: m?.receivedDateTime ?? e.datum, titel: m?.subject ?? e.titel, text: text.slice(0, 60_000), anhaenge };
   }
   if (e.quelle === 'yahoo' || e.quelle === 'gmail' || e.quelle === 'gmx') {
     return mitImap(e.quelle, async (c) => {
@@ -300,6 +310,19 @@ export async function originalAnsicht(elementId: string | ElementStand): Promise
   throw new OriginalFehler(400, 'QUELLE_UNBEKANNT', `Quelle ${e.quelle} ohne Mailzugriff`);
 }
 
+/** Inhalt eines S/MIME-Containers der Mail (Graph-URL der Nachricht) oder null, wenn keiner da ist / er sich nicht öffnen lässt. */
+async function smimeInhalt(nachrichtUrl: string, liste: any[]): Promise<Entpackt | null> {
+  const c = liste.find((x: any) => istSmime(String(x.name ?? ''), String(x.contentType ?? '')));
+  if (!c || Number(c.size ?? 0) > DATEI_GRENZE) return null;
+  try {
+    const roh = await graphBytes(`${nachrichtUrl}/attachments/${encodeURIComponent(c.id)}/$value`);
+    const r = entpackeSmime(roh);
+    return r.teile.length || r.text ? r : null;
+  } catch { return null; }
+}
+/** Echte Anhänge im Container (ohne eingebettete Bilder des Mailtexts). */
+const innenAnhaenge = (r: Entpackt) => r.teile.filter((t) => !t.eingebettet);
+
 /** Datei (Dokument) oder Anhang Nr. `anhang` (ab 1) einer Mail. */
 export async function originalDatei(elementId: string | ElementStand, anhang?: number): Promise<OriginalDatei> {
   const e = typeof elementId === 'string' ? await element(elementId) : elementId;
@@ -312,6 +335,11 @@ export async function originalDatei(elementId: string | ElementStand, anhang?: n
     const a = await graphJson(`${u}?$select=id,name,contentType,size,isInline`);
     const liste = (a?.value ?? []).filter((x: any) => !x.isInline && x['@odata.type'] === '#microsoft.graph.fileAttachment');
     const x = liste[anhang - 1];
+    if (!x && anhang > liste.length) {
+      const innen = await smimeInhalt(u.replace(/\/attachments$/, ''), liste);
+      const t = innen ? innenAnhaenge(innen)[anhang - liste.length - 1] : undefined;
+      if (t) return { name: t.name, typ: t.typ, inhalt: t.inhalt };
+    }
     if (!x) throw new OriginalFehler(404, 'ANHANG_UNBEKANNT', 'Anhang nicht gefunden');
     if (Number(x.size ?? 0) > DATEI_GRENZE) throw new OriginalFehler(413, 'ZU_GROSS', 'Anhang größer als 25 MB');
     const inhalt = await graphBytes(`${u}/${encodeURIComponent(x.id)}/$value`);
@@ -368,7 +396,9 @@ export function pdfText(pdf: Buffer | Uint8Array, seiten = 6): string {
  * und Lieferant standen nur im PDF. Nur lesend aus der Quelle; ein nicht lesbarer Anhang wird benannt,
  * damit die Bewertung weiß, dass etwas fehlt.
  */
-export async function pdfAnhaengeText(e: ElementStand, o: { maxDateien?: number; seiten?: number } = {}): Promise<string> {
+export async function pdfAnhaengeText(e: ElementStand, o: { maxDateien?: number; seiten?: number;
+  /** Abschrift für PDFs ohne Textebene (Owner 17.12.2026), z. B. belegdaten.ts `bildAbschrift`. */
+  bildText?: (pdf: Buffer) => Promise<string> } = {}): Promise<string> {
   if (e.typ !== 'mail') return '';
   const a = await originalAnsicht(e);
   const pdfs = a.anhaenge.filter((x) => /\.pdf$/i.test(x.name) || /pdf/i.test(x.typ)).slice(0, o.maxDateien ?? 5);
@@ -376,7 +406,11 @@ export async function pdfAnhaengeText(e: ElementStand, o: { maxDateien?: number;
   for (const x of pdfs) {
     try {
       const d = await originalDatei(e, x.nr);
-      const t = pdfText(d.inhalt, o.seiten ?? 6).replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
+      let t = pdfText(d.inhalt, o.seiten ?? 6).replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
+      if (t.length < 40 && o.bildText) {
+        const b = (await o.bildText(Buffer.from(d.inhalt)).catch(() => '')).trim();
+        if (b) t = `(Bildabschrift, PDF ohne Textebene)\n${b}`;
+      }
       teile.push(`--- Anhang ${x.name} ---\n${t || '(PDF ohne Textebene — Scan, nicht lesbar)'}`);
     } catch (err: any) {
       teile.push(`--- Anhang ${x.name} ---\n(nicht lesbar: ${String(err?.message ?? err).slice(0, 80)})`);

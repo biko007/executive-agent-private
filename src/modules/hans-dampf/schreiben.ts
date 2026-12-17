@@ -21,7 +21,7 @@ import crypto from 'node:crypto';
 import { query } from '../../shared/db/index.js';
 import { graphGet, graphPost } from '../../shared/m365/index.js';
 import { log as auditLog } from '../../shared/audit/index.js';
-import { aktenEreignis, aktenVorschau, aktenFreigeben, aktenUmgebung, EREIGNIS_ARTEN } from '../sekretariat/index.js';
+import { aktenEreignis, aktenVorschau, aktenFreigeben, aktenUmgebung, EREIGNIS_ARTEN, vermerkeEntwurf } from '../sekretariat/index.js';
 import { hansDampfPostfach } from '../absender/index.js';
 import { legeEntwurfAn } from '../absender/entwurf.js';
 import { vermerkeEigeneAblage, ablageHash } from '../doc-register/eigene-ablage.js';
@@ -105,10 +105,17 @@ export async function mailEntwurf(p: P) {
   const e = await legeEntwurfAn({ absender, an: liste(p.an), cc: liste(p.cc), betreff: String(p.betreff ?? ''), text: String(p.text ?? ''), antwortAuf: p.antwort_auf || undefined },
     { hansDampf: hansDampfPostfach(), post: (url, body) => graphPost(t, c, s, url, body) });
   /* Nachweis: der Entwurf liegt im Postfach und ist ein Entwurf. */
-  const nach = await graphGet(t, c, s, `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(e.ziel.postfach)}/messages/${encodeURIComponent(e.id)}?$select=id,isDraft,subject,toRecipients`).catch(() => null);
+  const nach = await graphGet(t, c, s, `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(e.ziel.postfach)}/messages/${encodeURIComponent(e.id)}?$select=id,isDraft,subject,toRecipients,internetMessageId`).catch(() => null);
+  /* Entwurfsregister (Owner 17.12.2026, Krusche-Widerruf): Damit der Versand sicher zum Vorgang findet, auch ohne Mailverlauf. */
+  const vg = p.kurz ? await vorgangKennung(String(p.kurz)) : null;
+  try {
+    vermerkeEntwurf(path.join(HOME, '.openclaw', 'workspace', 'artifacts', 'personal', 'sekretariat'), {
+      zeit: new Date().toISOString(), postfach: e.ziel.postfach, betreff: String(nach?.subject ?? p.betreff ?? ''), an: liste(p.an),
+      mailId: nach?.internetMessageId ?? null, vorgang: vg?.id ?? null });
+  } catch { /* Register ist Hilfe, kein Muss — der Entwurf liegt trotzdem */ }
   await auditLog({ actor: AKTEUR, module: 'hans-dampf', action: 'mail.entwurf', entityType: 'mail', entityId: e.id.slice(-16), after: { postfach: e.ziel.postfach, absender: e.ziel.kennzeichnung, betreff: p.betreff }, source: 'telegram' });
   if (!nach?.isDraft) return teilstand('Entwurf angelegt, aber nicht als Entwurf nachlesbar', { postfach: e.ziel.postfach });
-  return { ergebnis: 'ok', entwurf: true, gesendet: false, postfach: e.ziel.postfach, absender: e.zeile, betreff: nach.subject,
+  return { ergebnis: 'ok', entwurf: true, gesendet: false, postfach: e.ziel.postfach, absender: e.zeile, betreff: nach.subject, vorgang: vg?.kurz ?? (p.kurz ? `"${p.kurz}" nicht gefunden – Versand wird über Betreff/Nummer erkannt` : 'keiner angegeben'),
     an: (nach.toRecipients ?? []).map((x: any) => x?.emailAddress?.address), hinweis: 'Nur Entwurf. Senden macht Herr Bickel im Postfach.' };
 }
 

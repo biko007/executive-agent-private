@@ -4,6 +4,14 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 17.12.2026 — Erkennung reparieren (Gesendet, p7m, Scans, Werbung), Pflichtangaben, „nicht zugeordnet“
+
+- Owner 09:57–10:05 („wir müssen bei der erkennungsquote bei 99,999% liegen“), Freigabe 10:06 „Freigegeben, bauen – Erkennung reparieren (Gesendet, p7m, Scans, Werbung) und Pflichtangaben in der Übersicht“.
+- Krusche v-1ed21855: Widerruf (neue Mail, eigener Betreff) passte auf keinen der drei Wege und wurde im Merker als „geprüft“ abgelegt → nie wieder versucht. Neu: Entwurfsregister, Kennung+Domain, Widerruf → wartet auf Erstattung, Merker nur für zugeordnete Mails, `gesendet-offen.json`.
+- SWT v-b77ee7ba: Rechnung im S/MIME-Container (`smime.p7m`), Scan in Scans ohne Textebene → falscher Vorgang. Neu `smime.ts`, `bildAbschrift` in Dokumenterkennung und Mailanhängen.
+- ZZ5 v-772abaee: Newsletter (Vorfilter Spam) weckte über „stand“ ⊂ „Instandhaltungsleitung“, Betreff stand in der Kurzfassung. Neu: aussortierte Post weckt nicht, Wortanfang, Anlass ohne Betreff.
+- Übersicht: „Es fehlt: …“ auf Karte/Detail; Liste „nicht zugeordnet“ (API, Dashboard, Morgenbriefing, Stundenlauf-Zählung).
+
 ## 17.12.2026 — Wartegrund in der Übersicht, „Wartet…“ mit Datumsvorschlag
 
 - Owner-Befund 17.12.2026 08:17 („Hier in der Übersicht sehe ich eigentlich nicht, was das Problem ist.“), Freigabe 08:18 „Freigegeben, bauen – Wartegrund sichtbar und Wartet-Datum vorschlagen“. Beispiel v-f111c419 Porsche Connect 911 Turbo.

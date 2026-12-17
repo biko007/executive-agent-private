@@ -658,7 +658,7 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
     /* Neue Post weckt einen ruhenden Vorgang (Owner-Entscheidung 5, 03.12.2026); die Bedingung ist damit erledigt (ruhen.ts). */
     else if (v.status === 'ruhend') {
       v.status = 'offen';
-      if (v.ruhen) { v.geweckt = { zeit, grund: `Neue Post: ${e.titel.slice(0, 100)}`, bedingung: v.ruhen.bedingung }; delete v.ruhen; }
+      if (v.ruhen) { v.geweckt = { zeit, grund: `Neue Post von ${e.von || 'unbekannt'} (${e.kennung})`, bedingung: v.ruhen.bedingung }; delete v.ruhen; }
     }
     /* Neue relevante Post öffnet auch einen erledigten Vorgang wieder (Owner 03.12.2026, z. B.
        Kündigungsbestätigung) — sonst läge sie still im erledigten Vorgang. Kenntnisnahmen landen
@@ -675,7 +675,7 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
        Vorgang NICHT mehr (bis 14.12.2026: Punkt 1 vom 10.12. → offen). Sie steht als neue Tatsache am Auftrag
        (`waehrendAuftrag`); der Report kommt an und setzt „Ergebnis prüfen“, der Ablauf ohne Report folgt in Stufe 4. */
     /* „wartet“ mit Termin (Owner 11.12.2026): Post zum Vorgang ist das erwartete Ereignis oder ändert die Lage → Ergebnis prüfen. */
-    if (v.status === 'wartet' && v.warten && b.relevant && !eigen) beendeWarten(v, `Neue Post: ${e.titel.slice(0, 100)}`, zeit, false);
+    if (v.status === 'wartet' && v.warten && b.relevant && !eigen) beendeWarten(v, `Neue Post von ${e.von || 'unbekannt'} (${e.kennung})`, zeit, false);
     if (v.status === 'freigegeben' && b.relevant && !eigen) {
       const liste = v.waehrendAuftrag ?? [];
       if (!liste.some((x) => x.element === e.kennung)) liste.push({ zeit, element: e.kennung, titel: e.titel.slice(0, 120) });

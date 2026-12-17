@@ -40,7 +40,7 @@ import { kostenUsd, type KiClient } from './ki.js';
 import { maskiere } from '../mail-register/relevanz.js';
 import type { ElementStand, Vorgang } from './lauf.js';
 import { vermerkeEigeneAblage, quickXorHash } from '../doc-register/eigene-ablage.js';
-import { pdfLesen, rechenpruefung, TEXT_MIN, type Belegdaten, type BildLeser, type Lesart } from './belegdaten.js';
+import { pdfLesen, rechenpruefung, bildAbschrift, TEXT_MIN, type Belegdaten, type BildLeser, type Lesart } from './belegdaten.js';
 
 /** Obergrenze je Rechnung (Owner-Plan 07.12.2026); darüber bleibt es eine Frage an den Owner. */
 export const AUTO_GRENZE = 10_000;
@@ -320,15 +320,17 @@ export function objektAusAdresse(text: string, objekte: Array<{ code: string; st
 }
 
 /** Volltext eines Belegs: PDF-Text, bei Mail Mailtext plus alle PDF-Anhänge. Nur lesend aus der Quelle. */
-export const belegText: TextLesen = async (e) => {
+export const belegText: TextLesen = async (e) => belegTextMit(e);
+/** Wie belegText; mit Bildabschrift für Anhänge ohne Textebene (Owner 17.12.2026, SWT im S/MIME-Container). */
+export async function belegTextMit(e: ElementStand, bildText?: (pdf: Buffer) => Promise<string>): Promise<string> {
   if (e.typ === 'mail') {
     const a = await originalAnsicht(e.kennung);
     // Alle PDF-Anhänge (Owner 07.12.2026); mehrere Rechnungen darin lehnt die KI ab.
-    return `${a.text ?? ''}\n\n${await pdfAnhaengeText(e)}`;
+    return `${a.text ?? ''}\n\n${await pdfAnhaengeText(e, { bildText })}`;
   }
   const d = await originalDatei(e.kennung);
   return /\.pdf$/i.test(d.name) ? pdfText(d.inhalt) : '';
-};
+}
 
 /**
  * Erstes Lesen eines Belegs mit Herkunft (Owner 13.12.2026, `belegdaten.ts`): PDF → ZUGFeRD, Text, sonst Bildabschrift;
@@ -355,7 +357,7 @@ export async function belegLesen(e: ElementStand, bildLeser?: BildLeser, ablage?
 
 async function belegLesenFrisch(e: ElementStand, bildLeser?: BildLeser): Promise<Belegdaten> {
   if (e.typ === 'mail') {
-    const text = await belegText(e);
+    const text = await belegTextMit(e, bildLeser ? bildAbschrift(bildLeser) : undefined);
     return { lesart: text.replace(/\s+/g, ' ').trim().length >= TEXT_MIN ? 'text' : 'leer', text, eingebettet: null, kostenUsd: 0 };
   }
   const d = await originalDatei(e.kennung);

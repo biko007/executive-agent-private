@@ -69,8 +69,8 @@ export interface DokLaufOptionen {
   jetzt?: Date;
   /** `<groesse>.<endung>` aller Dateien in SharePoint/OneDrive — erkennt Kopien in Dropbox/Austausch. */
   kopieMerkmale?: Set<string>;
-  /** Text der ersten PDF-Seite; Vorgabe: pdftotext. */
-  ersteSeite?: (pdf: Buffer) => string;
+  /** Text der ersten PDF-Seite; Vorgabe: pdftotext. Darf asynchron sein (Bildabschrift für PDFs ohne Textebene, 17.12.2026). */
+  ersteSeite?: (pdf: Buffer) => string | Promise<string>;
   dropbox?: DropboxAdapter | null;
   log?: (m: string) => void;
   warn?: (m: string) => void;
@@ -226,7 +226,7 @@ export async function dokLauf(o: DokLaufOptionen): Promise<DokLaufErgebnis> {
         && !!o.kopieMerkmale?.has(`${d.groesse}.${endung(d.name)}`);
       let text: string | undefined;
       if (!dokAusschluss(d, o.dokRegeln, kopie) && brauchtText(d, o.dokRegeln) && d.groesse <= MAX_TEXT_BYTES) {
-        try { text = ersteSeite(await q.inhalt(d)); } catch (e: any) {
+        try { text = await ersteSeite(await q.inhalt(d)); } catch (e: any) {
           const versuche = ((d as any).versuche ?? 0) + 1;
           if (versuche < MAX_VERSUCHE) { nachholen.push({ ...d, versuche }); continue; }
           warn(`doc-register ${q.name}: erste Seite nicht lesbar, nur Name bewertet: ${d.pfad}`);

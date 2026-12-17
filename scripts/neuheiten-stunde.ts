@@ -58,9 +58,10 @@ import {
 } from '../src/modules/sekretariat/index.js';
 import { fristAbgleich, type GesendeteMail } from '../src/modules/sekretariat/fristabgleich.js';
 import { eigeneAntworten } from '../src/modules/sekretariat/gesendet.js';
+import { nichtZugeordnet, nichtZugeordnetZeile } from '../src/modules/sekretariat/nicht-zugeordnet.js';
 import { zahlungsabgleich, buchungenNachziehen } from '../src/modules/sekretariat/zahlungsabgleich.js';
 import { schlussAbgleich } from '../src/modules/sekretariat/schlussregel.js';
-import { anthropicBildLeser } from '../src/modules/sekretariat/belegdaten.js';
+import { anthropicBildLeser, bildAbschrift } from '../src/modules/sekretariat/belegdaten.js';
 import { bankOrdnerLauf } from '../src/modules/banking/quellen.js';
 import { paypalAbgleich } from '../src/modules/banking/paypal-abgleich.js';
 import { berichtsDateien } from '../src/modules/sekretariat/eigene-artefakte.js';
@@ -727,13 +728,21 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
     vb.quellen.push(...g.quellen);
     log(`vorbriefing: Gesendet seit ${seit.slice(0, 16)} — ${gesendetNeu.length} neu`);
   }
+  /* Bildabschrift für PDFs ohne Textebene (Owner 17.12.2026): nur im KI-Modus, mit Ablage je Dateiinhalt und Deckel. */
+  const bildText = !nachlaufModus && sekEinstellungen().modus === 'ki' && env('ANTHROPIC_API_KEY') ? bildAbschrift(anthropicBildLeser(env('ANTHROPIC_API_KEY'))) : null;
   let dok: DokLaufErgebnis | null = null;
   try {
     const { quellen, kopien, fehler: qf } = await dokQuellen();
     hinweise.push(...qf);
     dok = await dokLauf({ zustand: DOK_ZUSTAND, regeln, dokRegeln, quellen, probe: nachlaufModus, nachlauf: nachlaufModus,
       alleSeitStart: nachlaufModus, jetzt, kopieMerkmale: kopien, dropbox: app?.adapter ?? null, log, warn,
-      ersteSeite: (b) => pdfErsteSeite(b, 2) });
+      ersteSeite: async (b) => {
+        const t = pdfErsteSeite(b, 2);
+        /* Bild-PDF (Scan, „Print To PDF“): Abschrift statt leerem Text (Owner 17.12.2026, SWT-Rechnung in Scans nicht erkannt). */
+        if (t.replace(/\s+/g, ' ').trim().length >= 40 || !bildText) return t;
+        const b2 = await bildText(b).catch(() => '');
+        return b2 ? `(Bildabschrift)\n${b2}` : t;
+      } });
     hinweise.push(...dok.fehler, ...dok.hinweise);
   } catch (e: any) { hinweise.push(`Dokumententeil Abbruch: ${String(e?.message ?? e).slice(0, 200)}`); }
   vb?.quellen.push(dok ? { name: 'Dokumente (SharePoint, OneDrive, Dropbox)', ok: true }
@@ -760,7 +769,7 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
       zustand: SEK_ZUSTAND, regeln, dokRegeln, ki: anthropicClient(env('ANTHROPIC_API_KEY')), kontext: ohneVorgaenge,
       deckelProStunde: nachlaufModus ? null : einst.deckelProStunde, jetzt, log,
       // PDF-Anhänge vor der Bewertung lesen (Owner 07.12.2026: „das geht nie ohne“).
-      anhangLesen: (e) => pdfAnhaengeText(e as any),
+      anhangLesen: (e) => pdfAnhaengeText(e as any, { bildText: bildText ?? undefined }),
       /* Eigene Ablagen (Owner 10.12.2026) sind keine neue Post. */
       eigeneAblagen: ladeEigeneAblagen(DOK_ZUSTAND),
       /* Punkt 5 (Owner 10.12.2026): Dateinamen aus cc-Reports = eigene Artefakte. */
@@ -794,6 +803,21 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
               WHERE e.art = 'ergebnis' AND s.status = 'pruefen' AND coalesce(e.daten->>'betreff', '') <> ''`)).rows });
         log(`sekretariat-gesendet: ${ea.geprueft} neue eigene Mail(s) geprüft, ${ea.zugeordnet.length} zugeordnet`);
       } catch (e: any) { warn(`neuheiten: eigene Antworten nicht zuordenbar: ${String(e?.message ?? e).slice(0, 200)}`); }
+    }
+
+    /* Kontrolle gegen stilles Durchrutschen (Owner 17.12.2026): Zählung je Lauf; jeder Eintrag, der seit dem letzten Lauf
+       neu ist, steht als Warnung im Log (die sichtbare Meldung ist die Briefingzeile und die Dashboard-Liste). */
+    if (!probe && !nachlaufModus) {
+      try {
+        const nz = await nichtZugeordnet(SEK_ZUSTAND, { jetzt });
+        const merker = path.join(SEK_ZUSTAND, 'nicht-zugeordnet-gesehen.json');
+        let gesehen: string[] = [];
+        try { gesehen = JSON.parse(fs.readFileSync(merker, 'utf-8')); } catch { /* erster Lauf */ }
+        const neu = nz.filter((x) => !gesehen.includes(x.element));
+        fs.writeFileSync(merker, JSON.stringify(nz.map((x) => x.element)));
+        log(`sekretariat-kontrolle: ${nichtZugeordnetZeile(nz) || '0 nicht zugeordnet'}${neu.length ? `, ${neu.length} neu` : ''}`);
+        for (const x of neu) warn(`neuheiten: nicht zugeordnet (${x.art}) ${x.element} ${x.zeit.slice(0, 16)}: ${x.grund.slice(0, 100)}`);
+      } catch (e: any) { warn(`neuheiten: Kontrolle nicht zugeordnet nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }
     }
 
     /* Fristen-Abgleich (Owner-Auftrag 30.10.2026): offene Fristen mit Mail-Bezug

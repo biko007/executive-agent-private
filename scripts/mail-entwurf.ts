@@ -3,7 +3,7 @@
  * (Owner-Freigabe 28.11.2026, 22:45, Probephase).
  *
  *   bun run scripts/mail-entwurf.ts --absender A|B --an x@y.de [--an …] [--cc …]
- *       --betreff "…" --text-datei pfad.txt [--antwort-auf <graph-id>] [--probe]
+ *       --betreff "…" --text-datei pfad.txt [--antwort-auf <graph-id>] [--vorgang v-…] [--probe]
  *
  * B legt den Entwurf im Postfach HANS_DAMPF_POSTFACH an (Signatur B, Owner in
  * BCC). Fehlt die Variable, landet er im Owner-Postfach mit der Kennzeichnung
@@ -13,7 +13,10 @@
 import fs from 'node:fs';
 import { graphPost } from '../src/shared/m365/index.js';
 import { hansDampfPostfach } from '../src/modules/absender/index.js';
+import os from 'node:os';
+import path from 'node:path';
 import { legeEntwurfAn } from '../src/modules/absender/entwurf.js';
+import { vermerkeEntwurf } from '../src/modules/sekretariat/index.js';
 
 const argv = process.argv.slice(2);
 const alle = (k: string) => argv.flatMap((a, i) => (a === k && argv[i + 1] ? [argv[i + 1]] : []));
@@ -34,6 +37,12 @@ try {
     absender, an: alle('--an'), cc: alle('--cc'), betreff: eins('--betreff'),
     text: fs.readFileSync(textDatei, 'utf-8'), antwortAuf: eins('--antwort-auf') || undefined,
   }, { hansDampf: hansDampfPostfach(), post, probe });
+  /* Entwurfsregister (Owner 17.12.2026): mit --vorgang v-… erkennt das Sekretariat den späteren Versand sicher. */
+  const vorgang = eins('--vorgang');
+  if (!probe && vorgang) {
+    vermerkeEntwurf(path.join(os.homedir(), '.openclaw', 'workspace', 'artifacts', 'personal', 'sekretariat'), {
+      zeit: new Date().toISOString(), postfach: r.ziel.postfach, betreff: String(r.nachricht.subject ?? ''), an: alle('--an'), mailId: null, vorgang });
+  }
   console.log(JSON.stringify({ zeile: r.zeile, kennzeichnung: r.ziel.kennzeichnung, postfach: r.ziel.postfach,
     bcc: r.ziel.bcc, id: r.id || null, probe, betreff: r.nachricht.subject }));
 } catch (e: any) {

@@ -34,3 +34,5 @@ export { zuordnungsFragen, vorgaengeSeitVorlauf, SAMMEL_STUNDEN, VORBRIEFING_DEC
 export { ereignis as aktenEreignis, vorschau as aktenVorschau, freigeben as aktenFreigeben, standardUmgebung as aktenUmgebung, AkteFehler, EREIGNIS_ARTEN } from './akte.js';
 export { hansDampfText, HANS_DAMPF_MAX_ZEICHEN } from './hans-dampf.js';
 export { wartegruende, wartegrundVon, type Wartegrund } from './wartegrund.js';
+/* Entwurfsregister und nicht zugeordnete gesendete Mails (Owner 17.12.2026, Erkennung reparieren). */
+export { vermerkeEntwurf, ladeEntwurfRegister, ladeOffeneEigene, type RegistrierterEntwurf, type OffeneEigeneMail } from './gesendet.js';

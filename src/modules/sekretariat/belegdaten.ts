@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { fetchWithTimeout } from '../../shared/utils/index.js';
 import { SEK_MODELL, kostenUsd } from './ki.js';
 
@@ -122,6 +123,33 @@ export function anthropicBildLeser(apiKey: string, model = SEK_MODELL): BildLese
       text: String((d?.content ?? []).find((b: any) => b?.type === 'text')?.text ?? ''),
       kostenUsd: kostenUsd(Number(u.input_tokens ?? 0), Number(u.output_tokens ?? 0), 0, 0),
     };
+  };
+}
+
+/** Ablage der Bildabschriften (je PDF-Inhalt einmal; Schlüssel = SHA-256 der Datei). */
+export const ABSCHRIFT_ABLAGE = path.join(os.homedir(), '.openclaw', 'workspace', 'artifacts', 'personal', 'sekretariat', 'bildabschrift');
+/** Höchstens so viele neue Abschriften je Prozess (Stundenlauf) — Kostendeckel; Rest im nächsten Lauf. */
+export const ABSCHRIFT_DECKEL = 25;
+
+/**
+ * Text eines PDFs ohne Textebene über die Bildabschrift, mit Ablage je Dateiinhalt (Owner 17.12.2026: Bild-PDFs —
+ * „Print To PDF“, Scans — wurden bei der Erkennung nicht gelesen; SWT 0001-ARV-2026-21568 landete deshalb im falschen
+ * Vorgang). Gleiche Datei = gleicher Hash = keine zweite Abschrift, auch wenn sie als Scan und als Mailanhang kommt.
+ */
+let abschriftenNeu = 0;   // je Prozess, über alle Aufrufer (Stundenlauf = ein Prozess)
+export function bildAbschrift(bildLeser: BildLeser, ablage = ABSCHRIFT_ABLAGE, deckel = ABSCHRIFT_DECKEL): (pdf: Buffer) => Promise<string> {
+  return async (pdf) => {
+    const hash = createHash('sha256').update(pdf).digest('hex');
+    const datei = path.join(ablage, `${hash}.txt`);
+    try { return fs.readFileSync(datei, 'utf-8'); } catch { /* noch nicht abgeschrieben */ }
+    if (abschriftenNeu >= deckel) return '';
+    const bilder = seitenAlsBild(pdf, 3);
+    if (!bilder.length) return '';
+    abschriftenNeu++;
+    const r = await bildLeser(bilder);
+    fs.mkdirSync(ablage, { recursive: true });
+    fs.writeFileSync(datei, r.text);
+    return r.text;
   };
 }
 

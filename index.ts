@@ -43,6 +43,7 @@ import { privatausgaben, privatZeile } from "./src/modules/sekretariat/privataus
 import { vorwarnungenHeute, vorwarnungZeilen, vermerkeGemeldet, ABBILD as SEK_ABBILD } from "./src/modules/sekretariat/fristinfo.js";
 import { wartetZeile } from "./src/modules/sekretariat/warten.js";
 import { bewegungenOhneVorgang } from "./src/modules/sekretariat/bewegungen.js";
+import { nichtZugeordnet, nichtZugeordnetZeile } from "./src/modules/sekretariat/nicht-zugeordnet.js";
 import { standardUmgebung } from "./src/modules/sekretariat/akte.js";
 import { registerSnowHttpRoutes, offeneBriefingZeile as snowBriefingZeile, markiereImMorgenbriefing as snowImMorgenbriefing } from "./src/modules/snow/index.js";
 import { registerReiseteilnehmerHttpRoutes } from "./src/modules/reiseteilnehmer/index.js";
@@ -2422,8 +2423,13 @@ export default function (api: any) {
     const wartetText = wochentagBerlin(now) !== 1 ? null : (() => {
       try { return wartetZeile(JSON.parse(fs.readFileSync(SEK_ABBILD, 'utf-8')).vorgaenge ?? [], kurzTag); } catch { return null; }
     })();
+    /* Nichts rutscht still durch (Owner 17.12.2026): Dateien, Rechnungs-/Vertragsmails und gesendete Owner-Mails ohne
+       Vorgang, letzte 7 Tage — nur wenn es welche gibt, mit Link. Fehler → ohne Zeile. */
+    const nichtZugeordnetText = await nichtZugeordnet(standardUmgebung().zustand, { jetzt: now })
+      .then((l) => (l.length ? `❓ ${nichtZugeordnetZeile(l)} → https://app.bikobickel.de/dashboard/?tab=sekretariat&ansicht=nicht-zugeordnet` : null))
+      .catch(() => null);
     const kurzZeilen = morgenKurzZeilen({
-      vorwarnung: [...(wartetText ? [wartetText] : []), ...vorwarnungZeilen(vorwarnungListe, 'https://app.bikobickel.de/dashboard/?tab=sekretariat&ansicht=fuer-sie')],
+      vorwarnung: [...(wartetText ? [wartetText] : []), ...(nichtZugeordnetText ? [nichtZugeordnetText] : []), ...vorwarnungZeilen(vorwarnungListe, 'https://app.bikobickel.de/dashboard/?tab=sekretariat&ansicht=fuer-sie')],
       datumKurz: datumKurzTag(kurzTag),
       zustellung: eintrag ? zustellText(eintrag) : undefined,
       // Zone wie im Kopf (Reiseplan), nicht die GPS-Zone — sonst wechselt „MEZ −8/−9" (Nachtrag 3)

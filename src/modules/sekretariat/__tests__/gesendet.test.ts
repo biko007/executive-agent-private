@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { verarbeite, ladeSpeicher, type Element, type KiClient, type Bewertung } from '../index.js';
-import { eigeneAntworten } from '../gesendet.js';
+import { eigeneAntworten, kennungenAus, ladeOffeneEigene, vermerkeEntwurf } from '../gesendet.js';
 import { STANDARD_REGELN } from '../../mail-register/relevanz.js';
 import { STANDARD_DOK_REGELN } from '../../doc-register/relevanz.js';
 
@@ -210,5 +210,62 @@ describe('Eigene Antworten → Vorgang', () => {
     expect(v.status).toBe('offen');
     expect(v.eigeneAntwort).toBeUndefined();
     expect(v.naechsterSchritt).toBe('Rechnung folgt');
+  });
+
+  /* Owner 17.12.2026 (Krusche): „Beim Vorgang krusche habe ich heute um 8:56 den von dir vorbereiteten widerruf gesendet. das wurde
+     auch nicht erkannt.“ Neue Mail ohne Verlauf, Betreff „Widerruf Bestellung #122677524“, eingegangen waren „Rechnung (#122677524)“. */
+  const krusche = async () => {
+    const z = tmp();
+    await verarbeite([eingang({ kennung: 'm-kru00001', titel: 'Rechnung (#122677524)', von: 'info@krusche-outdoor.de', messageId: '<kru-1@x>', threadIds: [],
+      text: 'Ihre Rechnung' })], deps(z, ki([bew({ vorgang: { bestehend: null, titel: 'Privat Krusche Bestellung' }, vorschlag: 'a', naechsterSchritt: 'Beleg ablegen' })])));
+    return z;
+  };
+  const widerruf = (t: Record<string, unknown> = {}) => ({ postfach: OWNER, id: 'g-w', mailId: '<widerruf-1@bikolino.com>', betreff: 'Widerruf Bestellung #122677524',
+    an: ['info@krusche-outdoor.de'], zeit: '2026-12-17T07:56:00Z', konversation: 'conv-w', ...t });
+
+  test('Krusche: Bestellnummer im Betreff + Empfänger-Domain = Absender des Vorgangs → zugeordnet, wartet auf Erstattung (21 Tage)', async () => {
+    const z = await krusche();
+    const r = await eigeneAntworten({ zustand: z, postfaecher: [OWNER], jetzt: new Date('2026-12-17T09:07:00Z'),
+      holeGesendet: async () => [widerruf()], holeGespraech: async () => ['<widerruf-1@bikolino.com>'], entwurfRegister: () => [] });
+    expect(r.zugeordnet).toHaveLength(1);
+    const v = ladeSpeicher(z).vorgaenge[0];
+    expect(v.status).toBe('wartet');
+    expect(v.wartetAuf).toContain('Erstattung');
+    expect(v.wartetAuf).toContain('Widerruf vom 17.12.2026');
+    expect(v.warten).toMatchObject({ termin: '2027-01-07', worte: ['krusche'], quelle: 'owner' });
+    expect(ladeOffeneEigene(z)).toHaveLength(0);
+  });
+
+  test('Nummer passt, Domain nicht (oder umgekehrt): nichts — und die Mail steht als „nicht zugeordnet“ und wird wieder versucht', async () => {
+    const z = await krusche();
+    const d = { zustand: z, postfaecher: [OWNER], jetzt: new Date('2026-12-17T09:07:00Z'), entwurfRegister: () => [] as any[],
+      holeGesendet: async () => [widerruf({ an: ['service@paypal.de'] }), widerruf({ mailId: '<w2@bikolino.com>', betreff: 'Widerruf Bestellung #999999999' })],
+      holeGespraech: async () => [] };
+    expect((await eigeneAntworten(d)).zugeordnet).toHaveLength(0);
+    expect(ladeOffeneEigene(z).map((x) => x.betreff).sort()).toEqual(['Widerruf Bestellung #122677524', 'Widerruf Bestellung #999999999']);
+    // nicht im Merker: der nächste Lauf prüft beide erneut (z. B. wenn der Vorgang erst später entsteht)
+    const zweiter = await eigeneAntworten(d);
+    expect(zweiter.geprueft).toBe(2);
+    // nach 72 h gilt die Mail als geprüft, bleibt aber in der Liste sichtbar
+    expect((await eigeneAntworten({ ...d, jetzt: new Date('2026-12-21T09:00:00Z') })).geprueft).toBe(2);
+    expect((await eigeneAntworten({ ...d, jetzt: new Date('2026-12-21T10:00:00Z') })).geprueft).toBe(0);
+    expect(ladeOffeneEigene(z)).toHaveLength(2);
+  });
+
+  test('Entwurfsregister: von Hans Dampf angelegter Entwurf mit Vorgang wird beim Versand sicher zugeordnet (Betreff + Empfänger)', async () => {
+    const z = await krusche();
+    const kennung = ladeSpeicher(z).vorgaenge[0].kennung;
+    vermerkeEntwurf(z, { zeit: '2026-12-17T07:27:46Z', postfach: OWNER, betreff: 'Rückfrage zur Lieferung', an: ['kontakt@anderer-shop.de'], mailId: null, vorgang: kennung });
+    const r = await eigeneAntworten({ zustand: z, postfaecher: [OWNER], jetzt: new Date('2026-12-17T09:07:00Z'),
+      holeGesendet: async () => [widerruf({ betreff: 'Rückfrage zur Lieferung', an: ['kontakt@anderer-shop.de'] })], holeGespraech: async () => [] });
+    expect(r.zugeordnet).toHaveLength(1);
+    expect(r.zugeordnet[0]).toMatchObject({ vorgang: kennung });
+  });
+
+  test('Kennungen aus dem Betreff: Bestell-/Rechnungsnummern ja, Datumsangaben und kurze Zahlen nein', () => {
+    expect(kennungenAus('Widerruf Bestellung #122677524')).toEqual(['122677524']);
+    expect(kennungenAus('Frage zu Rechnung 0001-ARV-2026-21568')).toEqual(['0001ARV202621568']);
+    expect(kennungenAus('Termin am 17.12.2026 um 10 Uhr, Zimmer 12345')).toEqual([]);
+    expect(kennungenAus('Stand 20261217')).toEqual([]);
   });
 });

@@ -19,7 +19,7 @@
 import { geschaeftsfakten } from './fakten.js';
 import { ladeObjektTraeger } from './sperren.js';
 import { wartegruende, type Wartegrund } from './wartegrund.js';
-import { pruefePflichtdaten, bestaetigungPasst, type Pflichtfeld, type PflichtElement } from './pflichtdaten.js';
+import { pruefePflichtdaten, bestaetigungPasst, fehltKurz, type Pflichtfeld, type PflichtElement } from './pflichtdaten.js';
 import { ruhenBedingung, RuhenFehler, wiedervorlageRuhen, faktGrund, istBegruendung, BEGRUENDUNG_MIN, type RuhenBedingung } from './ruhen.js';
 import { wartenBedingung, WartenFehler, setzeWarten, type WartenBedingung } from './warten.js';
 import { pruefeVorSchreiben, erlaubteOwnerAktionen, PROTOKOLL_AKTEUR } from './uebergaenge.js';
@@ -172,6 +172,8 @@ export interface ListenZeile {
   /** Offener Vorgang, dem nur noch etwas Externes fehlt (Bankumsatz, Lastschrift, Kartenbelastung) — sichtbar schon in
       der Übersicht, mit Vorschlag für „Wartet…“ (wartegrund.ts, Owner-Freigabe 17.12.2026). */
   wartegrund: Wartegrund | null;
+  /** Fehlende Pflichtangaben (Betrag, Bankumsatz/Gegenkonto, Beleg) — „Es fehlt: …“ oben auf Karte und Detail (Owner 17.12.2026). */
+  fehlt: string[];
   /** ruhend: bis wann und warum (Wiedervorlage oder Bedingung) */
   ruhen: { bis: string; art: 'wiedervorlage' | 'bedingung'; bedingung: string } | null;
   /** Stufe 2: welche Statusknöpfe die Übergangstabelle dem Owner hier erlaubt (Dashboard zeigt nur diese). */
@@ -248,6 +250,17 @@ export async function liste(f: ListenFilter = {}, jetzt = new Date()) {
   }
   const heute = jetzt.getTime();
   const grund = await wartegruende(rows.map((r) => r.daten), jetzt.toISOString().slice(0, 10));
+  /* Pflichtangaben je offenem Vorgang: eine Abfrage für alle Elemente (nur Typ und gelesene Beträge). */
+  const offeneIds = rows.filter((r) => ['offen', 'freigegeben'].includes(r.daten.status)).map((r) => r.daten.kennung);
+  const { rows: pfl } = offeneIds.length ? await query<{ vorgang: string; typ: string | null; betraege: any }>(
+    `SELECT vorgang, daten->>'typ' AS typ, daten->'bewertung'->'fakten'->'betraege' AS betraege FROM sek_elemente WHERE vorgang = ANY($1::text[])`, [offeneIds])
+    .catch(() => ({ rows: [] as any[] })) : { rows: [] as any[] };
+  const elementeVon = new Map<string, PflichtElement[]>();
+  for (const r of pfl) {
+    const l = elementeVon.get(r.vorgang) ?? [];
+    l.push({ typ: r.typ ?? undefined, bewertung: { fakten: { betraege: Array.isArray(r.betraege) ? r.betraege : [] } } });
+    elementeVon.set(r.vorgang, l);
+  }
   const alle: ListenZeile[] = rows.map(({ daten: v, schritt }) => ({
     kennung: v.kennung, kurz: v.kurz ?? null, titel: v.titel, objekt: v.objekt ?? null, mandant: v.mandant ?? null,
     status: v.status, vorschlag: v.vorschlag, vorschlagText: VORSCHLAG_TEXT[v.vorschlag] ?? v.vorschlag,
@@ -257,6 +270,7 @@ export async function liste(f: ListenFilter = {}, jetzt = new Date()) {
     ansicht: ansichtVon(v.status, v.vorschlag, schritt?.status ?? null, !!v.warten),
     warten: v.status === 'wartet' && v.warten ? { worauf: v.warten.worauf, termin: v.warten.termin } : null,
     wartegrund: grund.get(v.kennung) ?? null,
+    fehlt: fehltKurz(v as any, elementeVon.get(v.kennung) ?? []),
     ruhen: v.status === 'ruhend' && v.ruhen ? { bis: v.ruhen.wiedervorlage, art: v.ruhen.art === 'wiedervorlage' ? 'wiedervorlage' : 'bedingung', bedingung: v.ruhen.bedingung } : null,
     aktionen: erlaubteOwnerAktionen(v.status),
     anzeige: anzeigeVon(v.status, schritt ?? null, !!v.warten),
@@ -366,6 +380,7 @@ export async function detail(schluessel: string) {
     anzeige: anzeigeVon(v.status, [...sch.rows].reverse().find((x: any) => ['offen', 'uebergeben', 'pruefen'].includes(x.status)) ?? null, !!v.warten),
     /* Owner 17.12.2026: worauf der Vorgang wartet, mit Vorschlag für „Wartet…“ (wartegrund.ts). */
     wartegrund: (await wartegruende([v], new Date().toISOString().slice(0, 10))).get(v.kennung) ?? null,
+    fehlt: fehltKurz(v as any, el.rows.map((r: any) => r.daten as PflichtElement)),
     /* Owner 11.12.2026: wo steht die Frist, wann wird erinnert, was passiert danach (fristinfo.ts). */
     fristInfo: vorgangFristInfo(v as any, new Date().toISOString().slice(0, 10)),
     /* Stufe 6 (d): Geschäftsfakten mit Beleg-Quelle je Feld (fakten.ts). */

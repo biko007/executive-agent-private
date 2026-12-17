@@ -119,12 +119,39 @@ export function betreffKern(b: string): string {
 const OFFENE_STATUS = new Set(['offen', 'wartet', 'freigegeben']);
 
 /**
+ * Kennungen aus einem Betreff (Owner 17.12.2026, Krusche: Widerruf „Widerruf Bestellung #122677524“ als neue Mail
+ * ohne Verlauf, Betreff anders als jede eingegangene Mail). Bestell-, Rechnungs-, Kunden- und Vorgangsnummern:
+ * mindestens 6 Zeichen mit mindestens 5 Ziffern, ohne reine Datumsangaben. Normalform wie nummern.ts.
+ */
+export function kennungenAus(text: string): string[] {
+  const raus = new Set<string>();
+  for (const m of String(text ?? '').matchAll(/[A-Za-z0-9][A-Za-z0-9\-/.]{4,}[A-Za-z0-9]/g)) {
+    const n = m[0].toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const ziffern = (n.match(/\d/g) ?? []).length;
+    if (n.length < 6 || ziffern < 5) continue;
+    if (/^\d{8}$/.test(n) && /^(19|20)\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$/.test(n)) continue;   // 20261217
+    if (/^\d{1,2}\d{1,2}(19|20)\d{2}$/.test(n) && n.length <= 8) continue;                               // 17122026
+    raus.add(n);
+  }
+  return [...raus];
+}
+const normKennung = (t: string) => String(t ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+/** Ein von Hans Dampf oder cc angelegter Entwurf (Register `sekretariat/entwuerfe-register.jsonl`, seit 17.12.2026). */
+export interface RegistrierterEntwurf { zeit: string; postfach: string; betreff: string; an: string[]; mailId?: string | null; vorgang?: string | null }
+
+/** Widerruf/Rücksendung (Owner 17.12.2026): Nach dem Versand wartet der Vorgang auf die Erstattung, nicht auf „eine Antwort“. */
+export const WIDERRUF = /\b(widerruf\w*|widerrufe\w*|rücktritt|ruecktritt|retoure\w*|rücksendung\w*|ruecksendung\w*)\b/i;
+/** Erstattung nach Widerruf: 14 Tage gesetzliche Frist (§ 357 BGB) plus Rücksendeweg und Buchungstage. */
+export const WIDERRUF_TAGE = 21;
+
+/**
  * Reine Zuordnung im Speicherstand; ändert `s` und liefert, was geschah.
  * Zweiter Weg (Owner 08.12.2026, Ontrack): Yahoo entfernt beim Senden eines Entwurfs In-Reply-To —
  * dann zählt der EXAKTE Betreff eines offenen cc-Entwurfs desselben Vorgangs (kein Ähnlichkeitsraten),
  * und die Mail muss an die Gegenseite gehen.
  */
-export function ordneEigeneZu(s: Stand, mails: EigeneMail[], zeit: string, entwuerfe: OffenerEntwurf[] = []): Zuordnung[] {
+export function ordneEigeneZu(s: Stand, mails: EigeneMail[], zeit: string, entwuerfe: OffenerEntwurf[] = [], register: RegistrierterEntwurf[] = []): Zuordnung[] {
   const vorgangPerId = new Map<string, string>();
   for (const e of Object.values(s.elemente) as ElementStand[]) {
     if (!e?.vorgang) continue;
@@ -140,6 +167,15 @@ export function ordneEigeneZu(s: Stand, mails: EigeneMail[], zeit: string, entwu
     if (vorhanden && (vorhanden.vorgang || vorhanden.richtung)) continue;
     if (TERMINANTWORT.test(m.betreff)) continue;
     let treffer = [m.mailId, ...m.gespraech].map(norm).map((id) => vorgangPerId.get(id)).find(Boolean);
+    /* Entwurfsregister (Owner 17.12.2026): Ein von Hans Dampf/cc angelegter Entwurf mit Vorgang wird beim Versand über
+       Message-ID oder exakten Betreff + gemeinsamen Empfänger sicher zugeordnet — ohne KI, ohne Ähnlichkeit. */
+    if (!treffer) {
+      const an = new Set(m.an.map((a) => a.toLowerCase()));
+      const r = register.filter((x) => x.vorgang && ((x.mailId && norm(x.mailId) === norm(m.mailId))
+        || (betreffNorm(x.betreff) === betreffNorm(m.betreff) && x.an.some((a) => an.has(a.toLowerCase())))));
+      const vs = [...new Set(r.map((x) => x.vorgang as string))];
+      if (vs.length === 1 && s.vorgaenge.some((x) => x.kennung === vs[0])) treffer = vs[0];
+    }
     if (!treffer) {
       const kandidaten = [...new Set(entwuerfe.filter((e) => betreffNorm(e.betreff) === betreffNorm(m.betreff)).map((e) => e.vorgang))];
       const kv = kandidaten.length === 1 ? s.vorgaenge.find((x) => x.kennung === kandidaten[0]) : undefined;
@@ -162,6 +198,24 @@ export function ordneEigeneZu(s: Stand, mails: EigeneMail[], zeit: string, entwu
           if (!an.has(String(e.von ?? '').toLowerCase()) || betreffKern(e.titel) !== kern) continue;
           const kv = s.vorgaenge.find((x) => x.kennung === e.vorgang);
           if (kv && OFFENE_STATUS.has(kv.status)) kandidaten.add(kv.kennung);
+        }
+      }
+      if (kandidaten.size === 1) treffer = [...kandidaten][0];
+    }
+    /* Vierter Weg (Owner 17.12.2026, Krusche): Eine Kennung aus dem Betreff (Bestell-/Rechnungs-/Kundennummer) steht in
+       genau einem offenen Vorgang (Kurzbezeichnung oder Titel eines Elements) UND ein Empfänger gehört zur Firmen-Domain
+       eines Absenders eingegangener Post dieses Vorgangs. Beide Bedingungen, genau ein Vorgang — sonst nichts. */
+    if (!treffer && !WEITERLEITUNG.test(m.betreff)) {
+      const nummern = kennungenAus(m.betreff);
+      const domains = new Set(m.an.map(domain).filter((d) => d && !OHNE_DOMAIN.test(d)));
+      const kandidaten = new Set<string>();
+      if (nummern.length && domains.size) {
+        for (const kv of s.vorgaenge) {
+          if (!OFFENE_STATUS.has(kv.status)) continue;
+          const els = kv.elemente.map((k) => s.elemente[k] as ElementStand | undefined).filter((e): e is ElementStand => !!e);
+          const text = normKennung([kv.kurz ?? '', ...els.map((e) => e.titel ?? '')].join(' '));
+          if (!nummern.some((n) => text.includes(n))) continue;
+          if (els.some((e) => e.typ === 'mail' && e.richtung !== 'gesendet' && domains.has(domain(String(e.von ?? ''))))) kandidaten.add(kv.kennung);
         }
       }
       if (kandidaten.size === 1) treffer = [...kandidaten][0];
@@ -197,14 +251,26 @@ export function ordneEigeneZu(s: Stand, mails: EigeneMail[], zeit: string, entwu
       /* Unterschriebenes Dokument anbei (Owner 14.12.2026, N24-Stromliefervertrag): Gewartet wird nicht auf
          „eine Antwort“, sondern auf die Bestätigung bzw. Gegenzeichnung — das steht dann auch so im Vorgang. */
       const pdf = (m.anhaenge ?? []).find((a) => /\.pdf$/i.test(a));
-      if (pdf && UNTERSCHRIEBEN.test(`${m.betreff}\n${m.text ?? ''}`)) {
-        const was = /vertrag|vereinbarung|auftrag/i.test(`${m.betreff} ${m.text ?? ''} ${pdf}`) ? 'Vertrags' : 'Dokuments';
+      const widerruf = WIDERRUF.test(m.betreff);
+      if (widerruf) {
+        /* Gegenüber als Suchwort für den Zahlungsabgleich: Firmenteil der Empfänger-Domain („krusche-outdoor.de“ → „krusche“). */
+        const firma = m.an.map(domain).filter((d) => d && !OHNE_DOMAIN.test(d)).map((d) => d.split('.')[0].split('-')[0]).find((w) => w.length >= 4);
+        const betrag = Math.abs(Number((v as any).zahlung?.betrag ?? NaN));
+        const hoehe = Number.isFinite(betrag) && betrag > 0 ? `bis ${betrag.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} € ` : '';
+        v.wartetAuf = `Erstattung ${hoehe}nach Ihrem Widerruf vom ${tag} (${m.an.join(', ') || 'Gegenseite'})`;
+        v.naechsterSchritt = `Sie haben am ${tag} widerrufen (${m.postfach}: „${m.betreff}“). Ware zurücksenden, falls noch nicht geschehen; Erstattung abwarten und danach gegenbuchen.`;
+        const termin = antwortTermin(m.zeit, null, zeit) > tagPlus(m.zeit, WIDERRUF_TAGE) ? antwortTermin(m.zeit, null, zeit) : tagPlus(m.zeit, WIDERRUF_TAGE);
+        v.warten = { worauf: v.wartetAuf, termin, seit: m.zeit, betrag: null, worte: firma ? [firma] : [], quelle: 'owner' };
+      }
+      const pdf2 = widerruf ? undefined : pdf;
+      if (widerruf) { /* oben gesetzt */ } else if (pdf2 && UNTERSCHRIEBEN.test(`${m.betreff}\n${m.text ?? ''}`)) {
+        const was = /vertrag|vereinbarung|auftrag/i.test(`${m.betreff} ${m.text ?? ''} ${pdf2}`) ? 'Vertrags' : 'Dokuments';
         v.wartetAuf = `Bestätigung des unterschriebenen ${was} durch ${m.an.join(', ') || 'die Gegenseite'}`;
-        v.naechsterSchritt = `Sie haben am ${tag} den unterschriebenen ${was === 'Vertrags' ? 'Vertrag' : 'Dokument'} gesendet (${m.postfach}: „${m.betreff}“, Anhang „${pdf}“). Bestätigung bzw. Gegenzeichnung abwarten, danach ablegen und die Daten übernehmen.`;
+        v.naechsterSchritt = `Sie haben am ${tag} den unterschriebenen ${was === 'Vertrags' ? 'Vertrag' : 'Dokument'} gesendet (${m.postfach}: „${m.betreff}“, Anhang „${pdf2}“). Bestätigung bzw. Gegenzeichnung abwarten, danach ablegen und die Daten übernehmen.`;
       } else {
         v.naechsterSchritt = `Sie haben am ${tag} selbst geantwortet (${m.postfach}: „${m.betreff}“). Warten auf Antwort.`;
       }
-      v.warten = { worauf: v.wartetAuf, termin: antwortTermin(m.zeit, v.frist, zeit), seit: m.zeit, betrag: null, worte: [], quelle: 'owner' };
+      if (!widerruf) v.warten = { worauf: v.wartetAuf, termin: antwortTermin(m.zeit, v.frist, zeit), seit: m.zeit, betrag: null, worte: [], quelle: 'owner' };
     }
     v.aktualisiert = zeit;
     raus.push({ vorgang: v.kennung, element: kennung, wartet, zeit: m.zeit, an: m.an, postfach: m.postfach, ...(nachgezogen.length ? { nachgezogen } : {}) });
@@ -241,6 +307,8 @@ function holeAnhangDokumente(s: Stand, v: Vorgang, m: EigeneMail): Nachzug[] {
   return raus;
 }
 
+const tagPlus = (iso: string, n: number) => new Date(Date.parse(iso.slice(0, 10) + 'T12:00:00Z') + n * 86400_000).toISOString().slice(0, 10);
+
 /** Termin für „wartet auf Antwort“: künftige Frist, sonst eigene Mail + 14 Tage; frühestens morgen. */
 export function antwortTermin(mailZeit: string, frist: string | null | undefined, jetzt: string): string {
   const tag = (iso: string, plus: number) => new Date(Date.parse(iso.slice(0, 10) + 'T12:00:00Z') + plus * 86400_000).toISOString().slice(0, 10);
@@ -260,6 +328,8 @@ export interface EigeneAntwortenDeps {
   holeGespraech: (postfach: string, konversation: string) => Promise<string[]>;
   /** Offene cc-Entwürfe (Schritt `pruefen`) für die Zuordnung über den exakten Betreff. */
   offeneEntwuerfe?: () => Promise<OffenerEntwurf[]>;
+  /** Register der von Hans Dampf/cc angelegten Entwürfe (Vorgabe: `entwuerfe-register.jsonl` im Zustand). */
+  entwurfRegister?: () => RegistrierterEntwurf[];
   /** Nur bei Datenbank-Speicher: Freigaben erlöschen lassen, Verlauf schreiben. */
   query?: (sql: string, p?: unknown[]) => Promise<{ rows: any[] }>;
   jetzt?: Date;
@@ -268,6 +338,43 @@ export interface EigeneAntwortenDeps {
 }
 
 const GEPRUEFT_MAX = 5000;
+/** Nicht zugeordnete gesendete Mails werden so lange jede Stunde erneut versucht. */
+const RETRY_MS = 72 * 3_600_000;
+const OFFEN_TAGE = 30;
+
+export interface OffeneEigeneMail { element: string; postfach: string; betreff: string; an: string[]; zeit: string; mailId: string }
+
+/** Liste der gesendeten Owner-Mails ohne Vorgang (sichtbar als „nicht zugeordnet“). */
+export function ladeOffeneEigene(zustand: string): OffeneEigeneMail[] {
+  try { return JSON.parse(fs.readFileSync(path.join(zustand, 'gesendet-offen.json'), 'utf-8')); } catch { return []; }
+}
+function schreibeOffen(zustand: string, offen: EigeneMail[], zugeordnet: Set<string>, jetzt: Date): void {
+  const grenze = new Date(jetzt.getTime() - OFFEN_TAGE * 86_400_000).toISOString();
+  const alt = ladeOffeneEigene(zustand).filter((x) => !zugeordnet.has(x.element) && x.zeit >= grenze);
+  const map = new Map(alt.map((x) => [x.element, x]));
+  for (const m of offen) map.set(kurzId(m.mailId), { element: kurzId(m.mailId), postfach: m.postfach, betreff: m.betreff, an: m.an, zeit: m.zeit, mailId: m.mailId });
+  fs.writeFileSync(path.join(zustand, 'gesendet-offen.json'), JSON.stringify([...map.values()].sort((a, b) => b.zeit.localeCompare(a.zeit))));
+}
+/** Eintrag aus der Liste nehmen, wenn die Mail inzwischen anders zugeordnet wurde (Element hat einen Vorgang). */
+export function bereinigeOffeneEigene(zustand: string, hatVorgang: (element: string) => boolean): number {
+  const alt = ladeOffeneEigene(zustand);
+  const neu = alt.filter((x) => !hatVorgang(x.element));
+  if (neu.length !== alt.length) fs.writeFileSync(path.join(zustand, 'gesendet-offen.json'), JSON.stringify(neu));
+  return alt.length - neu.length;
+}
+
+/** Entwurfsregister lesen (eine JSON-Zeile je Entwurf). */
+export function ladeEntwurfRegister(zustand: string): RegistrierterEntwurf[] {
+  try {
+    return fs.readFileSync(path.join(zustand, 'entwuerfe-register.jsonl'), 'utf-8').split('\n').filter(Boolean)
+      .map((z) => { try { return JSON.parse(z); } catch { return null; } }).filter(Boolean);
+  } catch { return []; }
+}
+/** Entwurf vermerken (Hans Dampf `mail_entwurf`, scripts/mail-entwurf.ts). */
+export function vermerkeEntwurf(zustand: string, e: RegistrierterEntwurf): void {
+  fs.mkdirSync(zustand, { recursive: true });
+  fs.appendFileSync(path.join(zustand, 'entwuerfe-register.jsonl'), JSON.stringify(e) + '\n');
+}
 const berlin = (iso: string) => new Date(iso).toLocaleString('de-DE', { timeZone: 'Europe/Berlin', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 
 export async function eigeneAntworten(d: EigeneAntwortenDeps): Promise<{ geprueft: number; zugeordnet: Zuordnung[] }> {
@@ -296,7 +403,15 @@ export async function eigeneAntworten(d: EigeneAntwortenDeps): Promise<{ gepruef
       schon.add(k);
     }
   }
-  const zugeordnet = ordneEigeneZu(s, neu, zeit, d.offeneEntwuerfe ? await d.offeneEntwuerfe() : []);
+  const zugeordnet = ordneEigeneZu(s, neu, zeit, d.offeneEntwuerfe ? await d.offeneEntwuerfe() : [], (d.entwurfRegister ?? (() => ladeEntwurfRegister(d.zustand)))());
+  /* Kein stilles Durchrutschen (Owner 17.12.2026): Nur zugeordnete Mails gelten als erledigt geprüft. Nicht zugeordnete
+     werden 72 h lang jede Stunde neu versucht (z. B. wenn der Vorgang erst später entsteht) und stehen 30 Tage sichtbar
+     in `gesendet-offen.json` — Dashboard und Briefing zeigen sie als „nicht zugeordnet“. */
+  const zug = new Set(zugeordnet.map((z) => z.element));
+  const nochOffen = neu.filter((m) => !zug.has(kurzId(m.mailId)));
+  const retry = new Set(nochOffen.filter((m) => jetzt.getTime() - Date.parse(m.zeit) < RETRY_MS).map((m) => kurzId(m.mailId)));
+  geprueft = geprueft.filter((k) => !retry.has(k));
+  schreibeOffen(d.zustand, nochOffen, zug, jetzt);
   if (zugeordnet.length) {
     await sichereStand(d.zustand, s, { akteur: 'stundenlauf', quelle: 'gesendet' });
     /* Anhang-Nachzug: die leer gewordene Quelle ist ein Doppel derselben Sache — erledigt mit Verweis.

@@ -19,6 +19,18 @@ export const PFLICHT_TEXT: Record<Pflichtfeld, string> = {
   beleg: 'Beleg fehlt – kein Dokument und keine Mail mit Betrag in der Akte',
 };
 
+/** Kurzform für die Übersicht (Owner 17.12.2026: „Es fehlt: …“ schon in Karte/Liste/Detail, nicht erst nach „Freigeben“). */
+export const PFLICHT_KURZ: Record<Pflichtfeld, string> = {
+  betrag: 'Betrag',
+  gegenkonto: 'Bankumsatz/Gegenkonto',
+  beleg: 'Beleg/Rechnung',
+};
+/** Was in der Übersicht als „Es fehlt“ erscheint: nur für Vorgänge, die noch etwas vom Owner oder cc brauchen. */
+export function fehltKurz(v: PflichtVorgang & { status?: string }, elemente: PflichtElement[]): string[] {
+  if (!['offen', 'freigegeben'].includes(String(v.status ?? ''))) return [];
+  return pruefePflichtdaten(v, elemente).fehlt.map((f) => PFLICHT_KURZ[f]);
+}
+
 export interface PflichtVorgang {
   vorschlag?: string;
   zahlungsplan?: { art?: string; betrag?: number | null; konto?: string | null; empfaenger?: string | null } | null;

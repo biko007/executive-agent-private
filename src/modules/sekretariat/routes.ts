@@ -18,6 +18,7 @@
  *   POST /api/sekretariat/vorgaenge/<k>/delegieren               { an: doris|matthias|thomas|null, benachrichtigen? }
  *   GET  /api/sekretariat/zahlungen                             Zahlungslauf: überweisen, abgebucht, Eingang, unklar, Konten
  *   GET  /api/sekretariat/bewegungen                            Bewegungen > 100 € ohne Vorgang (Punkt 2, 10.12.2026)
+ *   GET  /api/sekretariat/nicht-zugeordnet                      Dateien, Rechnungsmails, gesendete Mails ohne Vorgang, 7 Tage (17.12.2026)
  *   POST /api/sekretariat/bewegungen/:id/zuordnen               { vorgang } oder { grund } = ohne Vorgang
  *   GET  /api/sekretariat/privatausgaben[?jahr=JJJJ]             Privatausgaben je Kategorie/Monat, Burn Rate (11.12.2026)
  *   POST /api/sekretariat/privatausgaben/regel                   { haendler, kategorie } Owner-Korrektur der Händlerregel
@@ -36,6 +37,7 @@ import { chronik, chronikMarkdown } from './chronik.js';
 import { abschlussSetzen } from './abschluss.js';
 import { autoBuchungen, rueckgaengig, vorschlagBuchen, autoSchluesse } from './belegautomatik.js';
 import { zahlungsliste } from './zahlungslauf.js';
+import { nichtZugeordnet } from './nicht-zugeordnet.js';
 import { bewegungenOhneVorgang, bewegungZuordnen, vorschlagEntscheiden } from './bewegungen.js';
 import { privatausgaben, regelSetzen } from './privatausgaben.js';
 import { originalAnsicht, originalDatei } from './original.js';
@@ -153,6 +155,7 @@ export function registerSekretariatHttpRoutes(api: any) {
         /* Zahlungslauf (Owner 09.12.2026): zu leistende Zahlungen, nur lesend. */
         if (methode === 'GET' && pfad === '/api/sekretariat/zahlungen') { json(res, 200, await zahlungsliste()); return true; }
         /* Punkt 2 (Owner 10.12.2026): Bewegungen > 100 € der letzten 30 Tage ohne Vorgang. */
+        if (methode === 'GET' && pfad === '/api/sekretariat/nicht-zugeordnet') { json(res, 200, { eintraege: await nichtZugeordnet(u.zustand) }); return true; }
         if (methode === 'GET' && pfad === '/api/sekretariat/bewegungen') { json(res, 200, await bewegungenOhneVorgang(u.zustand)); return true; }
         /* Privatausgaben (Owner 10./11.12.2026): Regelwerk Runde 3, Monatssummen je Kategorie, Burn Rate. Gesundheit nur als Summe. */
         if (methode === 'GET' && pfad === '/api/sekretariat/privatausgaben') {

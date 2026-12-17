@@ -119,7 +119,10 @@ export interface NeuePost { kennung: string; titel: string; von: string; betraeg
    Beleg) brauchen den exakten Betrag. */
 const passtBetrag = (soll: number, ist: number, worte: string[] = [], text = '', owner = true) =>
   betragGleich(ist, soll, { owner, nummer: nummernIn(worte).some((n) => text.toLowerCase().includes(n)) });
-const hatWort = (worte: string[], text: string, minLaenge = 4) => worte.some((w) => w.length >= minLaenge && text.toLowerCase().includes(w));
+/* Suchwort nur am Wortanfang (Owner 17.12.2026, ZZ5: „stand“ aus „Erlaubnis – Stand?“ traf „Instandhaltungsleitung“ in einem
+   Newsletter). Zusammensetzungen wie „Porsche“ in „PorscheConnect“ treffen weiter, Wortinneres nicht. */
+const wortAnfang = (w: string) => new RegExp(`(^|[^a-z0-9äöüß])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'i');
+export const hatWort = (worte: string[], text: string, minLaenge = 4) => worte.some((w) => w.length >= minLaenge && wortAnfang(w.toLowerCase()).test(text.toLowerCase()));
 
 /** Ist die Bedingung durch einen neuen Umsatz oder neue Post erfüllt? Liefert den Anlass oder null. */
 export function bedingungErfuellt(r: RuhenBedingung & { quelle?: string }, umsaetze: NeuerUmsatz[], post: NeuePost[]): string | null {
@@ -137,7 +140,9 @@ export function bedingungErfuellt(r: RuhenBedingung & { quelle?: string }, umsae
     const text = `${p.titel} ${p.von}`;
     const wort = r.worte.length ? hatWort(r.worte, text, 5) : false;
     if (!wort) continue;
-    if (r.betrag == null || p.betraege.some((b) => passtBetrag(r.betrag!, b, r.worte, text, owner))) return `Neue Post: ${p.titel.slice(0, 100)}`;
+    /* Kein Betreff im Anlass (Owner 17.12.2026: Text des nächsten Schritts nicht aus Betreffen zusammenstückeln) —
+       der Anlass nennt Absender und Element; der Betreff steht im Verlauf beim Element selbst. */
+    if (r.betrag == null || p.betraege.some((b) => passtBetrag(r.betrag!, b, r.worte, text, owner))) return `Neue Post von ${p.von || 'unbekannt'} (${p.kennung})`;
   }
   return null;
 }
@@ -175,7 +180,11 @@ export async function ladeNeueDaten(aeltester: string): Promise<NeueDaten> {
   const { rows: e } = await query<NeueDaten['e'][number]>(
     `SELECT id AS kennung, daten->>'titel' AS titel, daten->>'von' AS von, daten->'bewertung'->'fakten'->'betraege' AS betraege,
             daten->>'datum' AS erfasst
-       FROM sek_elemente WHERE updated_at >= $1 AND daten->>'datum' >= $2`, [aeltester, aeltester.slice(0, 10)]);
+       FROM sek_elemente WHERE updated_at >= $1 AND daten->>'datum' >= $2
+        /* Aussortierte Post weckt nie (Owner 17.12.2026, ZZ5: Spam-Newsletter weckte einen wartenden Vorgang):
+           ohne Vorgang abgelegt = Vorfilter, Newsletter, Spam, Kopie. Eigene Mails sind keine Post der Gegenseite. */
+        AND NOT (daten->>'status' = 'abgelegt' AND coalesce(daten->>'vorgang', '') = '')
+        AND coalesce(daten->>'richtung', '') <> 'gesendet'`, [aeltester, aeltester.slice(0, 10)]);
   return { u, e };
 }
 
