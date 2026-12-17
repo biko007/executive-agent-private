@@ -823,7 +823,8 @@ describe('leerlaufWaechter — Tatsachenweg zur Armierung', () => {
 describe('offeneAuftraege – Sekretariat über Kopfzeile auftrag:', () => {
   const DATEI = '2026-12-03T17-55-10-425Z-20261203-1755-sekretariat-Privat-NachlassKlausBickel-WGV.txt';
   const ID = 'Privat-NachlassKlausBickel-WGV-s16-12ede6ca';
-  const JETZT = new Date('2026-12-04T10:00:00Z');
+  // Innerhalb des 12-Stunden-Fensters (Freigabe Wächter-Korrektur 17.12.2026; vorher 10:00 bei drei Tagen Fenster).
+  const JETZT = new Date('2026-12-04T05:00:00Z');
   function aufbau(inhalt = `Sekretariat-Auftrag ${ID}\nFreigegeben …\n`) {
     const homeDir = tempHome();
     const doneDir = path.join(homeDir, 'inbox', 'done');

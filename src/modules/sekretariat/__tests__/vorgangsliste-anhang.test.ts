@@ -151,13 +151,21 @@ describe('Scan vor der eigenen Mail, unterschriebener Vertrag (Teile 2 und 3)', 
     expect(s.elemente[r.zugeordnet[0].element]).toMatchObject({ richtung: 'gesendet', anhaenge: [SCAN] });
   });
 
-  test('Scan NACH der Mail: Anhang-Regel ordnet hart zu, auch wenn die KI „neu“ sagt', async () => {
+  /* KI-first (Owner-Freigabe 17.12.2026 15:43, Punkt 5, Gutachten Z03): Der gleiche Anhang ist kein harter Schlüssel mehr,
+     sondern ein begründeter Kandidat. Die KI sieht den Vorgang mit dem Grund und entscheidet. Bis 17.12.2026 ordnete die
+     Anhang-Regel hart zu, auch gegen ein „neu“ der KI. */
+  test('Scan NACH der Mail: Anhang-Treffer geht als Kandidat an die KI; „bestehend“ ordnet zu', async () => {
     const z = tmp();
     await verarbeite([angebot], deps(z, ki([bew()]), '2026-12-10T11:00:00Z'));
     await eigeneAntworten({ zustand: z, postfaecher: [OWNER], jetzt: new Date('2026-12-14T19:30:00Z'),
       holeGesendet: async () => [eigeneMail], holeGespraech: async () => ['<swt-1@x>'] });
-    await verarbeite([{ ...scan, datum: '2026-12-14T20:30:00Z' }], deps(z, ki([bew({ vorgang: { bestehend: null, titel: 'N24 Stromliefervertrag SWT 2027' } as any })]),
-      '2026-12-14T21:00:00Z'));
+    const vorher = ladeSpeicher(z).vorgaenge[0].kennung;
+    const prompts: string[] = [];
+    const k: KiClient = (async (_s: string, n: string) => { prompts.push(n);
+      return { text: JSON.stringify(bew({ vorgang: { bestehend: vorher, titel: 'egal' } as any, zuordnung: 'bestehend' } as any)), tokensEin: 1, tokensAus: 1 }; }) as any;
+    await verarbeite([{ ...scan, datum: '2026-12-14T20:30:00Z' }], deps(z, k, '2026-12-14T21:00:00Z'));
+    expect(prompts[0]).toContain(vorher);
+    expect(prompts[0]).toMatch(/Anhang/);
     const s = ladeSpeicher(z);
     expect(s.vorgaenge).toHaveLength(1);
     expect(s.vorgaenge[0].elemente).toContain('d-39f04acb');

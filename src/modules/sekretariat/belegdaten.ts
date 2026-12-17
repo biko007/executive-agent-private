@@ -97,7 +97,17 @@ export function seitenAlsBild(pdf: Buffer | Uint8Array, seiten = 3): Buffer[] {
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
-export type BildLeser = (bilder: Buffer[]) => Promise<{ text: string; kostenUsd: number }>;
+/** `auftrag` ersetzt die Rechnungs-Abschrift-Anweisung (z. B. für Fotos und Bildschirmfotos, 17.12.2026). */
+export type BildLeser = (bilder: Buffer[], auftrag?: string) => Promise<{ text: string; kostenUsd: number }>;
+
+/** Bildformat am Dateianfang (die API verlangt den richtigen media_type). */
+export function bildTyp(b: Buffer): 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp' | null {
+  if (b.length > 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'image/png';
+  if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
+  if (b.length > 6 && b.subarray(0, 4).toString('latin1') === 'GIF8') return 'image/gif';
+  if (b.length > 12 && b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP') return 'image/webp';
+  return null;
+}
 
 const ABSCHRIFT = [
   'Schreibe den Text dieser Rechnungsseiten wörtlich ab, Zeile für Zeile.',
@@ -107,13 +117,13 @@ const ABSCHRIFT = [
 
 /** Bildleser über die Anthropic-API (Bildeingabe), Antwort = reiner Text. */
 export function anthropicBildLeser(apiKey: string, model = SEK_MODELL): BildLeser {
-  return async (bilder) => {
+  return async (bilder, auftrag) => {
     const res = await fetchWithTimeout('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
       body: JSON.stringify({ model, max_tokens: 8000, messages: [{ role: 'user', content: [
-        ...bilder.map((b) => ({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: b.toString('base64') } })),
-        { type: 'text', text: ABSCHRIFT },
+        ...bilder.map((b) => ({ type: 'image', source: { type: 'base64', media_type: bildTyp(b) ?? 'image/png', data: b.toString('base64') } })),
+        { type: 'text', text: auftrag ?? ABSCHRIFT },
       ] }] }),
     }, 120_000);
     if (!res.ok) throw new Error(`Anthropic Bild ${res.status}: ${(await res.text().catch(() => '')).slice(0, 160)}`);
@@ -147,6 +157,41 @@ export function bildAbschrift(bildLeser: BildLeser, ablage = ABSCHRIFT_ABLAGE, d
     if (!bilder.length) return '';
     abschriftenNeu++;
     const r = await bildLeser(bilder);
+    fs.mkdirSync(ablage, { recursive: true });
+    fs.writeFileSync(datei, r.text);
+    return r.text;
+  };
+}
+
+const BILD_AUFTRAG = [
+  'Dieses Bild kam als Datei oder Mailanhang ins Sekretariat (Foto, Bildschirmfoto, Scan).',
+  'Erste Zeile: in einem Satz, was das Bild zeigt (z. B. „Bildschirmfoto einer Banking-App“, „Foto eines Serverschranks“).',
+  'Danach jeden sichtbaren Text wörtlich, Zeile für Zeile; Zahlen genau wie gedruckt, nichts berechnen oder ergänzen.',
+  'Unleserliche Stellen als [unleserlich]. Kein Text im Bild: nur die erste Zeile.',
+].join('\n');
+
+/** Bilder ab dieser Kantenlänge werden verkleinert (API-Grenze 8000 px, Empfehlung ≤ 1568 px; Fotos haben oft 4000 px). */
+const BILD_KANTE = 1568;
+
+/**
+ * Inhalt einer Bilddatei (PNG, JPEG, GIF, WebP) über den Bildleser, mit Ablage je Dateiinhalt wie `bildAbschrift`
+ * (KI-first 17.12.2026: 190 Bildschirmfotos und 40 Foto-Anhänge der 90-Tage-Probe blieben ungelesen und wurden
+ * Prüfpositionen). Leer, wenn das Format unbekannt ist (HEIC) oder der Deckel erreicht ist — dann bleibt das Element
+ * „nicht vollständig gelesen“.
+ */
+export function bildDateiText(bildLeser: BildLeser, ablage = ABSCHRIFT_ABLAGE, deckel = ABSCHRIFT_DECKEL): (bild: Buffer) => Promise<string> {
+  return async (bild) => {
+    if (!bildTyp(bild)) return '';
+    const hash = createHash('sha256').update(bild).digest('hex');
+    const datei = path.join(ablage, `${hash}.bild.txt`);
+    try { return fs.readFileSync(datei, 'utf-8'); } catch { /* noch nicht gelesen */ }
+    if (abschriftenNeu >= deckel) return '';
+    const sharp = (await import('sharp')).default;
+    /* Immer neu kodieren: verkleinert große Fotos, dreht nach EXIF und hält die 5-MB-Grenze der API ein. */
+    const klein = await sharp(bild, { animated: false }).rotate()
+      .resize({ width: BILD_KANTE, height: BILD_KANTE, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 85 }).toBuffer();
+    abschriftenNeu++;
+    const r = await bildLeser([klein], BILD_AUFTRAG);
     fs.mkdirSync(ablage, { recursive: true });
     fs.writeFileSync(datei, r.text);
     return r.text;

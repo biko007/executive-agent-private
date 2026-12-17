@@ -21,15 +21,22 @@ describe('Post weckt nur ihren eigenen Vorgang', () => {
   test('Post, die einem anderen Vorgang zugeordnet ist, weckt den wartenden Vorgang nicht', () => {
     expect(anlassSeit(w, daten([{ ...verband, vorgang: 'v-cc9be6d1' }]), 'v-01044079')).toBeNull();
   });
+  /* KI-first (Owner-Freigabe 17.12.2026 15:43, Punkt 6): Post weckt im Stundenlauf nicht mehr über Wortlisten; die KI
+     entscheidet bei der Zuordnung („wirkung“). Die alte Wortprüfung bleibt nur hinter dem Schalter `postWecken`. */
+  test('Stundenlauf (Vorgabe): Post weckt nie über Stichworte, auch nicht zum eigenen Vorgang', () => {
+    expect(anlassSeit(w, daten([{ ...verband, vorgang: 'v-01044079' }]), 'v-01044079')).toBeNull();
+    expect(anlassSeit(w, daten([{ ...verband, vorgang: null }]), 'v-01044079')).toBeNull();
+    expect(anlassSeit(w, daten([{ ...verband, vorgang: 'v-cc9be6d1' }]))).toBeNull();
+  });
   test('dieselbe Post zum eigenen Vorgang weckt, mit echtem Absender statt „unbekannt“', () => {
-    const a = anlassSeit(w, daten([{ ...verband, vorgang: 'v-01044079' }]), 'v-01044079');
+    const a = anlassSeit(w, daten([{ ...verband, vorgang: 'v-01044079' }]), 'v-01044079', true);
     expect(a).toBe('Neue Post von mg@cannabiswirtschaft.de (m-ac668ce7)');
   });
   test('Post ohne Vorgang weckt weiter über das Stichwort (bisheriges Verhalten)', () => {
-    expect(anlassSeit(w, daten([{ ...verband, vorgang: null }]), 'v-01044079')).toMatch(/cannabiswirtschaft/);
+    expect(anlassSeit(w, daten([{ ...verband, vorgang: null }]), 'v-01044079', true)).toMatch(/cannabiswirtschaft/);
   });
   test('ohne Vorgangskennung (alte Aufrufer) bleibt das Verhalten unverändert', () => {
-    expect(anlassSeit(w, daten([{ ...verband, vorgang: 'v-cc9be6d1' }]))).not.toBeNull();
+    expect(anlassSeit(w, daten([{ ...verband, vorgang: 'v-cc9be6d1' }]), undefined, true)).not.toBeNull();
   });
   test('Ruhen: fremd zugeordnete Post erfüllt die Bedingung nicht', () => {
     const r = { seit, betrag: null, worte: worteAus('Rückmeldung Verband abwarten') };

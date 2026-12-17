@@ -61,11 +61,54 @@ export function speichereKorrektur(zustand: string, k: Korrektur): void {
   fs.appendFileSync(datei(zustand), JSON.stringify(k) + '\n');
 }
 
-/** Zeilen für die Owner-Vorgaben im System-Prompt: Regeln und bestätigte Beispiele (je höchstens 40). */
+/**
+ * Zeilen für die Owner-Vorgaben im System-Prompt — seit KI-first (Owner-Freigabe 17.12.2026 15:43, Punkt 8) nur noch die
+ * ALLGEMEINEN Regeln (dauerhafte Arbeitsweise). Fallbezogene Regeln (mit Kunden-, Vertrags- oder Rechnungsnummer) und
+ * bestätigte Beispiele stehen nicht mehr global im Prompt; `passendeKorrekturen` holt je Post die 3–5 passenden.
+ * Bis 17.12.2026: bis zu 40 Regeln und 40 Beispiele für jede Post (K11).
+ */
 export function korrekturZeilen(alle: Korrektur[]): string[] {
-  const regeln = [...new Set(alle.filter((k) => k.regel).map((k) => k.regel!))].slice(-40);
-  const beispiele = alle.filter((k) => k.art === 'bestaetigt').slice(-40).map((k) => `Richtig bewertet (Beispiel): ${k.befund}`);
-  return [...regeln.map((r) => `Korrektur des Owners: ${r}`), ...beispiele];
+  const regeln = [...new Set(alle.filter((k) => k.regel && !fallbezogen(k.regel)).map((k) => k.regel!))].slice(-40);
+  return regeln.map((r) => `Korrektur des Owners: ${r}`);
+}
+
+/** Regel mit einer Nummer (≥ 5 Ziffern: Kunden-, Vertrags-, Zähler-, Rechnungsnummer) gilt für einen konkreten Fall. */
+export function fallbezogen(regel: string): boolean {
+  return (regel.match(/\d[\d\s./-]{3,}\d/g) ?? []).some((n) => (n.match(/\d/g) ?? []).length >= 5);
+}
+
+const tri = (t: string) => {
+  const r = new Set<string>();
+  for (const w of t.toLowerCase().replace(/[^a-z0-9äöüß ]+/g, ' ').split(/\s+/).filter((x) => x.length >= 3)) {
+    const p = `  ${w} `;
+    for (let i = 0; i + 3 <= p.length; i++) r.add(p.slice(i, i + 3));
+  }
+  return r;
+};
+const nummernIn = (t: string) => new Set((t.match(/\d[\d./-]{3,}\d/g) ?? []).map((n) => n.replace(/\D/g, '')).filter((n) => n.length >= 5));
+
+/**
+ * Lernschleife (Punkt 8): je Post die 3–5 passenden früheren Korrekturen und Bestätigungen. Zuerst exakte Schlüssel
+ * (eine Nummer aus der Regel/dem Befund steht in der Post — „Stammdaten“ wie Kundennummer → Anschluss), dann
+ * Ähnlichkeit von Befund/Regel zu Betreff und Textanfang. Gehen in die Nutzernachricht, nicht in den Systemteil.
+ */
+export function passendeKorrekturen(alle: Korrektur[], post: { titel: string; text?: string; von?: string }, max = 5): string[] {
+  const ziel = `${post.titel} ${post.von ?? ''} ${String(post.text ?? '').slice(0, 2000)}`;
+  const zielNr = nummernIn(ziel);
+  const zt = tri(`${post.titel} ${post.von ?? ''} ${String(post.text ?? '').slice(0, 400)}`);
+  const bewertet = alle.map((k) => {
+    const t = `${k.regel ?? ''} ${k.befund}`;
+    const exakt = [...nummernIn(t)].some((n) => zielNr.has(n));
+    const kt = tri(t);
+    let gemein = 0;
+    for (const x of zt) if (kt.has(x)) gemein++;
+    const aehnl = zt.size && kt.size ? gemein / (zt.size + kt.size - gemein) : 0;
+    return { k, wert: (exakt ? 1 : 0) + aehnl, exakt };
+  }).filter((x) => x.exakt || x.wert >= 0.08).sort((a, b) => b.wert - a.wert);
+  /* Allgemeine Regeln stehen schon im Systemteil — hier nur Fallbezogenes und Beispiele. */
+  return bewertet.filter((x) => !(x.k.regel && !fallbezogen(x.k.regel) && x.k.art === 'fehler' && !x.exakt)).slice(0, max).map(({ k }) =>
+    k.art === 'bestaetigt' ? `Früher richtig bewertet (ähnlicher Fall): ${k.befund.slice(0, 300)}`
+      : `Frühere Korrektur des Owners (ähnlicher Fall): ${k.befund.slice(0, 240)}${k.regel ? ` — Regel: ${k.regel.slice(0, 200)}` : ''}`);
 }
 
 /** Änderung am Vorgang anwenden; liefert false, wenn der Vorgang fehlt. */

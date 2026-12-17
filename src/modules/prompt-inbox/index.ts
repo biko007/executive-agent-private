@@ -209,8 +209,14 @@ export function offeneAuftraege(opts: {
   doneDir: string;
   reportDir: string;
   now: Date;
-  /** Nur Aufträge aus den letzten n Tagen betrachten. */
+  /** Nur Aufträge aus den letzten n Tagen betrachten (ersetzt `maxAlterStunden`). */
   maxAlterTage?: number;
+  /**
+   * Nur Aufträge aus den letzten n Stunden betrachten. Vorgabe 12 (Owner-Freigabe
+   * „Freigabe Wächter-Korrektur“, 17.12.2026). Vorher drei Tage: Der Wächter holte
+   * dann Aufträge vom 14.12. hervor, die längst erledigt waren.
+   */
+  maxAlterStunden?: number;
   /**
    * Aufträge, die vor diesem Zeitpunkt zugestellt wurden, bleiben außen vor.
    * Der Wächter hat nicht miterlebt, wie sie abgearbeitet wurden, und darf sie
@@ -220,7 +226,9 @@ export function offeneAuftraege(opts: {
   /** Routing-Tabelle: Dateien anderer Sitzungen stupst der Wächter nicht. */
   routing?: RoutingTabelle;
 }): { datei: string; kennung: string; uebergabe: Date }[] {
-  const maxAlter = (opts.maxAlterTage ?? 3) * 86400000;
+  const maxAlter = opts.maxAlterTage != null
+    ? opts.maxAlterTage * 86400000
+    : (opts.maxAlterStunden ?? WAECHTER_FENSTER_STUNDEN) * 3600000;
   let dateien: string[] = [];
   let berichte: string[] = [];
   try { dateien = fs.readdirSync(opts.doneDir); } catch { return []; }
@@ -254,6 +262,11 @@ export function offeneAuftraege(opts: {
        erneut als „weiter mit …" ein. */
     const sekId = sekretariatAuftragsId(path.join(opts.doneDir, datei));
     if (sekId && kopfNenntAuftrag(opts.reportDir, berichte, sekId, st.mtimeMs)) continue;
+    /* Freigabe Wächter-Korrektur (17.12.2026): Reports tragen frei gewählte Namen
+       („report-altbestand-stand-…“), nennen den Auftrag aber in `quelle:` oder
+       `aufgabe:`. Ohne diesen Abgleich stupste der Wächter am 17.12.2026 sechsmal
+       Aufträge an, die längst einen Report hatten. Nur Reports NACH der Zustellung zählen. */
+    if (kopfNenntDatei(opts.reportDir, berichte, datei, kennung, st.mtimeMs)) continue;
     offen.push({ datei, kennung, uebergabe: new Date(st.mtimeMs) });
   }
   return offen.sort((a, b) => a.uebergabe.getTime() - b.uebergabe.getTime());
@@ -298,6 +311,108 @@ export function kopfNenntAuftrag(
     } catch { /* verschwundener Report — überspringen */ }
   }
   return false;
+}
+
+/** Fenster des Leerlauf-Wächters in Stunden (Freigabe Wächter-Korrektur, 17.12.2026). */
+export const WAECHTER_FENSTER_STUNDEN = 12;
+
+/** Zusatz jedes Stupses; cc schreibt dann `quelle: Leerlauf-Wächter`. */
+export const STUPS_KENNZEICHEN = '(Leerlauf-Wächter)';
+
+/** Kopfblock (zwischen den ersten beiden `---`) eines Reports, höchstens 4 KB. */
+function leseKopf(p: string): string {
+  const fd = fs.openSync(p, 'r');
+  let kopf = '';
+  try {
+    const puffer = Buffer.alloc(4096);
+    const n = fs.readSync(fd, puffer, 0, puffer.length, 0);
+    kopf = puffer.subarray(0, n).toString('utf-8');
+  } finally { fs.closeSync(fd); }
+  const ende = kopf.indexOf('\n---', 3);
+  return ende > 0 ? kopf.slice(0, ende) : kopf;
+}
+
+/**
+ * Nennt ein Report, der nach der Zustellung entstand, die Auftragsdatei oder ihre
+ * Kennung in der Zeile `quelle:`, `aufgabe:` oder `auftrag:` des Kopfblocks?
+ * `auftrag:` deckt Hans-Dampf-Aufträge ab (`auftrag: hansdampf-<nr>`, Stups-Fall 17.12.2026).
+ *
+ * Die Kennung zählt erst ab 8 Zeichen: Eine kurze Kennung wie „push“ stünde
+ * zufällig in vielen Aufgaben und machte offene Aufträge unsichtbar.
+ */
+export function kopfNenntDatei(
+  reportDir: string, berichte: string[], datei: string, kennung: string, nichtVorMs: number,
+): boolean {
+  const suche = [datei, datei.replace(/\.txt$/i, '')];
+  if (kennung.length >= 8) suche.push(kennung);
+  for (const b of berichte) {
+    const p = path.join(reportDir, b);
+    try {
+      if (fs.statSync(p).mtimeMs < nichtVorMs) continue;
+      const zeilen = leseKopf(p).split('\n').filter(z => /^(quelle|aufgabe|auftrag):/.test(z));
+      if (zeilen.some(z => suche.some(x => z.includes(x)))) return true;
+    } catch { /* verschwundener Report — überspringen */ }
+  }
+  return false;
+}
+
+// ── Merkdatei für Hintergrundarbeit (Freigabe Wächter-Korrektur, 17.12.2026) ──
+//
+// Läuft bei cc ein langer Hintergrundlauf (z. B. eine 90-Tage-Probe), sieht das
+// Pane untätig aus, obwohl gearbeitet wird. cc trägt den Lauf deshalb mit
+// `scripts/waechter-merken.ts` ein: „läuft bis …, Auftrag …“. Solange ein gültiger
+// Eintrag besteht, stupst der Wächter nicht. Nach Ablauf gilt der Eintrag nicht
+// mehr — ein echter Stillstand wird dann wieder erkannt.
+
+export interface HintergrundEintrag { auftrag: string; bis: string; gesetzt: string; was?: string }
+
+/** Ein Eintrag darf höchstens so weit in die Zukunft reichen (Schutz vor Dauer-Stille). */
+export const HINTERGRUND_MAX_STUNDEN = 12;
+
+export function hintergrundPfad(homeDir: string): string {
+  return path.join(homeDir, '.openclaw', 'workspace', 'artifacts', 'personal', 'prompt-inbox', 'hintergrund.json');
+}
+
+export function ladeHintergrund(pfad: string): HintergrundEintrag[] {
+  try {
+    const roh = JSON.parse(fs.readFileSync(pfad, 'utf-8'));
+    return Array.isArray(roh) ? roh.filter((e: any) =>
+      e && typeof e.auftrag === 'string' && typeof e.bis === 'string' && typeof e.gesetzt === 'string') : [];
+  } catch { return []; }
+}
+
+/**
+ * Der gültige Eintrag mit dem spätesten Ende, oder null.
+ * Ungültig sind: abgelaufene Einträge, Einträge mit unlesbarer Zeit und Einträge,
+ * deren Ende mehr als HINTERGRUND_MAX_STUNDEN nach dem Setzen liegt.
+ */
+export function laufendeHintergrundarbeit(eintraege: HintergrundEintrag[], now: Date): HintergrundEintrag | null {
+  let bester: HintergrundEintrag | null = null;
+  for (const e of eintraege) {
+    const bis = Date.parse(e.bis);
+    const gesetzt = Date.parse(e.gesetzt);
+    if (!Number.isFinite(bis) || !Number.isFinite(gesetzt)) continue;
+    if (bis <= now.getTime()) continue;
+    if (gesetzt > now.getTime() + 60000) continue;
+    if (bis - gesetzt > HINTERGRUND_MAX_STUNDEN * 3600000) continue;
+    if (!bester || bis > Date.parse(bester.bis)) bester = e;
+  }
+  return bester;
+}
+
+/**
+ * Trägt einen Hintergrundlauf ein oder beendet ihn (`bis` = null). Ein Eintrag je
+ * Auftrag; abgelaufene Einträge fallen beim Schreiben heraus.
+ */
+export function merkeHintergrund(pfad: string, auftrag: string, bis: Date | null, now = new Date(), was?: string): HintergrundEintrag[] {
+  if (bis && bis.getTime() - now.getTime() > HINTERGRUND_MAX_STUNDEN * 3600000) {
+    throw new Error(`höchstens ${HINTERGRUND_MAX_STUNDEN} Stunden im Voraus; danach neu eintragen`);
+  }
+  const rest = ladeHintergrund(pfad).filter(e => e.auftrag !== auftrag && Date.parse(e.bis) > now.getTime());
+  if (bis) rest.push({ auftrag, bis: bis.toISOString(), gesetzt: now.toISOString(), ...(was ? { was } : {}) });
+  fs.mkdirSync(path.dirname(pfad), { recursive: true });
+  fs.writeFileSync(pfad, JSON.stringify(rest, null, 2) + '\n');
+  return rest;
 }
 
 /** Zustellzeit des jüngsten abgelegten Auftrags, oder null bei leerem Ordner. */
@@ -768,6 +883,8 @@ export async function leerlaufWaechter(opts: {
    * fragt der Wächter `arm-status` mit Git und Datenbank.
    */
   armBedarf?: () => Promise<{ wartet: boolean; gegenstand?: string; kennung?: string }>;
+  /** Merkdatei für Hintergrundarbeit; Vorgabe `hintergrundPfad(homeDir)`. */
+  hintergrundPfad?: string;
 }): Promise<PromptInboxLauf['stups'] | { ruht: string } | { armWartung: string }> {
   const homeDir = opts.homeDir;
   const inboxDir = opts.inboxDir ?? path.join(homeDir, 'inbox');
@@ -854,6 +971,13 @@ export async function leerlaufWaechter(opts: {
     return { ruht: `erst ${Math.round(untaetigSeit / 60000)} min untaetig` };
   }
 
+  /* Hintergrundarbeit (Freigabe Wächter-Korrektur, 17.12.2026): Ein gültiger
+     Eintrag „läuft bis …“ heißt, cc wartet auf einen eigenen Lauf. */
+  const laeuft = laufendeHintergrundarbeit(ladeHintergrund(opts.hintergrundPfad ?? hintergrundPfad(homeDir)), now);
+  if (laeuft) {
+    return { ruht: `Hintergrundarbeit läuft bis ${laeuft.bis.slice(0, 16).replace('T', ' ')} (Auftrag ${laeuft.auftrag})` };
+  }
+
   // Liegt noch eine Datei in der Inbox, erledigt das der normale Lauf.
   try {
     const wartend = fs.readdirSync(inboxDir).filter(n => n.endsWith('.txt') && !n.startsWith('.'));
@@ -896,7 +1020,9 @@ export async function leerlaufWaechter(opts: {
     return { kennung: ziel.kennung, versuch: bisher.anzahl, gemeldet: true };
   }
 
-  sendPromptToBikosocTmux(`weiter mit ${ziel.datei}`, { runner: opts.runner });
+  /* Kennzeichnung (Freigabe Wächter-Korrektur, 17.12.2026): Ohne den Zusatz hielt
+     cc den Stups für eine Owner-Eingabe und schrieb „Owner am Terminal“ in den Report. */
+  sendPromptToBikosocTmux(`weiter mit ${ziel.datei} ${STUPS_KENNZEICHEN}`, { runner: opts.runner });
   zustand.stupse[ziel.kennung] = { anzahl: versuch, zuletzt: now.toISOString() };
   // Die Leerlaufuhr beginnt neu: Der Stups löst einen Durchgang aus.
   delete zustand.bereitSeit;

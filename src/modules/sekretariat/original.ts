@@ -112,6 +112,9 @@ const adressen = (l: any[] = []) => l.map((x) => x?.emailAddress?.address).filte
 interface ImapOrt { pfad: string; uid: string }
 /** Fundort je Element — die Suche über alle Ordner dauert, das Ergebnis ändert sich selten. */
 const imapOrte = new Map<string, ImapOrt>();
+/** Ort einer Mail vormerken (Massenlesen, KI-first-Probe 17.12.2026): `imapFinde` prüft dann zuerst nur diesen Ordner,
+    statt bis zu 38 Ordner zu durchsuchen. Ein falscher Eintrag schadet nicht — dann wird wie bisher gesucht. */
+export function merkeImapOrt(kennung: string, pfad: string, uid: string): void { imapOrte.set(kennung, { pfad, uid }); }
 
 function imapZugang(quelle: string) {
   if (quelle === 'yahoo') return { host: env('YAHOO_IMAP_HOST') || 'imap.mail.yahoo.com', port: Number(env('YAHOO_IMAP_PORT') || 993), user: env('YAHOO_USER'), pass: env('YAHOO_APP_PASSWORD') };
@@ -164,11 +167,25 @@ async function imapFinde(c: ImapFlow, e: ElementStand): Promise<ImapOrt> {
       return m ? String(m.uid) : null;
     } finally { sperre.release(); }
   };
-  if (bekannt && await pruefe(bekannt.pfad).catch(() => null)) return bekannt;
+  /* Yahoo antwortet unter Last mit „NO [SERVERBUG] … try again later“ (Befund 17.12.2026, KI-first-Messung: 7 von 48
+     Pflichtmails galten als „nicht gefunden“, lagen aber in INBOX bzw. Ablage/2026). Ein solcher Ordnerfehler wird
+     zweimal wiederholt; bleibt er, heißt das Ergebnis „vorübergehend nicht erreichbar“ (503), nie „nicht gefunden“. */
+  let ordnerFehler = 0;
+  const versuche = async (pfad: string): Promise<string | null> => {
+    for (let i = 0; i < 3; i++) {
+      try { return await pruefe(pfad); } catch {
+        if (i < 2) await new Promise((r) => setTimeout(r, 1500 * (i + 1)));
+      }
+    }
+    ordnerFehler++;
+    return null;
+  };
+  if (bekannt && await versuche(bekannt.pfad)) return bekannt;
   for (const pfad of await suchOrdner(c, e.quelle)) {
-    const uid = await pruefe(pfad).catch(() => null);
+    const uid = await versuche(pfad);
     if (uid) { const ort = { pfad, uid }; imapOrte.set(e.kennung, ort); return ort; }
   }
+  if (ordnerFehler) throw new OriginalFehler(503, 'POSTFACH_FEHLER', `Postfach vorübergehend nicht erreichbar (${ordnerFehler} Ordner mit Serverfehler)`);
   throw new OriginalFehler(404, 'NICHT_GEFUNDEN', 'Mail im Postfach nicht (mehr) gefunden');
 }
 
@@ -193,7 +210,12 @@ export function imapAnhaenge(knoten: any): Array<Anhang & { part: string }> {
    Anhänge (Befund 03.12.2026: 48 KB statt 418 KB). Die Größe wird vorher an der
    Bodystructure geprüft; hier nur noch nachträglich begrenzt. */
 async function imapTeil(c: ImapFlow, uid: string, part: string, max: number): Promise<Buffer> {
-  const { content } = await c.download(uid, part, { uid: true });
+  /* Yahoo liefert unter Last gelegentlich keinen Inhalt (Befund 17.12.2026: „undefined is not an object (evaluating
+     'content')“, 21 Fälle der 90-Tage-Probe, beim zweiten Abruf lesbar): einmal wiederholen, dann klar melden. */
+  let r: any = await c.download(uid, part, { uid: true });
+  if (!r?.content) { await new Promise((w) => setTimeout(w, 1500)); r = await c.download(uid, part, { uid: true }); }
+  if (!r?.content) throw new OriginalFehler(503, 'POSTFACH_FEHLER', 'Postfach lieferte keinen Inhalt (vorübergehend)');
+  const content = r.content;
   const stuecke: Buffer[] = [];
   let laenge = 0;
   for await (const s of content) {
@@ -390,6 +412,10 @@ export function pdfText(pdf: Buffer | Uint8Array, seiten = 6): string {
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
+/** Bildanhänge, die gelesen werden (Muster wie lauf.ts BILD_ANHANG / DEKOR_BILD). */
+export const BILD_ANHANG_NAME = /\.(jpe?g|png|gif|webp)$/i;
+export const DEKOR_BILD_NAME = /^(image|logo|icon|banner|bild|img_?\d|outlook|signature|signatur|footer|header|spacer)/i;
+
 /**
  * Inhalt aller PDF-Anhänge einer Mail (höchstens `maxDateien`), je mit Kopfzeile „--- Anhang <Name> ---“.
  * Befund 07.12.2026 (Hilliger-Heizöl): Die Bewertung sah nur „hier ist die Rechnung“, Lieferort, Betrag
@@ -398,11 +424,28 @@ export function pdfText(pdf: Buffer | Uint8Array, seiten = 6): string {
  */
 export async function pdfAnhaengeText(e: ElementStand, o: { maxDateien?: number; seiten?: number;
   /** Abschrift für PDFs ohne Textebene (Owner 17.12.2026), z. B. belegdaten.ts `bildAbschrift`. */
-  bildText?: (pdf: Buffer) => Promise<string> } = {}): Promise<string> {
+  bildText?: (pdf: Buffer) => Promise<string>;
+  /** Inhalt von Bildanhängen (Fotos, Bildschirmfotos; KI-first 17.12.2026), z. B. belegdaten.ts `bildDateiText`. */
+  bildDatei?: (bild: Buffer) => Promise<string> } = {}): Promise<string> {
   if (e.typ !== 'mail') return '';
   const a = await originalAnsicht(e);
-  const pdfs = a.anhaenge.filter((x) => /\.pdf$/i.test(x.name) || /pdf/i.test(x.typ)).slice(0, o.maxDateien ?? 5);
+  const alle = a.anhaenge.filter((x) => /\.pdf$/i.test(x.name) || /pdf/i.test(x.typ));
+  const pdfs = alle.slice(0, o.maxDateien ?? 5);
   const teile: string[] = [];
+  /* Bildanhänge ohne Dekor (Logos, Signaturbilder) — dieselbe Abgrenzung wie lauf.ts inhaltUnvollstaendig. */
+  const bilder = o.bildDatei ? a.anhaenge.filter((x) => BILD_ANHANG_NAME.test(x.name) && !DEKOR_BILD_NAME.test(x.name)).slice(0, 5) : [];
+  for (const x of bilder) {
+    try {
+      const d = await originalDatei(e, x.nr);
+      const t = (await o.bildDatei!(Buffer.from(d.inhalt))).trim();
+      teile.push(`--- Anhang ${x.name} ---\n${t ? `(Bildinhalt)\n${t}` : '(nicht lesbar: Bild nicht gelesen)'}`);
+    } catch (err: any) {
+      teile.push(`--- Anhang ${x.name} ---\n(nicht lesbar: ${String(err?.message ?? err).slice(0, 80)})`);
+    }
+  }
+  /* KI-first (17.12.2026): Was über die Grenze hinaus nicht gelesen wird, steht im Text — dann gilt die Mail als
+     „nicht vollständig gelesen“ und wird nie still abgelegt (lauf.ts inhaltUnvollstaendig). */
+  if (alle.length > pdfs.length) teile.push(`(weitere ${alle.length - pdfs.length} PDF-Anhänge nicht gelesen)`);
   for (const x of pdfs) {
     try {
       const d = await originalDatei(e, x.nr);

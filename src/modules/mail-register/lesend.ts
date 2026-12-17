@@ -21,7 +21,7 @@ import { eintragAus, ladeRegister, haengeAnRegister, ordnerUebergehen } from './
 import { textAusKoerper } from '../mail-eingang/index.js';
 import { graphGet } from '../../shared/m365/index.js';
 import type { MailboxZugang, RohMail, RegisterEintrag } from './types.js';
-import type { MailboxZugangsdaten } from './graph.js';
+import { kopfVerzeichnis, type MailboxZugangsdaten } from './graph.js';
 
 /** Was der stuendliche Lauf von einem Postfach braucht — nur Lesen. */
 export interface LeseQuelle {
@@ -36,6 +36,11 @@ export interface LeseQuelle {
    * Verschieben eine neue ID; gespeicherte IDs laufen dann ins 404.
    */
   idPerMessageId?(messageId: string): Promise<string | null>;
+  /**
+   * Kopfzeilen einer Mail (nur Graph; KI-first 17.12.2026): data@ lieferte bisher keine Kopfzeilen und keine
+   * Verlaufskennungen — Thread-Regel und Kopfprüfung liefen dort ins Leere (Vorlage E06).
+   */
+  kopf?(id: string): Promise<Record<string, string>>;
   /** Verbindung schliessen (IMAP); bei Graph ohne Wirkung. */
   schliessen(): Promise<void>;
 }
@@ -97,6 +102,10 @@ export function nurLesendGraph(
         url = typeof seite?.['@odata.nextLink'] === 'string' ? seite['@odata.nextLink'] : null;
       }
       return raus;
+    },
+    async kopf(id) {
+      const d: any = await hole(`${basis}/messages/${encodeURIComponent(id)}?$select=internetMessageHeaders`);
+      return kopfVerzeichnis(d?.internetMessageHeaders);
     },
     async idPerMessageId(messageId) {
       /* OData-Literal: einfache Anfuehrungszeichen werden verdoppelt. */
@@ -173,21 +182,26 @@ export function kopfAusRoh(roh: string): Record<string, string> {
 }
 
 /** Erster Textteil (plain vor html) aus einer IMAP-Bodystructure. */
+/** Klartextteile unter dieser Größe (Bytes) sind Platzhalter, wenn HTML daneben steht. */
+export const TEXT_PLATZHALTER = 200;
+
 export function textTeil(knoten: any): { part: string; html: boolean } | null {
-  const suche = (n: any, typ: string): string | null => {
+  const suche = (n: any, typ: string): { part: string; groesse: number } | null => {
     if (!n) return null;
     if (Array.isArray(n.childNodes) && n.childNodes.length) {
       for (const k of n.childNodes) { const t = suche(k, typ); if (t) return t; }
       return null;
     }
     if (String(n.type ?? '').toLowerCase() === typ
-      && String(n.disposition ?? '').toLowerCase() !== 'attachment') return n.part ?? '1';
+      && String(n.disposition ?? '').toLowerCase() !== 'attachment') return { part: n.part ?? '1', groesse: Number(n.size ?? 0) };
     return null;
   };
   const plain = suche(knoten, 'text/plain');
-  if (plain) return { part: plain, html: false };
   const html = suche(knoten, 'text/html');
-  return html ? { part: html, html: true } : null;
+  /* Platzhalter-Klartext (KI-first 17.12.2026: Yahoo-Newsletter mit 5 Byte text/plain und 29 KB HTML — die Bewertung sah
+     nichts): Ist der Klartext kürzer als TEXT_PLATZHALTER und gibt es HTML, gilt das HTML. */
+  if (plain && !(html && plain.groesse > 0 && plain.groesse < TEXT_PLATZHALTER && html.groesse > plain.groesse)) return { part: plain.part, html: false };
+  return html ? { part: html.part, html: true } : plain ? { part: plain.part, html: false } : null;
 }
 
 function anhangsnamenAus(knoten: any): string[] {

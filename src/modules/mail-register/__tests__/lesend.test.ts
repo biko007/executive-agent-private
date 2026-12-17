@@ -114,7 +114,8 @@ describe('nur lesend — Graph', () => {
 
   test('der Wrapper hat keine Methode zum Verschieben oder Ablegen', () => {
     const q = nurLesendGraph(graphFake(), z, async () => ({ value: [] }));
-    expect(Object.keys(q).sort()).toEqual(['anhangsnamen', 'gesendeteIds', 'idPerMessageId', 'mails', 'ordner', 'schliessen', 'text']);
+    /* `kopf` (17.12.2026, KI-first Punkt 0: Kopfzeilen für data@) liest nur internetMessageHeaders per GET. */
+    expect(Object.keys(q).sort()).toEqual(['anhangsnamen', 'gesendeteIds', 'idPerMessageId', 'kopf', 'mails', 'ordner', 'schliessen', 'text']);
     expect((q as any).verschiebe).toBeUndefined();
     expect((q as any).mime).toBeUndefined();
     expect((q as any).anhaenge).toBeUndefined();
@@ -228,5 +229,13 @@ describe('Hilfen', () => {
     expect(textTeil({ childNodes: [{ type: 'text/plain', part: '2', disposition: 'attachment' }, { type: 'text/html', part: '3' }] }))
       .toEqual({ part: '3', html: true });
     expect(textTeil({ childNodes: [{ type: 'application/pdf', part: '2' }] })).toBeNull();
+  });
+
+  test('Textteil: Platzhalter-Klartext neben HTML zählt nicht (KI-first 17.12.2026, Yahoo-Newsletter 5 Byte)', () => {
+    expect(textTeil({ childNodes: [{ type: 'text/plain', part: '1', size: 5 }, { type: 'text/html', part: '2', size: 29151 }] }))
+      .toEqual({ part: '2', html: true });
+    expect(textTeil({ childNodes: [{ type: 'text/plain', part: '1', size: 1200 }, { type: 'text/html', part: '2', size: 29151 }] }))
+      .toEqual({ part: '1', html: false });
+    expect(textTeil({ childNodes: [{ type: 'text/plain', part: '1', size: 5 }] })).toEqual({ part: '1', html: false });
   });
 });

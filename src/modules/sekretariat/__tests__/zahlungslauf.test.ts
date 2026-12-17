@@ -114,6 +114,30 @@ describe('Zahlungsangaben lesen (Test-DB)', () => {
     const r2 = await zl.zahlungsplaeneAktualisieren({ zustand, ki: ki as any });
     expect(r2.ki).toBe(0);   // unveränderter Schritt: nicht neu lesen
   });
+
+  test('P08 (KI-first 17.12.2026): Beleg mit Betrag ohne Zahlwort im Schritt geht an die KI, neuer Beleg liest neu', async () => {
+    const sp = await import('../speicher.js');
+    const db = await import('../../../shared/db/index.js');
+    const zl = await import('../zahlungslauf.js');
+    const basis = { objekt: 'MG24', status: 'offen', erstellt: '2026-12-01T00:00:00Z', aktualisiert: '2026-12-01T00:00:00Z', frist: null, vorschlag: 'a', begruendung: 't' };
+    const element = (k: string, betrag: number) => ({ kennung: k, typ: 'dokument', quelle: 'sharepoint', titel: `Beleg ${k}`, datum: '2026-12-01', status: 'abgelegt',
+      vorgang: 'v-z000000d', bewertung: { fakten: { betraege: [{ betrag, bezeichnung: 'Gesamtbetrag' }] } } });
+    await sp.schreibeAlles(db as any, { vorgaenge: [
+      { ...basis, kennung: 'v-z000000d', kurz: 'MG24-Schreiner', titel: 'MG24 Schreiner', naechsterSchritt: 'Arbeiten abnehmen.', elemente: ['d-z000000d'] },
+    ] as any, elemente: { 'd-z000000d': element('d-z000000d', 512.5) } as any });
+    let n = 0;
+    const ki = async () => { n++; return { text: '{"art":"ueberweisen","betrag":512.5,"empfaenger":"Schreiner","faellig":null,"konto":null,"zweck":null,"sicher":true,"frage":null}', tokensEin: 1, tokensAus: 1 }; };
+    await zl.zahlungsplaeneAktualisieren({ zustand, ki: ki as any });
+    expect(n).toBe(1);
+    await zl.zahlungsplaeneAktualisieren({ zustand, ki: ki as any });
+    expect(n).toBe(1);   // gleicher Belegstand: nicht neu lesen
+    await sp.schreibeAlles(db as any, { vorgaenge: [
+      { ...basis, kennung: 'v-z000000d', kurz: 'MG24-Schreiner', titel: 'MG24 Schreiner', naechsterSchritt: 'Arbeiten abnehmen.', elemente: ['d-z000000d', 'd-z000000e'],
+        zahlungsplan: (await db.query<any>(`SELECT daten->'zahlungsplan' AS p FROM sek_vorgaenge WHERE id = 'v-z000000d'`)).rows[0].p },
+    ] as any, elemente: { 'd-z000000d': element('d-z000000d', 512.5), 'd-z000000e': element('d-z000000e', 99) } as any });
+    await zl.zahlungsplaeneAktualisieren({ zustand, ki: ki as any });
+    expect(n).toBe(2);   // neuer Beleg mit Betrag: neu lesen
+  });
 });
 
 describe('Vermutetes Zahlungskonto (Liquidität, Owner 13.12.2026)', () => {

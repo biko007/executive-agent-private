@@ -14,10 +14,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import { vorschlagText, maskiere, type Regelwerk, type VorschlagCode } from '../mail-register/relevanz.js';
 import { ladeJson, schreibeJson, type NeuheitZeile } from '../neuheiten/bericht.js';
 import {
-  bewerteDok, brauchtText, dokAusschluss, dokKennung, endung, type DokRegeln,
+  bewerteDok, brauchtText, dokAusschluss, dokKennung, endung, TEXT_ENDUNGEN, textDateiInhalt, type DokRegeln,
 } from './relevanz.js';
 import type { DokDatei, DokQuelle } from './quellen.js';
 import type { DropboxAdapter } from '../../adapters/dropbox.js';
@@ -59,6 +60,22 @@ interface Stand {
   nachholen: Record<string, Array<DokDatei & { versuche: number }>>;
 }
 
+/** Inhaltsgleich mit einem SharePoint-Kandidaten gleicher Größe und Endung? Fehler → keine Kopie (geht zur Bewertung). */
+async function kopieNachInhalt(q: DokQuelle, d: DokDatei, lauf: Map<string, Array<{ q: DokQuelle; d: DokDatei }>>,
+  ausIndex: ((m: string) => Promise<Buffer[]>) | undefined, warn: (m: string) => void): Promise<boolean> {
+  const merkmal = `${d.groesse}.${endung(d.name)}`;
+  const sha = (b: Buffer) => crypto.createHash('sha256').update(b).digest('hex');
+  try {
+    const eigen = sha(await q.inhalt(d));
+    for (const k of lauf.get(merkmal) ?? []) if (sha(await k.q.inhalt(k.d)) === eigen) return true;
+    for (const b of ausIndex ? await ausIndex(merkmal) : []) if (sha(b) === eigen) return true;
+    return false;
+  } catch (e: any) {
+    warn(`doc-register: Kopienprüfung nach Inhalt fehlgeschlagen (${d.pfad}): ${String(e?.message ?? e).slice(0, 100)} — wird bewertet`);
+    return false;
+  }
+}
+
 export interface DokLaufOptionen {
   zustand: string;
   regeln: Regelwerk;
@@ -69,8 +86,14 @@ export interface DokLaufOptionen {
   jetzt?: Date;
   /** `<groesse>.<endung>` aller Dateien in SharePoint/OneDrive — erkennt Kopien in Dropbox/Austausch. */
   kopieMerkmale?: Set<string>;
+  /**
+   * KI-first (Owner-Freigabe 17.12.2026 15:43, Vorlage V18): Größe und Endung sind nur noch ein Kandidat. Kopie ist eine
+   * Datei erst, wenn ihr Inhalt (SHA-256) mit einer Datei gleicher Größe und Endung in SharePoint übereinstimmt. Liefert
+   * die Inhalte der SharePoint-Kandidaten aus dem Index; fehlt die Funktion, gilt nur der Abgleich im selben Lauf.
+   */
+  kopieInhalte?: (merkmal: string) => Promise<Buffer[]>;
   /** Text der ersten PDF-Seite; Vorgabe: pdftotext. Darf asynchron sein (Bildabschrift für PDFs ohne Textebene, 17.12.2026). */
-  ersteSeite?: (pdf: Buffer) => string | Promise<string>;
+  ersteSeite?: (pdf: Buffer, datei?: DokDatei) => string | Promise<string>;
   dropbox?: DropboxAdapter | null;
   log?: (m: string) => void;
   warn?: (m: string) => void;
@@ -145,13 +168,15 @@ export async function dokLauf(o: DokLaufOptionen): Promise<DokLaufErgebnis> {
   const log = o.log ?? (() => {});
   const warn = o.warn ?? (() => {});
   const jetzt = o.jetzt ?? new Date();
-  const ersteSeite = o.ersteSeite ?? pdfErsteSeite;
+  const ersteSeite = o.ersteSeite ?? ((b: Buffer) => pdfErsteSeite(b));
   const standPfad = path.join(o.zustand, 'stand.json');
   const stand = ladeJson<Stand>(standPfad, { version: 1, quellen: {}, nachholen: {} });
   stand.nachholen ??= {};
   const erg: DokLaufErgebnis = { texte: {}, neu: [], relevant: [], zaehler: {}, jeQuelle: {}, fehler: [], hinweise: [], zusammen: '' };
   if (o.alleSeitStart && !o.probe) throw new Error('alleSeitStart nur mit probe');
 
+  /* Dateien dieses Laufs aus SharePoint/OneDrive je Merkmal — für die Kopienprüfung nach Inhalt. */
+  const laufKopien = new Map<string, Array<{ q: DokQuelle; d: DokDatei }>>();
   for (const q of o.quellen) {
     const registerPfad = path.join(o.zustand, `${q.name}.jsonl`);
     const vorhanden = ladeDokRegister(registerPfad);
@@ -186,7 +211,11 @@ export async function dokLauf(o: DokLaufOptionen): Promise<DokLaufErgebnis> {
     /* Kopien in Dropbox/Austausch auch gegen Dateien desselben Laufs erkennen —
        der SharePoint-Index wird nur nachts abgeglichen. */
     if (!q.privat && q.name !== 'dropbox' && o.kopieMerkmale) {
-      for (const d of aend.dateien) o.kopieMerkmale.add(`${d.groesse}.${endung(d.name)}`);
+      for (const d of aend.dateien) {
+        const m = `${d.groesse}.${endung(d.name)}`;
+        o.kopieMerkmale.add(m);
+        laufKopien.set(m, [...(laufKopien.get(m) ?? []), { q, d }]);
+      }
     }
 
     const start = q.startIso ?? DOK_START;
@@ -223,10 +252,16 @@ export async function dokLauf(o: DokLaufOptionen): Promise<DokLaufErgebnis> {
         continue;
       }
       const kopie = q.name === 'dropbox' && /^\/austausch\//i.test(d.pfad)
-        && !!o.kopieMerkmale?.has(`${d.groesse}.${endung(d.name)}`);
+        && !!o.kopieMerkmale?.has(`${d.groesse}.${endung(d.name)}`)
+        && await kopieNachInhalt(q, d, laufKopien, o.kopieInhalte, warn);
       let text: string | undefined;
-      if (!dokAusschluss(d, o.dokRegeln, kopie) && brauchtText(d, o.dokRegeln) && d.groesse <= MAX_TEXT_BYTES) {
-        try { text = await ersteSeite(await q.inhalt(d)); } catch (e: any) {
+      /* KI-first (17.12.2026): auch „Dateityp“ und „Privat (Eltern)“ gehen zur KI — dann mit Inhalt, nicht nur Name. */
+      const ausGrund = dokAusschluss(d, o.dokRegeln, kopie);
+      if ((!ausGrund || ausGrund === 'Dateityp' || ausGrund === 'Privat (Eltern)') && brauchtText(d, o.dokRegeln) && d.groesse <= MAX_TEXT_BYTES) {
+        try {
+          const roh = await q.inhalt(d);
+          text = TEXT_ENDUNGEN.test(endung(d.name)) ? textDateiInhalt(roh) : await ersteSeite(roh, d);
+        } catch (e: any) {
           const versuche = ((d as any).versuche ?? 0) + 1;
           if (versuche < MAX_VERSUCHE) { nachholen.push({ ...d, versuche }); continue; }
           warn(`doc-register ${q.name}: erste Seite nicht lesbar, nur Name bewertet: ${d.pfad}`);

@@ -78,7 +78,9 @@ beforeAll(async () => {
       ('mg24', 'MG24', 'Marktgasse 24', '78532', 'Tuttlingen', 'residential', 'Test'), ('n24', 'N24', 'Nonnenburgstraße 24', '78532', 'Tuttlingen', 'mixed', 'Test');
     -- wie Produktion (angelegt 11.10.2026 per Skript, nicht per Migration)
     INSERT INTO cost_categories (code, name, umlagefaehig_default) VALUES ('niederschlagswasser', 'Niederschlagswasser', true) ON CONFLICT DO NOTHING;
-    INSERT INTO system_settings (key, value) VALUES ('expense_rules', '[{"id":"test-dummy","property":"n24","match":{"counterparty":"nie-treffer"},"cost_category":"wasser","umlagefaehig":true,"service_period":"rechnungsmonat","anteil":1,"sicherheit":"hoch"}]');
+    /* Seit 17.12.2026 (B09) bucht nur noch eine ausdrückliche Ausgabenregel selbst, nicht die Historie: Koch an MG24 als
+       bestätigte Regel, damit Doppelbuchungsschutz, Trockenlauf und Rücknahme weiter am festen Weg geprüft werden. */
+    INSERT INTO system_settings (key, value) VALUES ('expense_rules', '[{"id":"test-dummy","property":"n24","match":{"counterparty":"nie-treffer"},"cost_category":"wasser","umlagefaehig":true,"service_period":"rechnungsmonat","anteil":1,"sicherheit":"hoch"},{"id":"test-koch","property":"mg24","match":{"counterparty":"Koch Brennstoffe"},"cost_category":"heizung","umlagefaehig":true,"service_period":"lieferdatum","anteil":1,"sicherheit":"hoch"}]');
   `);
   // Historie: Koch zweimal Heizung (eindeutig), Maurer mit zwei verschiedenen Kostenarten (nicht eindeutig).
   const kat = async (code: string) => (await p.query('SELECT id FROM cost_categories WHERE code = $1', [code])).rows[0].id;
@@ -131,7 +133,8 @@ describe('Reine Prüfungen', () => {
       { lieferant: 'H. Maurer GmbH', kostenart: 'instandhaltung', umlagefaehig: false },
       { lieferant: 'Elektro Reizner', kostenart: 'instandhaltung', umlagefaehig: false },
     ];
-    expect(ba.kostenartBestimmen('Koch Brennstoffe RE 1', 'mg24', 100, '2026-12-01', [], h)).toMatchObject({ kostenart: 'heizung' });
+    /* Seit 17.12.2026 (B09): einheitliche Historie ist nur Vergleich, keine feste Kostenart → KI-Weg, Vorschlag. */
+    expect(ba.kostenartBestimmen('Koch Brennstoffe RE 1', 'mg24', 100, '2026-12-01', [], h)).toMatchObject({ grund: expect.stringMatching(/Historie: \d+ frühere Buchungen .* als heizung — nur Vergleich/) });
     expect(ba.kostenartBestimmen('Fa. Maurer RE 1', 'mg24', 100, '2026-12-01', [], h)).toMatchObject({ grund: expect.stringMatching(/2 verschiedenen Kostenarten/) });
     expect(ba.kostenartBestimmen('Reizner Rechnung', 'mg24', 100, '2026-12-01', [], h)).toMatchObject({ grund: expect.stringMatching(/erst eine/) });
     expect(ba.kostenartBestimmen('ISTA Servicerechnung', 'mg24', 100, '2026-12-01', [], h)).toMatchObject({ grund: expect.stringMatching(/noch nie gebucht/) });
@@ -160,7 +163,8 @@ describe('Buchen gegen die Datenbank', () => {
     expect(r1.gebucht).toBe(1);
     const b = await buchungen();
     expect(b).toHaveLength(1);
-    expect(b[0]).toMatchObject({ vendor_name: 'Matthias Koch Brennstoffe, Trossingen', invoice_number: '206999', amount_gross: '1905.14', umlagefaehig: true });
+    /* Lieferantenname aus der Ausgabenregel (fester Weg seit B09, 17.12.2026); bis dahin aus der Historie. */
+    expect(b[0]).toMatchObject({ vendor_name: 'Koch Brennstoffe', invoice_number: '206999', amount_gross: '1905.14', umlagefaehig: true });
     expect(b[0].invoice_date.toISOString().slice(0, 10)).toBe('2026-12-04');
     expect(b[0].document_path).toBe('6-Marktgasse 24/Gebäudeakte/6. Rechnungen/Koch/2026-12-04_Koch.pdf');
     expect((await vorgangDaten('v-b0000001')).buchung).toMatchObject({ status: 'gebucht', buchungId: b[0].id });
@@ -251,6 +255,8 @@ describe('Bankvorschläge', () => {
     await db.query(`UPDATE system_settings SET value = $1 WHERE key = 'expense_rules'`, [JSON.stringify([
       { id: 'jahr', property: 'n24', match: { counterparty: 'vohrer' }, cost_category: 'versicherung', umlagefaehig: true, service_period: 'kalenderjahr', anteil: 1, sicherheit: 'hoch' },
       { id: 'monat', property: 'n24', match: { counterparty: 'swt' }, cost_category: 'versicherung', umlagefaehig: true, service_period: 'rechnungsmonat', anteil: 1, sicherheit: 'hoch' },
+      /* Koch-Regel bleibt für die folgenden Gruppen (fester Weg seit B09, 17.12.2026). */
+      { id: 'test-koch', property: 'mg24', match: { counterparty: 'Koch Brennstoffe' }, cost_category: 'heizung', umlagefaehig: true, service_period: 'lieferdatum', anteil: 1, sicherheit: 'hoch' },
     ])]);
     const gut = await vorschlag('jahr', 500, '2026-01-10', '2026-01-01', '2026-12-31');
     const abschlag = await vorschlag('monat', 50, '2026-02-15', '2026-02-01', '2026-02-28');

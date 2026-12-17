@@ -64,7 +64,24 @@ export interface Bewertung {
    * Person, Thema, Einheit. Optional; unbekannte legt bezug.ts als neuen Bezug an.
    */
   bezuege?: Array<{ art: 'einheit' | 'fahrzeug' | 'vertrag' | 'firma' | 'person' | 'thema'; titel: string; merkmal: string | null }>;
+  /**
+   * KI-first (Owner-Freigabe 17.12.2026 15:43): Ergebnis der Zuordnung — bestehend (Kennung in vorgang.bestehend), neu oder
+   * unklar (mehrere Akten möglich; dann wird nicht still zugeordnet). Optional, ältere Bewertungen haben es nicht.
+   */
+  zuordnung?: 'bestehend' | 'neu' | 'unklar' | null;
+  /** Begründung der Zuordnung bzw. Kennungen der möglichen Akten bei „unklar“. */
+  zuordnungGrund?: string | null;
+  /**
+   * Was die Post für eine BESTEHENDE Akte bedeutet (Punkt 6): erfuellt = worauf gewartet wurde, ist eingetroffen;
+   * geaendert = neue Sachlage, Handlung nötig; info = nur Information, nichts zu tun; unklar. Entscheidet über das Wecken.
+   */
+  wirkung?: 'erfuellt' | 'geaendert' | 'info' | 'unklar' | null;
+  /** Fundstelle für die Wirkung: kurzes wörtliches Zitat aus der Post. */
+  fundstelle?: string | null;
 }
+
+export const ZUORDNUNGEN = ['bestehend', 'neu', 'unklar'] as const;
+export const WIRKUNGEN = ['erfuellt', 'geaendert', 'info', 'unklar'] as const;
 
 const BEZUG_ARTEN_KI = ['einheit', 'fahrzeug', 'vertrag', 'firma', 'person', 'thema'] as const;
 
@@ -139,6 +156,11 @@ export function pruefeBewertung(roh: unknown): { ok: true; wert: Bewertung } | {
       /* Ungültige Einträge fallen still weg — Bezüge sind Zusatz, kein Pflichtteil der Bewertung. */
       bezuege: liste(o.bezuege).filter((x: any) => BEZUG_ARTEN_KI.includes(x?.art) && text(x?.titel))
         .slice(0, 6).map((x: any) => ({ art: x.art, titel: text(x.titel, 80), merkmal: text(x.merkmal, 60) || null })),
+      /* Ungültige Werte fallen still weg (alte Logik greift dann); „bestehend“ ohne Kennung ist kein bestehend. */
+      zuordnung: ZUORDNUNGEN.includes(o.zuordnung) && !(o.zuordnung === 'bestehend' && !o.vorgang?.bestehend) ? o.zuordnung : null,
+      zuordnungGrund: text(o.zuordnungGrund, 300) || null,
+      wirkung: WIRKUNGEN.includes(o.wirkung) ? o.wirkung : null,
+      fundstelle: text(o.fundstelle, 200) || null,
     },
   };
 }
@@ -162,5 +184,9 @@ export const SCHEMA_TEXT = `{
   "naechsterSchritt": "konkret: bei c der Antworttext in Stichpunkten, bei a Objekt/Kostenart/Betrag, bei d Datum und Quelle",
   "kurzfassung": "${KURZFASSUNG_REGEL.replace(/"/g, "'")}",
   "bezuege": [ { "art": "einheit | fahrzeug | vertrag | firma | person | thema", "titel": "bekannter Bezug: genau der Titel aus der Bezugsliste; neu: kurz, z. B. Vertrag „Vodafone Kabel L19“; Thema nur das große, dauerhafte Thema, z. B. „Heizung MG24“ (alles zu Kessel, Pellets, Heizöl, Wärmepumpe, Sole/Erdwärme, Heizungsteilen), „Jagd“, „Buchhaltung“, „Steuererklärung 2025“ – je Objekt ein Thema Heizung; nie Bauteile, Seriennummern, Einzelaufträge oder eine Bestell-, Rechnungs- oder Belegnummer als Thema", "merkmal": "Kennzeichen, Vertrags-/Kunden-/Policennummer | null" } ],
+  "zuordnung": "bestehend (Kennung steht in vorgang.bestehend) | neu (keine passende Akte unter allen angebotenen, auch erledigten/ruhenden) | unklar (mehrere Akten möglich oder Identität nicht sicher)",
+  "zuordnungGrund": "ein Satz: welches Merkmal die Akte trägt (Nummer, Gegenüber, Objekt, Verlauf) bzw. bei unklar die möglichen Kennungen",
+  "wirkung": "nur bei bestehend: erfuellt (worauf die Akte wartet, ist eingetroffen) | geaendert (neue Sachlage, Handlung nötig) | info (nur Information, z. B. Danke, Eingangsbestätigung, Werbung desselben Absenders — nichts zu tun) | unklar | null",
+  "fundstelle": "kurzes wörtliches Zitat aus der Post, das die Wirkung belegt | null",
   "absender": "nur bei c/e: A (Jürgen Bickel: Behörde, Vertrag/Kündigung, Anwalt, Bank, Vermögen, Familie, persönliche Beziehung, Mieter) | B (Hans Dampf, Agent: Routine – Belege nachfordern, Termine, Rückfragen bei Dienstleistern/Shops, Erinnerungen an Mitarbeiter, Statusabfragen) | null"
 }`;

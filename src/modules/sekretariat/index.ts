@@ -9,7 +9,7 @@
  */
 export { ARTEN, VORSCHLAEGE, VORSCHLAG_TEXT, pruefeBewertung, SCHEMA_TEXT } from './schema.js';
 export type { Bewertung, Art, Vorschlag } from './schema.js';
-export { vorfilter, zweitesNetz, gesundheitImText } from './element.js';
+export { vorfilter, zweitesNetz, gesundheitImText, gesundheitBefund, istFamilie, pruefeModellEingabe, GesundheitsSperre } from './element.js';
 export type { Element, NetzTreffer } from './element.js';
 export { anthropicClient, bewerteMitKi, systemPrompt, systemBloecke, systemBloeckeApi, nutzerPrompt, ohneDropboxAblage, maskiereBewertung, kostenUsd, ohneZugangsdaten } from './ki.js';
 export type { Kontext, KiClient, KiAntwort } from './ki.js';
@@ -21,7 +21,7 @@ export type { ElementStand, Vorgang, LaufErgebnis, Zaehler, SekretariatDeps } fr
 export type { DringendMerker } from './bericht.js';
 export { vorgangsFrist } from './lauf.js';
 export { zahlungsplaeneAktualisieren, zahlungsliste, zahlungsZeile, bildeListe, type Zahlungsliste, type Zahlungsplan } from './zahlungslauf.js';
-export { ladeKorrekturen, speichereKorrektur, korrekturZeilen, wendeAn } from './korrektur.js';
+export { ladeKorrekturen, speichereKorrektur, korrekturZeilen, passendeKorrekturen, fallbezogen, wendeAn } from './korrektur.js';
 export type { Korrektur } from './korrektur.js';
 export { stundenReportSekretariat, telegramZeilen, dringendZeilen, dringendAuswahl, dringendGrundstand, betraegeVon, BETRAG_UNPLAUSIBEL, DRINGEND_TAGE, DRINGEND_BETRAG, vorgangsZeilen, vorgangsTabelle, vorgangZelle, freigabeZeilen, einzelTabelle, elementKurz } from './bericht.js';
 export {

@@ -13,8 +13,10 @@ export type Abfrage = (sql: string, p?: unknown[]) => Promise<{ rows: any[] }>;
 
 export const OWNER_VORGABEN = [
   'Objektkürzel intern: MG24, MG22, N24, L19, S28, D4, I83, ZZ5 (Zelterweg 5 = Privatadresse des Owners; Lieferungen dorthin sind kein Objektbezug), abc-raum.',
-  'Private Käufe und Abos (PayPal, Amazon, Lieferando, Vodafone, Midjourney, Oura, Yahoo, NYT, Starlink, Getränke, Gemüsekiste …): nur eine Rechnung/ein Beleg ist relevant, Vorschlag a mit Objekt „privat" (Privatausgaben); Bestell- und Versandbestätigungen sind nicht relevant.',
-  'Vereins- und Ehrenamtspost (FoTA/Tower Ateliers, BvCW, Historische Fahrräder, Rotary) ist nicht relevant, außer sie verlangt eine Zahlung oder Frist vom Owner.',
+  /* KI-first (Owner-Freigabe 17.12.2026 15:43, Punkt 7, Gutachten §6 Nr. 1): „Bestell- und Versandbestätigungen sind
+     nicht relevant“ (KV1) gestrichen — die KI prüft jede Verpflichtung. */
+  'Private Käufe und Abos (PayPal, Amazon, Lieferando, Vodafone, Midjourney, Oura, Yahoo, NYT, Starlink, Getränke, Gemüsekiste …): eine Rechnung/ein Beleg ist relevant, Vorschlag a mit Objekt „privat" (Privatausgaben). Bestell- und Versandbestätigungen sind relevant, wenn sie eine Zahlung, Frist, Lieferstörung, Rücksendung oder Erstattung betreffen oder der Betrag ab 500 € liegt; sonst reine Information. Eine Abo- oder Vertragsbestätigung („Abo bestätigt“, „Abonnement aktiviert“, Verlängerung) mit Preis ist eine laufende Zahlung und damit relevant.',
+  'Vereins- und Ehrenamtspost (FoTA/Tower Ateliers, BvCW, Historische Fahrräder, Rotary) ist nicht relevant, außer sie verlangt eine Zahlung oder Frist vom Owner. Eine Abstimmung, Stimmabgabe, Rückmeldung oder Entscheidung, die der Owner (auch als Vorstand oder Mitglied) bis zu einem Termin abgeben soll, IST eine solche Frist — relevant, auch wenn die Mail weitergeleitet ist und eine fehlende Stimme als Enthaltung zählt.',
   'Angelegenheiten der Eltern des Owners (Ordner Papa/Mama, Rente, Witwenrente) sind kein Objektbezug.',
   'Mails werden nie gesendet, nur als Entwurf vorbereitet. Buchungen und Fristen nur als Vorschlag.',
   'Zugangsdaten und Passwörter werden nie in bikosoc gespeichert (Owner-Regel). Mails mit Zugangsdaten: Vorschlag f (Kenntnis), nur festhalten, für wen der Zugang besteht; keinen Passwortwechsel vorschlagen.',

@@ -64,10 +64,16 @@ describe('Prompt-Cache', () => {
 
 describe('Kosten', () => {
   test('Listenpreis claude-sonnet-5-5 (seit 09.12.2026): 2 $ ein, Cache lesen 0,10 $, schreiben 2,50 $, aus 10 $', () => {
-    expect(kostenUsd(1_000_000, 0)).toBe(2);
-    expect(kostenUsd(1_000_000, 0, 1_000_000, 0)).toBeCloseTo(0.1, 6);
-    expect(kostenUsd(1_000_000, 0, 0, 1_000_000)).toBeCloseTo(2.5, 6);
-    expect(kostenUsd(0, 1_000_000)).toBe(10);
+    expect(kostenUsd(1_000_000, 0, 0, 0, 'claude-sonnet-5-5')).toBe(2);
+    expect(kostenUsd(1_000_000, 0, 1_000_000, 0, 'claude-sonnet-5-5')).toBeCloseTo(0.1, 6);
+    expect(kostenUsd(1_000_000, 0, 0, 1_000_000, 'claude-sonnet-5-5')).toBeCloseTo(2.5, 6);
+    expect(kostenUsd(0, 1_000_000, 0, 0, 'claude-sonnet-5-5')).toBe(10);
+  });
+  test('Listenpreis claude-opus-5-5 (Produktionsmodell seit 17.12.2026): 4 $ ein, Cache lesen 0,20 $, schreiben 5 $, aus 20 $', () => {
+    expect(kostenUsd(1_000_000, 0)).toBe(4);
+    expect(kostenUsd(1_000_000, 0, 1_000_000, 0)).toBeCloseTo(0.2, 6);
+    expect(kostenUsd(1_000_000, 0, 0, 1_000_000)).toBeCloseTo(5, 6);
+    expect(kostenUsd(0, 1_000_000)).toBe(20);
   });
 });
 

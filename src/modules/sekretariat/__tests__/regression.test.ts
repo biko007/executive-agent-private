@@ -31,11 +31,11 @@ test('Korrektur am Vorgang → erste und letzte Mail als Fall, Dokumente nicht, 
 describe('pruefeAntwort', () => {
   const f: Fall = { kennung: 'm-3', titel: '', herkunft: 'dashboard', zeit: '', soll: { vorgang: 'v-1', objekt: 'MG24', ersteMail: false } };
   test('Maurer-Fall: N24 statt MG24 ist falsch', () => {
-    expect(pruefeAntwort(f, { objekt: 'N24', bestehend: 'v-1' })).toEqual({ objektOk: false, vorgangOk: true });
+    expect(pruefeAntwort(f, { objekt: 'N24', bestehend: 'v-1' })).toEqual({ objektOk: false, vorgangOk: true, relevanzOk: null });
   });
   test('neuer Vorgang nur richtig, wenn die Mail die erste ihres Vorgangs ist; privat = kein Objekt', () => {
     expect(pruefeAntwort(f, { objekt: 'MG24', bestehend: null }).vorgangOk).toBe(false);
-    expect(pruefeAntwort({ ...f, soll: { ...f.soll, ersteMail: true, objekt: null } }, { objekt: 'privat', bestehend: null })).toEqual({ objektOk: true, vorgangOk: true });
+    expect(pruefeAntwort({ ...f, soll: { ...f.soll, ersteMail: true, objekt: null } }, { objekt: 'privat', bestehend: null })).toEqual({ objektOk: true, vorgangOk: true, relevanzOk: null });
   });
 });
 
@@ -60,4 +60,36 @@ test('kiStand ändert sich mit dem Prompt, sonst nicht', () => {
   fs.writeFileSync(path.join(d, 'ki.ts'), 'prompt B');
   expect(kiStand(d)).not.toBe(a);
   fs.rmSync(d, { recursive: true, force: true });
+});
+
+/* Pflichtfälle (KI-first, Owner-Freigabe 17.12.2026 15:43, Punkt 9): Relevanz muss stimmen; das Gate fällt sonst. */
+import { gate as gatePflicht, pruefeAntwort as pruefePflicht, PFLICHT } from '../regression.js';
+describe('Pflichtfälle K12', () => {
+  test('Soll-Relevanz wird geprüft', () => {
+    const f: any = { kennung: 'm-1', titel: 't', herkunft: 'pflicht', zeit: 'x', soll: { vorgang: 'v-1', objekt: null, ersteMail: false, relevant: true } };
+    expect(pruefePflicht(f, { objekt: null, bestehend: 'v-1', relevant: false }).relevanzOk).toBe(false);
+    expect(pruefePflicht(f, { objekt: null, bestehend: 'v-1', relevant: true }).relevanzOk).toBe(true);
+  });
+  test('Gate fällt bei einer verfehlten Pflicht-Relevanz, auch wenn die Quoten stimmen', () => {
+    const l: any = { zeit: '2026-12-17T16:00:00Z', stand: 's', modell: 'claude-sonnet-5-5', faelle: 100, bewertet: 100, objektOk: 100, vorgangOk: 100, kostenUsd: 1, fehler: 0, relevanzFaelle: 48, relevanzOk: 47 };
+    expect(gatePflicht([l], 's', 'claude-sonnet-5-5').ok).toBe(false);
+    expect(gatePflicht([{ ...l, relevanzOk: 48 }], 's', 'claude-sonnet-5-5').ok).toBe(true);
+  });
+  test('Gate fällt, wenn ein Pflichtfall nicht geprüft werden konnte (Befund 17.12.2026: 29 von 48)', () => {
+    const l: any = { zeit: '2026-12-17T16:00:00Z', stand: 's', modell: 'claude-sonnet-5-5', faelle: 100, bewertet: 100, objektOk: 100, vorgangOk: 100, kostenUsd: 1, fehler: 19,
+      relevanzFaelle: 29, relevanzOk: 29, pflichtSoll: 48 };
+    expect(gatePflicht([l], 's', 'claude-sonnet-5-5')).toMatchObject({ ok: false, grund: expect.stringMatching(/29\/48 geprüft/) });
+    expect(gatePflicht([{ ...l, relevanzFaelle: 48, relevanzOk: 48 }], 's', 'claude-sonnet-5-5').ok).toBe(true);
+  });
+  test('Gate zählt nur Läufe mit dem Produktionsmodell', () => {
+    const l: any = { zeit: 'x', stand: 's', modell: 'claude-opus-5-5', faelle: 1, bewertet: 1, objektOk: 1, vorgangOk: 1, kostenUsd: 1, fehler: 0 };
+    expect(gatePflicht([l], 's', 'claude-sonnet-5-5').ok).toBe(false);
+  });
+  test('Prüfsatz enthält 40 Rechnungen, 2 Newsletter, Krusche, Fehlweckung MG24, Q05', () => {
+    expect(PFLICHT.filter((p) => p.was.startsWith('Rechnung'))).toHaveLength(40);
+    expect(PFLICHT.filter((p) => !p.relevant)).toHaveLength(2);
+    expect(PFLICHT.some((p) => p.was === 'Krusche')).toBe(true);
+    expect(PFLICHT.some((p) => p.kennung === 'm-ac668ce7' && p.vorgang === 'v-cc9be6d1')).toBe(true);
+    expect(PFLICHT.some((p) => p.was.startsWith('Q05'))).toBe(true);
+  });
 });

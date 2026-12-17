@@ -75,10 +75,14 @@ describe('dringendAuswahl — Merker', () => {
     const m2 = { 'v-00000001': { frist: '2026-11-16', gemeldet: '2026-11-14T08:00:00Z' } };
     expect(dringendAuswahl({ ergebnis: lauf(vorgang(), spaeter) as any, elemente: { 'm-1': spaeter } as any, jetzt, merker: m2 }).zeilen).toEqual([]);
   });
-  test('Betrag > 100.000 € (Extraktionsfehler) löst nie Dringend aus', () => {
-    // auch mit naher Frist kein Dringend (Owner-Vorgabe wörtlich)
+  test('Betrag > 100.000 € (Extraktionsfehler) löst nie die Betragswarnung aus — die nahe Frist warnt trotzdem (Q05, 17.12.2026)', () => {
+    /* Owner-Freigabe 17.12.2026 15:43 („Q05: Betrag > 100.000 € darf die Fristwarnung nicht unterdrücken“): nahe Frist →
+       Dringend mit „Betrag unklar“, ohne die Zahl. Bis 17.12.2026 unterdrückte der Betrag die Warnung ganz. */
     const nah = mitFrist('2026-11-16', 1_500_000);
-    expect(dringendAuswahl({ ergebnis: lauf(vorgang(), nah) as any, elemente: { 'm-1': nah } as any, jetzt, merker: {} }).zeilen).toEqual([]);
+    const z = dringendAuswahl({ ergebnis: lauf(vorgang({ frist: '2026-11-16' }), nah) as any, elemente: { 'm-1': nah } as any, jetzt, merker: {} }).zeilen;
+    expect(z).toHaveLength(1);
+    expect(z[0]).toContain('Betrag unklar');
+    expect(z[0]).not.toContain('1.500.000');
     const e = mitFrist('2026-11-30', 1_500_000);
     expect(dringendAuswahl({ ergebnis: lauf(vorgang(), e) as any, elemente: { 'm-1': e } as any, jetzt, merker: {} }).zeilen).toEqual([]);
     expect(betraegeVon([e as any])).toEqual({ plausibel: 0, unplausibel: 1_500_000 });

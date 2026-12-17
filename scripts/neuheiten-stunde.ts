@@ -41,7 +41,7 @@ import {
 } from '../src/modules/doc-register/quellen.js';
 import { ladeDokRegeln, dokRegelnErgaenzen } from '../src/modules/doc-register/relevanz.js';
 import { dokLauf, dokZeile, ABLAGE, pdfErsteSeite, ladeDokRegister, type DokLaufErgebnis } from '../src/modules/doc-register/lauf.js';
-import { dokKennung } from '../src/modules/doc-register/relevanz.js';
+import { dokKennung, BILD_ENDUNGEN, endung } from '../src/modules/doc-register/relevanz.js';
 import { ladeEigeneAblagen } from '../src/modules/doc-register/eigene-ablage.js';
 import { erstelleMailboxZugang } from '../src/modules/mail-register/index.js';
 import { nurLesendGraph, dataText } from '../src/modules/mail-register/lesend.js';
@@ -61,7 +61,10 @@ import { eigeneAntworten } from '../src/modules/sekretariat/gesendet.js';
 import { nichtZugeordnet, nichtZugeordnetZeile } from '../src/modules/sekretariat/nicht-zugeordnet.js';
 import { zahlungsabgleich, buchungenNachziehen } from '../src/modules/sekretariat/zahlungsabgleich.js';
 import { schlussAbgleich } from '../src/modules/sekretariat/schlussregel.js';
-import { anthropicBildLeser, bildAbschrift } from '../src/modules/sekretariat/belegdaten.js';
+import { anthropicBildLeser, bildAbschrift, bildDateiText } from '../src/modules/sekretariat/belegdaten.js';
+import { VektorSpeicher, vektorDatei } from '../src/modules/sekretariat/kandidatensuche.js';
+import { einbetten } from '../src/modules/hans-dampf/einbettung.js';
+import { gesundheitBefund } from '../src/modules/sekretariat/element.js';
 import { bankOrdnerLauf } from '../src/modules/banking/quellen.js';
 import { paypalAbgleich } from '../src/modules/banking/paypal-abgleich.js';
 import { berichtsDateien } from '../src/modules/sekretariat/eigene-artefakte.js';
@@ -75,7 +78,9 @@ import { firmenBenennen } from '../src/modules/sekretariat/firmennamen.js';
 import { erzeugeAbschluesse } from '../src/modules/sekretariat/abschluss.js';
 import { belegautomatik, bankvorschlaegeAutomatik, AUTO_START } from '../src/modules/sekretariat/belegautomatik.js';
 import { zuordnungsFragen, vorgaengeSeitVorlauf, VORBRIEFING_DECKEL_USD, zahlungsplaeneAktualisieren } from '../src/modules/sekretariat/index.js';
-import { pdfAnhaengeText } from '../src/modules/sekretariat/original.js';
+import { pdfAnhaengeText, originalAnsicht, originalDatei, pdfText } from '../src/modules/sekretariat/original.js';
+import { stichprobeFaellig, stichprobePruefen, speichereStichprobe, istStill, STICHPROBE_TAGE } from '../src/modules/sekretariat/stichprobe.js';
+import { kostenUsd } from '../src/modules/sekretariat/ki.js';
 import { leseZeitplan, tagesplan, faelligerVorlauf, ZEITPLAN_ALT_STUNDEN } from '../src/modules/briefing/index.js';
 import type { VorbriefingStand } from '../src/modules/briefing/index.js';
 import { ImapFlow } from 'imapflow';
@@ -126,6 +131,20 @@ async function graphRoh(url: string): Promise<Buffer> {
   const r = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(60_000) });
   if (!r.ok) throw new Error(`graph content ${r.status}`);
   return Buffer.from(await r.arrayBuffer());
+}
+
+/** SharePoint-Dateien gleicher Größe und Endung als Bytes (höchstens 5) — Kopienprüfung nach Inhalt (KI-first, V18). */
+async function kopieInhalte(merkmal: string): Promise<Buffer[]> {
+  const [groesse, ext] = [merkmal.slice(0, merkmal.indexOf('.')), merkmal.slice(merkmal.indexOf('.') + 1)];
+  const { query, closePool } = await import('../src/shared/db/index.js');
+  let zeilen: Array<{ drive_id: string; graph_item_id: string }> = [];
+  try {
+    zeilen = (await query(`select drive_id, graph_item_id from sharepoint_files where missing_since is null and size = $1
+      and lower(substring(name from '\\.([A-Za-z0-9]+)$')) = $2 and graph_item_id is not null limit 5`, [Number(groesse), ext])).rows as any;
+  } finally { await closePool(); }
+  const raus: Buffer[] = [];
+  for (const z of zeilen) raus.push(await graphRoh(`https://graph.microsoft.com/v1.0/drives/${z.drive_id}/items/${z.graph_item_id}/content`));
+  return raus;
 }
 
 /** Laufwerk der SharePoint-Dokumente und Merkmale fuer Kopien — aus dem Index. */
@@ -295,7 +314,7 @@ async function lauf(): Promise<number> {
       fehler.push(...qf);
       dok = await dokLauf({
         zustand: DOK_ZUSTAND, regeln, dokRegeln, quellen, probe, nachlauf, jetzt,
-        kopieMerkmale: kopien, dropbox: app?.adapter ?? null, log, warn,
+        kopieMerkmale: kopien, kopieInhalte, dropbox: app?.adapter ?? null, log, warn,
       });
       fehler.push(...dok.fehler, ...dok.hinweise);
       log(dok.zusammen);
@@ -389,15 +408,18 @@ const sekNachlauf = argv.includes('--sekretariat-nachlauf');
 /** Nur den Nachlauf-Report aus dem Speicher neu schreiben — ohne Erfassen, ohne KI. */
 const sekNurBericht = argv.includes('--sekretariat-bericht');
 
+/* KI-first (17.12.2026): Mehr Post geht an die KI (Newsletter, Paket, System, Spam). Der Deckel begrenzt nur noch einen
+   Ausreißer (Rückstau mit Alarm nach 3 h, lauf.ts), nicht die Qualität: mindestens 400 Bewertungen je Stunde. */
+const DECKEL_MIN = 400;
 /** Modus und Deckel aus artifacts/personal/sekretariat/einstellungen.json; Rückweg = `"modus": "regeln"` (wirkt beim nächsten Lauf). */
 function sekEinstellungen(): { modus: 'ki' | 'regeln'; deckelProStunde: number } {
   try {
     const r = JSON.parse(fs.readFileSync(SEK_EINSTELLUNGEN, 'utf-8'));
-    return { modus: r.modus === 'ki' ? 'ki' : 'regeln', deckelProStunde: Number(r.deckelProStunde) > 0 ? Number(r.deckelProStunde) : 60 };
+    return { modus: r.modus === 'ki' ? 'ki' : 'regeln', deckelProStunde: Math.max(DECKEL_MIN, Number(r.deckelProStunde) > 0 ? Number(r.deckelProStunde) : DECKEL_MIN) };
   } catch {
     /* Ohne Einstellungsdatei bleibt es bei den Regeln — eingeschaltet wird das
        Sekretariat bewusst mit `"modus": "ki"` (nach Nachlauf und Review). */
-    return { modus: 'regeln', deckelProStunde: 60 };
+    return { modus: 'regeln', deckelProStunde: DECKEL_MIN };
   }
 }
 
@@ -413,10 +435,15 @@ async function dataElemente(bekannt: (k: string) => boolean, seit: string): Prom
   const elemente: Element[] = [];
   for (const e of offen) {
     let text = '';
-    try { text = (await dataText(q, e)).slice(0, 3000); } catch { fehler.push(`data@: Text nicht lesbar (${String(e.betreff).slice(0, 40)})`); continue; }
+    /* KI-first 17.12.2026: voller Text (die Kürzung auf 3.000 Zeichen entfällt, das Netz liest alles) und die
+       Kopfzeilen mit Verlaufskennungen — sonst greifen Thread-Regel und Kopfprüfung bei data@ nicht (Vorlage E06). */
+    try { text = await dataText(q, e); } catch { fehler.push(`data@: Text nicht lesbar (${String(e.betreff).slice(0, 40)})`); continue; }
+    let kopf: Record<string, string> = {};
+    try { kopf = q.kopf ? await q.kopf(e.graphId) : {}; } catch { fehler.push(`data@: Kopfzeilen nicht lesbar (${String(e.betreff).slice(0, 40)})`); }
+    const threadIds = `${kopf['in-reply-to'] ?? ''} ${kopf['references'] ?? ''}`.match(/<[^<>\s]+>/g) ?? [];
     elemente.push({ typ: 'mail', kennung: kurzId(String(e.messageId).trim()), quelle: 'data', datum: e.empfangenIso, titel: e.betreff,
-      von: e.absender, vonName: e.absenderName, text, anhaenge: e.anhaenge, messageId: String(e.messageId).trim(), threadIds: [],
-      ordner: e.ordner, kopf: {} });
+      von: e.absender, vonName: e.absenderName, text, anhaenge: e.anhaenge, messageId: String(e.messageId).trim(),
+      threadIds: [...new Set(threadIds.map((t) => t.toLowerCase()))], ordner: e.ordner, kopf });
   }
   return { elemente, fehler };
 }
@@ -730,16 +757,26 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
   }
   /* Bildabschrift für PDFs ohne Textebene (Owner 17.12.2026): nur im KI-Modus, mit Ablage je Dateiinhalt und Deckel. */
   const bildText = !nachlaufModus && sekEinstellungen().modus === 'ki' && env('ANTHROPIC_API_KEY') ? bildAbschrift(anthropicBildLeser(env('ANTHROPIC_API_KEY'))) : null;
+  /* Fotos und Bildschirmfotos (Dateien und Mailanhänge) über denselben Bildleser, KI-first 17.12.2026. */
+  const bildDatei = bildText ? bildDateiText(anthropicBildLeser(env('ANTHROPIC_API_KEY'))) : null;
   let dok: DokLaufErgebnis | null = null;
   try {
     const { quellen, kopien, fehler: qf } = await dokQuellen();
     hinweise.push(...qf);
     dok = await dokLauf({ zustand: DOK_ZUSTAND, regeln, dokRegeln, quellen, probe: nachlaufModus, nachlauf: nachlaufModus,
-      alleSeitStart: nachlaufModus, jetzt, kopieMerkmale: kopien, dropbox: app?.adapter ?? null, log, warn,
-      ersteSeite: async (b) => {
+      alleSeitStart: nachlaufModus, jetzt, kopieMerkmale: kopien, kopieInhalte, dropbox: app?.adapter ?? null, log, warn,
+      ersteSeite: async (b, d) => {
+        /* Bilddatei: Gesundheitssperre wie bei Bild-PDFs, dann Bildinhalt statt leerem Text. */
+        if (d && BILD_ENDUNGEN.test(endung(d.name))) {
+          if (!bildDatei || gesundheitBefund({ typ: 'dokument', titel: d.name, pfad: d.pfad })) return '';
+          const bt = await bildDatei(b).catch(() => '');
+          return bt ? `(Bildinhalt)\n${bt}` : '';
+        }
         const t = pdfErsteSeite(b, 2);
-        /* Bild-PDF (Scan, „Print To PDF“): Abschrift statt leerem Text (Owner 17.12.2026, SWT-Rechnung in Scans nicht erkannt). */
+        /* Bild-PDF (Scan, „Print To PDF“): Abschrift statt leerem Text (Owner 17.12.2026, SWT-Rechnung in Scans nicht erkannt).
+           Gesundheitssperre (17.12.2026): Datei mit Gesundheitsbefund in Name/Pfad geht nie an das Modell. */
         if (t.replace(/\s+/g, ' ').trim().length >= 40 || !bildText) return t;
+        if (d && gesundheitBefund({ typ: 'dokument', titel: d.name, pfad: d.pfad })) return t;
         const b2 = await bildText(b).catch(() => '');
         return b2 ? `(Bildabschrift)\n${b2}` : t;
       } });
@@ -769,7 +806,8 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
       zustand: SEK_ZUSTAND, regeln, dokRegeln, ki: anthropicClient(env('ANTHROPIC_API_KEY')), kontext: ohneVorgaenge,
       deckelProStunde: nachlaufModus ? null : einst.deckelProStunde, jetzt, log,
       // PDF-Anhänge vor der Bewertung lesen (Owner 07.12.2026: „das geht nie ohne“).
-      anhangLesen: (e) => pdfAnhaengeText(e as any, { bildText: bildText ?? undefined }),
+      /* KI-first: alle PDF-Anhänge (bis 20) mit bis zu 40 Seiten; die KI liest bis KI_TEXT_MAX, das Netz alles. */
+      anhangLesen: (e) => pdfAnhaengeText(e as any, { bildText: bildText ?? undefined, bildDatei: bildDatei ?? undefined, maxDateien: 20, seiten: 40 }),
       /* Eigene Ablagen (Owner 10.12.2026) sind keine neue Post. */
       eigeneAblagen: ladeEigeneAblagen(DOK_ZUSTAND),
       /* Punkt 5 (Owner 10.12.2026): Dateinamen aus cc-Reports = eigene Artefakte. */
@@ -777,7 +815,12 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
       /* Vertrag vor KI (Owner 14.12.2026 „a und b“): Leistungsort statt Postanschrift. Fehler → wie bisher nur KI. */
       vertraege: await ladeVertragsObjekte(query as any).catch((err: any) => { log(`vertraege: ${String(err?.message ?? err).slice(0, 120)}`); return []; }),
       vermerk: async (vorgang, text) => { await query(`INSERT INTO sek_ereignisse (vorgang, art, kanal, akteur, text, daten) VALUES ($1,'vermerk','system','sekretariat',$2,'{"regel":"vertrag-objekt"}'::jsonb)`, [vorgang, text]); },
-      ...(vb ? { kostenDeckelUsd: VORBRIEFING_DECKEL_USD } : {}),
+      /* KI-first (Owner 17.12.2026 15:25: „Ich möchte keine Kosten sparen“): keine Kostenkappe mehr in der Vorlauf-Suche;
+         das Zeitlimit der Vorlauf-Suche und der Stundendeckel (Rückstau mit Alarm) bleiben. */
+      /* Lernschleife (Punkt 8): passende frühere Korrekturen je Post; Kandidatensuche (Punkt 5) mit bge-m3-Vektor. */
+      korrekturen: ladeKorrekturen(SEK_ZUSTAND),
+      vektor: async (texte) => (await einbetten(texte))?.vektoren ?? null,
+      vektorSpeicher: new VektorSpeicher(vektorDatei(SEK_ZUSTAND)),
       bankVersicherer: /@([a-z0-9.-]*\.)?(ksk-tut\.de|vbsdn\.de|volksbank[a-z-]*\.de|vr-?bank[a-z-]*\.de|dzprivatbank\.com|comdirect\.de|revolut\.com|ubs\.com|gothaer\.(de|info)|allianz\.de|alte-leipziger\.de|standardlife\.de|ruv\.de|helvetia\.(de|ch)|pantaenius\.(de|com)|vohrer\.de|swisslife\.de|nuernberger\.de|debeka\.de|ergo\.de|axa\.de|hdi\.de)$/i,
     });
 
@@ -818,6 +861,28 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
         log(`sekretariat-kontrolle: ${nichtZugeordnetZeile(nz) || '0 nicht zugeordnet'}${neu.length ? `, ${neu.length} neu` : ''}`);
         for (const x of neu) warn(`neuheiten: nicht zugeordnet (${x.art}) ${x.element} ${x.zeit.slice(0, 16)}: ${x.grund.slice(0, 100)}`);
       } catch (e: any) { warn(`neuheiten: Kontrolle nicht zugeordnet nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }
+    }
+
+    /* Stichprobe stiller Ablagen (KI-first, Owner-Freigabe 17.12.2026 15:43, Punkt 9): einmal je Woche bis zu 35 zufällig
+       gezogene stille Ablagen der letzten 7 Tage, KI-Zweitprüfung am Original; Ergebnis im Dashboard. Nicht in der
+       Vorlauf-Suche (Zeitlimit), nicht im Probelauf. */
+    if (!probe && !nachlaufModus && !vb && stichprobeFaellig(SEK_ZUSTAND, jetzt)) {
+      try {
+        const seit = new Date(jetzt.getTime() - STICHPROBE_TAGE * 86_400_000).toISOString();
+        const { rows } = await query<any>(`SELECT id, daten->>'typ' typ, daten->>'quelle' quelle, daten->>'datum' datum, daten->>'titel' titel,
+            daten->>'von' von, daten->>'begruendung' begruendung, daten->>'vorfilter' vorfilter, daten->>'status' status, coalesce(vorgang, daten->>'vorgang') vorgang
+          FROM sek_elemente WHERE daten->>'datum' >= $1`, [seit]);
+        const still = rows.filter((r: any) => istStill(r)).map((r: any) => ({ id: r.id, typ: r.typ ?? 'mail', quelle: r.quelle ?? '', datum: r.datum ?? '',
+          titel: r.titel ?? '', von: r.von ?? '', begruendung: r.begruendung ?? '', vorfilter: r.vorfilter }));
+        const sp = await stichprobePruefen({ still, ki: anthropicClient(env('ANTHROPIC_API_KEY')), jetzt, log, kosten: kostenUsd,
+          lesen: async (e) => {
+            const a = await originalAnsicht(e.id);
+            if (e.typ === 'mail') return `${a.text ?? ''}\n\n${await pdfAnhaengeText({ kennung: e.id, typ: 'mail' } as any, { maxDateien: 10, seiten: 20 })}`;
+            const d = await originalDatei(e.id);
+            return /\.pdf$/i.test(d.name) ? pdfText(d.inhalt, 20) : '(Datei ohne lesbaren Text)';
+          } });
+        speichereStichprobe(SEK_ZUSTAND, sp);
+      } catch (e: any) { warn(`neuheiten: Stichprobe stiller Ablagen nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }
     }
 
     /* Fristen-Abgleich (Owner-Auftrag 30.10.2026): offene Fristen mit Mail-Bezug

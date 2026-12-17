@@ -286,10 +286,8 @@ export async function mailLauf(o: MailLaufOptionen): Promise<MailLaufErgebnis> {
   }
 
   if (o.sekretariat) {
-    /* Sekretariat: jede unbekannte Mail genau einmal sammeln. Text nur, wenn
-       der Kopf nicht schon offensichtlich ausscheidet (Newsletter, Paket …) —
-       das spart Abrufe; die endgueltige Entscheidung trifft das Sekretariat. */
-    const OFFENSICHTLICH = new Set(['eigene Mail', 'Gesundheit', 'Newsletter', 'Paketstatus', 'Systemmeldung', 'Social']);
+    /* Sekretariat: jede unbekannte Mail genau einmal sammeln, immer mit vollem Text (KI-first 17.12.2026);
+       die Entscheidung trifft das Sekretariat. */
     const elemente: Element[] = [];
     const anhaenge = new Map<string, string[]>();
     for (const l of laeufe) for (const e of l.neu) anhaenge.set(e.messageId.trim(), e.anhaenge);
@@ -299,23 +297,21 @@ export async function mailLauf(o: MailLaufOptionen): Promise<MailLaufErgebnis> {
       const kennung = kurzId(mid);
       if (o.sekretariat.bekannt(kennung) || elemente.some((x) => x.kennung === kennung)) continue;
       const k = g.mail.kopf;
-      const grund = kopfAusschluss({ absender: g.mail.absender, absenderName: g.mail.absenderName,
-        betreff: g.mail.betreff, ordner: g.ordner, kopf: k, anhaenge: anhaenge.get(mid) }, regeln);
       let text = '';
-      /* Newsletter-Kopf: Text trotzdem lesen — steht darin eine Rechnungsnummer, geht die Mail zur Bewertung
-         (Owner-Freigabe 17.12.2026 13:04 „Rechnungen nie als Newsletter aussortieren“; Vorfilter im Sekretariat). */
-      if (!grund || !OFFENSICHTLICH.has(grund) || grund === 'Newsletter') {
-        try { text = (await zugang.text(g.mail.id)).slice(0, 3000); } catch { textFehlerS++; continue; }
-      }
+      let lesefehler: string | undefined;
+      /* KI-first (Owner-Freigabe 17.12.2026 15:43): Text immer und ungekürzt lesen — die KI bewertet jetzt auch Paketstatus,
+         Systemmeldung, Social und Newsletter, und das zweite Netz liest den ganzen Inhalt. Ein Lesefehler lässt die Mail
+         nicht mehr verschwinden: Sie wird erfasst und als „nicht vollständig gelesen“ sichtbar (nie still abgelegt). */
+      try { text = await zugang.text(g.mail.id); } catch (x: any) { textFehlerS++; lesefehler = `Mailtext nicht lesbar: ${String(x?.message ?? x).slice(0, 80)}`; }
       const thread = `${k['references'] ?? ''} ${k['in-reply-to'] ?? ''}`.match(/<[^<>\s]+>/g) ?? [];
       elemente.push({
         typ: 'mail', kennung, quelle: g.quelle, datum: g.mail.empfangenIso, titel: g.mail.betreff,
         von: g.mail.absender.toLowerCase(), vonName: g.mail.absenderName, text, anhaenge: anhaenge.get(mid),
-        messageId: mid, threadIds: [...new Set(thread)], ordner: g.ordner, kopf: k,
+        messageId: mid, threadIds: [...new Set(thread)], ordner: g.ordner, kopf: k, ...(lesefehler ? { lesefehler } : {}),
       });
     }
     for (const z of zugaenge) await z.schliessen();
-    if (textFehlerS) fehler.push(`${textFehlerS} Mailtext(e) nicht lesbar — werden im nächsten Lauf erneut gesammelt`);
+    if (textFehlerS) fehler.push(`${textFehlerS} Mailtext(e) nicht lesbar — erfasst und als „nicht vollständig gelesen“ sichtbar`);
     if (!o.probe) schreibeJson(P.stand, stand);
     const zusammen = `mail: ${laeufe.map((l) => `${l.quelle} ${l.mailsGesehen} gesehen/${l.neu.length} neu`).join(', ')}; `
       + `${elemente.length} für das Sekretariat`;

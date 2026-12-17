@@ -25,8 +25,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { ladeJson } from '../neuheiten/bericht.js';
-import { vorfilter, zweitesNetz, type Element, type NetzTreffer } from './element.js';
-import { bewerteMitKi, kostenUsd, SEK_MODELL, type Kontext, type KiClient } from './ki.js';
+import { vorfilter, zweitesNetz, gesundheitBefund, istFamilie, type Element, type NetzTreffer } from './element.js';
+import { sucheKandidaten, type Vektorisierer, type VektorSpeicher } from './kandidatensuche.js';
+import { kurzfassungKuerzen } from './schema.js';
+import { passendeKorrekturen, type Korrektur } from './korrektur.js';
+import { bewerteMitKi, kostenUsd, SEK_MODELL, KI_TEXT_MAX, type Kontext, type KiClient } from './ki.js';
 import { VORSCHLAG_TEXT, type Bewertung, type Vorschlag } from './schema.js';
 import { vergibKurz } from './kurz.js';
 import { ladeStand, sichereStand, type Stand } from './speicher.js';
@@ -68,6 +71,8 @@ export interface ElementStand {
   richtung?: 'gesendet';
   /** Eigene Mail: Dateinamen der Anhänge ohne eingebettete Bilder (Owner 14.12.2026) — für die Anhang-Regel. */
   anhaenge?: string[];
+  /** Gesundheitspost (lokal, nie an die KI): sicher oder Verdacht, mit Grund — für „Privat/Gesundheit (ungeprüft)“. */
+  gesundheit?: { art: 'sicher' | 'verdacht'; grund: string };
 }
 
 export interface Vorgang {
@@ -218,6 +223,11 @@ export interface SekretariatDeps {
    * Objekt vor der KI (Leistungsort statt Postanschrift). Fehlt die Liste, entscheidet wie bisher die KI.
    */
   vertraege?: VertragObjekt[];
+  /** Kandidatensuche (Punkt 5): Einbettung über den Hans-Dampf-Dienst (bge-m3); fehlt sie, nur Volltext. */
+  vektor?: Vektorisierer | null;
+  vektorSpeicher?: VektorSpeicher;
+  /** Lernschleife (Punkt 8): Owner-Korrekturen; je Post gehen die 3–5 passenden als Hinweise mit (korrektur.ts). */
+  korrekturen?: Korrektur[];
   /** Vermerk am Vorgang schreiben (Stundenlauf: sek_ereignisse); ohne: nur Log. */
   vermerk?: (vorgang: string, text: string) => Promise<void>;
 }
@@ -299,7 +309,10 @@ export function vorgangsListe(s: Speicher, jetzt: Date): string[] {
     .map((v) => {
     const el = v.elemente.slice(-4).map((k) => s.elemente[k]).filter(Boolean)
       .map((e) => `${e.datum.slice(0, 10)} ${e.typ === 'mail' ? 'Mail' : 'Dok'} „${e.titel.slice(0, 60)}"`).join('; ');
-    return `${v.kennung} | ${v.kurz ?? '–'} | ${v.titel} | ${v.objekt ?? (v.mandant ? `Mandant ${v.mandant}` : '–')} | ${el}`;
+    /* KI-first (Punkt 6): Status mit Warte-/Ruhebedingung, damit die KI über „wirkung“ entscheiden kann. */
+    const st = v.status === 'wartet' && v.warten?.worauf ? ` [wartet auf: ${v.warten.worauf.slice(0, 80)}]`
+      : v.status === 'ruhend' && v.ruhen?.bedingung ? ` [ruhend: ${v.ruhen.bedingung.slice(0, 80)}]` : v.status === 'offen' ? '' : ` [${v.status}]`;
+    return `${v.kennung} | ${v.kurz ?? '–'} | ${v.titel}${st} | ${v.objekt ?? (v.mandant ? `Mandant ${v.mandant}` : '–')} | ${el}`;
   });
 }
 
@@ -391,6 +404,48 @@ function haenge(d: SekretariatDeps, datei: 'nichtRelevant' | 'kosten', zeile: un
 
 const MAX_VERSUCHE = 3;
 
+/** Mindestwert eines Treffers der zweiten Suche vor „neu“ (Kandidatensuche: Nummer 2, Text 0,12–1, Bedeutung bis ~0,9). */
+export const ZWEITE_SUCHE_MIN = 0.35;
+
+export const WIRKUNG_TEXT: Record<'erfuellt' | 'geaendert' | 'info' | 'unklar', string> = {
+  erfuellt: 'erwartetes Ereignis eingetroffen', geaendert: 'neue Sachlage', info: 'nur Information', unklar: 'Bedeutung unklar',
+};
+
+/** Gesundheitsinhalt in einem Anhang (eindeutige Wörter; der Mailtext allein zählt weiterhin nicht). */
+export const ANHANG_GESUNDHEIT = /\b(diagnose[n]?|icd-?10|arztbrief|befundbericht|anamnese|medikation|krankschreibung|arbeitsunf(ä|ae)higkeitsbescheinigung|(ü|ue)berweisungsschein|laborbefund|blutbild|patient(in|en)?)\b/i;
+
+/* Anhänge, die das Sekretariat nicht liest (keine PDF-Textebene): ein Grund, nicht still abzulegen. Eingebettete
+   Bilder (image001.png, Logos) zählen nicht. */
+const UNGELESEN_ANHANG = /\.(docx?|xlsx?|odt|ods|pptx?|zip|rar|7z|pages|numbers|tiff?|heic)$/i;
+const BILD_ANHANG = /\.(jpe?g|png|gif|webp)$/i;
+const DEKOR_BILD = /^(image|logo|icon|banner|bild|img_?\d|outlook|signature|signatur|footer|header|spacer)/i;
+
+/** Warum ist der Inhalt nicht vollständig gelesen? null = vollständig. */
+export function inhaltUnvollstaendig(e: Pick<Element, 'text' | 'lesefehler' | 'anhaenge' | 'typ'> & { titel?: string }): string | null {
+  if (e.lesefehler) return e.lesefehler;
+  const marke = (e.text ?? '').match(/\((PDF ohne Textebene — Scan, nicht lesbar|nicht lesbar: [^)]{0,60}|weitere \d+ PDF-Anhänge nicht gelesen)\)/);
+  if (marke) return `Anhang: ${marke[1]}`;
+  if ((e.text ?? '').length > KI_TEXT_MAX) return `Text länger als ${KI_TEXT_MAX.toLocaleString('de-DE')} Zeichen`;
+  if (e.typ === 'mail') {
+    /* Ein Bildanhang mit eigenem Abschnitt „--- Anhang <Name> ---“ im Text ist gelesen (Bildleser, 17.12.2026); ein
+       nicht lesbarer trägt dort „(nicht lesbar: …)“ und fällt oben unter `marke`. */
+    const gelesen = (n: string) => (e.text ?? '').includes(`--- Anhang ${n} ---`);
+    const offen = (e.anhaenge ?? []).filter((n) => UNGELESEN_ANHANG.test(n) || (BILD_ANHANG.test(n) && !DEKOR_BILD.test(n) && !gelesen(n)));
+    if (offen.length) return `Anhang nicht gelesen: ${offen.slice(0, 3).join(', ')}`;
+  }
+  /* Dokument ohne gelesenen Inhalt (Office, Bild, Archiv, leere Textebene): die KI kennt nur den Namen (V19). */
+  if (e.typ === 'dokument' && !(e.text ?? '').trim()) return `Dateiinhalt nicht gelesen${e.titel ? ` (${e.titel.split('.').pop()})` : ''}`;
+  return null;
+}
+
+/** Aussteller einer Mail: Domain (Allerwelts-Postfächer mit voller Adresse). */
+export function absenderDomain(von?: string | null): string | null {
+  const a = String(von ?? '').toLowerCase().trim();
+  if (!a.includes('@')) return null;
+  return /@(gmail|googlemail|yahoo|gmx|web|t-online|outlook|hotmail|icloud|me|live|aol|freenet|posteo|mail)\.[a-z.]+$/.test(a) ? a : a.split('@')[1].split('.').slice(-2).join('.');
+}
+
+
 export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<LaufErgebnis> {
   const jetzt = d.jetzt ?? new Date();
   const zeit = jetzt.toISOString();
@@ -469,6 +524,21 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
     }
 
     const vf = vorfilter(e, d.regeln, d.dokRegeln);
+    const familie = istFamilie(e, d.dokRegeln);
+    /* Gesundheit (Owner-Freigabe 17.12.2026, Punkt 3): lokal, nie an das Modell — aber nicht unsichtbar. Das Netz läuft
+       lokal auf Betreff und Mailtext (ohne Anhänge, ohne Bildabschrift); die Liste „Privat/Gesundheit (ungeprüft)“ im
+       Dashboard zeigt Datum, Absender und Grund (nicht-zugeordnet.ts). */
+    if (vf === 'Gesundheit') {
+      const g = gesundheitBefund(e, d.regeln) ?? { art: 'verdacht' as const, grund: 'Gesundheitsbefund' };
+      st.netz = zweitesNetz({ ...e, text: e.text ?? '' }, d.bankVersicherer);
+      Object.assign(st, { status: 'abgelegt', vorfilter: 'Gesundheit', gesundheit: g, wartend: undefined,
+        begruendung: `Gesundheit (${g.art === 'sicher' ? 'sicher' : 'Verdacht'}: ${g.grund}) — lokal, nicht an die KI${st.netz.length ? `; Netz: ${st.netz.map((n) => n.grund).join(', ')}` : ''}` });
+      st.kette.abgelegt = zeit;
+      z.vorgefiltert++;
+      haenge(d, 'nichtRelevant', { zeit, kennung: e.kennung, titel: e.titel, von: e.von, grund: 'Vorfilter: Gesundheit (lokal)', beleg: st.beleg });
+      await sichere(d, s);
+      continue;
+    }
     if (vf) {
       Object.assign(st, { status: 'abgelegt', vorfilter: vf, begruendung: `Vorfilter: ${vf}`, wartend: undefined });
       st.kette.abgelegt = zeit;
@@ -477,27 +547,36 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
       await sichere(d, s);
       continue;
     }
-    st.netz = zweitesNetz(e, d.bankVersicherer);
-
-    /* GMX Eltern, Spam und Papierkorb (Owner 08.12.2026): nur das zweite Netz, keine KI. Trifft es,
-       wird die Mail als Einzelzeile gemeldet; sonst still abgelegt. */
-    /* Seit 08.12.2026 für alle Postfächer. Ausnahme: Die Mail gehört über den Mailverlauf zu einem
-       bekannten Vorgang (Antwort der Gegenseite im Spam) — dann normal bewerten. */
-    if (e.typ === 'mail' && (e.ordner ?? '').includes('[Spam/Papierkorb]') && !gehoertZuVorgang(s, e)) {
-      if (st.netz.length) {
-        Object.assign(st, { status: 'netz', wartend: undefined,
-          begruendung: `Netz (${e.quelle === 'gmx' ? 'GMX Eltern' : e.quelle}, ${e.ordner!.replace(' [Spam/Papierkorb]', '')}): ${st.netz.map((n) => n.grund).join(', ')}` });
-        st.kette.netz = zeit;
-        z.netzEinzeln++;
-      } else {
-        Object.assign(st, { status: 'abgelegt', vorfilter: 'Spam/Papierkorb', begruendung: 'Vorfilter: Spam/Papierkorb ohne Netz-Treffer', wartend: undefined });
-        st.kette.abgelegt = zeit;
-        z.vorgefiltert++;
-        haenge(d, 'nichtRelevant', { zeit, kennung: e.kennung, titel: e.titel, von: e.von, grund: `Vorfilter: Spam/Papierkorb (${e.quelle})`, beleg: st.beleg });
+    /* Anhänge VOR Netz und KI lesen (KI-first 17.12.2026): Das Netz durchsucht den ganzen Inhalt einschließlich der
+       lesbaren Anhänge. Ein Abruffehler macht das Element „nicht vollständig gelesen“ (nie still abgelegt). */
+    if (e.typ === 'mail' && d.anhangLesen && !e.anhaengeGelesen && (e.anhaenge === undefined || e.anhaenge.some((n) => /\.pdf$/i.test(n) || (BILD_ANHANG.test(n) && !DEKOR_BILD.test(n))))) {
+      try {
+        const anhang = await d.anhangLesen(e);
+        if (anhang) {
+          /* Gesundheitsinhalt im Anhang (eindeutige Wörter): lokal behalten wie Gesundheitspost. */
+          if (ANHANG_GESUNDHEIT.test(anhang)) {
+            Object.assign(st, { status: 'abgelegt', vorfilter: 'Gesundheit', gesundheit: { art: 'verdacht', grund: 'Gesundheitsinhalt im Anhang' }, wartend: undefined,
+              begruendung: 'Gesundheit (Verdacht: Gesundheitsinhalt im Anhang) — lokal, nicht an die KI' });
+            st.kette.abgelegt = zeit;
+            z.vorgefiltert++;
+            haenge(d, 'nichtRelevant', { zeit, kennung: e.kennung, titel: e.titel, von: e.von, grund: 'Vorfilter: Gesundheit im Anhang (lokal)', beleg: st.beleg });
+            await sichere(d, s);
+            continue;
+          }
+          e.text = `${e.text ?? ''}\n\n${anhang}`;
+        }
+        /* Merker: ein späterer Lauf (Element wartete) hängt die Anhänge nicht noch einmal an. */
+        e.anhaengeGelesen = true;
+      } catch (x: any) {
+        e.lesefehler = `PDF-Anhänge nicht lesbar: ${String(x?.message ?? x).slice(0, 80)}`;
+        e.text = `${e.text ?? ''}\n\n(PDF-Anhänge nicht lesbar: ${String(x?.message ?? x).slice(0, 80)})`;
       }
-      await sichere(d, s);
-      continue;
     }
+    /* Zweites Netz auf ALLEM (KI-first): auch Spam und Papierkorb, auf dem vollen Inhalt, parallel zur KI. */
+    st.netz = zweitesNetz(e, d.bankVersicherer);
+    /* Spam/Papierkorb gehen seit 17.12.2026 auch zur KI (nur als Daten, das Modell hat keine Werkzeuge). Wecken, Buchen
+       oder Schließen aus Spam nur mit unabhängiger Bestätigung: Verlauf zu einem Vorgang — sonst Prüfposition. */
+    const ausSpam = e.typ === 'mail' && (e.ordner ?? '').includes('[Spam/Papierkorb]');
 
     if (d.deckelProStunde != null && schonAufrufe + aufrufe >= d.deckelProStunde) {
       Object.assign(st, { status: 'wartet', begruendung: 'Deckel erreicht — nächster Lauf' });
@@ -521,21 +600,36 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
     const perThread = e.typ === 'mail' ? vorgangPerThread(e, s) : null;
     const kontext: Kontext = { ...d.kontext, vorgaenge: vorgaengeStart,
       vorgaengeNeu: vorgangsListe({ ...s, vorgaenge: s.vorgaenge.filter((v) => beruehrt.has(v.kennung)) }, jetzt) };
-    /* PDF-Anhänge lesen, bevor bewertet wird: Lieferort, Betrag, Rechnungsnummer stehen oft nur dort.
-       Ohne PDF im Anhangsnamen kein Abruf; ein Abruffehler wird in den Text geschrieben, nicht verschwiegen. */
-    if (e.typ === 'mail' && d.anhangLesen && (e.anhaenge === undefined || e.anhaenge.some((n) => /\.pdf$/i.test(n)))) {
-      try {
-        const anhang = await d.anhangLesen(e);
-        if (anhang) e.text = `${e.text ?? ''}\n\n${anhang}`;
-      } catch (x: any) {
-        e.text = `${e.text ?? ''}\n\n(PDF-Anhänge nicht lesbar: ${String(x?.message ?? x).slice(0, 80)})`;
-      }
+    /* Kandidaten (Punkt 5, Hybridsuche über alle zulässigen Vorgänge, auch ruhende/erledigte und die dieses Laufs).
+       Exakte Hinweise immer dabei: gleiche Nummer (nummern.ts) und Anhang einer eigenen gesendeten Mail (gesendet.ts,
+       seit 17.12.2026 nur noch Hinweis an die KI statt harter Zuordnung). */
+    const perAnhangHinweis = perThread ? null : vorgangPerAnhang(e, s.elemente);
+    const kandidatenNummer = kandidatenNachNummer(e, s.vorgaenge, s.elemente);
+    const passend = kandidatenNachGegenueber(e, s.vorgaenge, s.elemente as any, (d.kontext.objekte ?? []).map((o) => o.kuerzel));
+    const gesehen = new Set([...kandidatenNummer, ...passend].map((z) => z.split(' | ')[0].trim()));
+    const suche = await sucheKandidaten({ typ: e.typ, quelle: e.quelle, titel: e.titel, von: e.von, text: e.text, familie }, s.vorgaenge as any,
+      s.elemente as any, { vektor: d.vektor ?? null, speicher: d.vektorSpeicher, log });
+    const hybrid = suche.filter((k) => !gesehen.has(k.kennung)).map((k) => k.zeile);
+    if (perAnhangHinweis) {
+      const av = s.vorgaenge.find((x) => x.kennung === perAnhangHinweis);
+      if (av) hybrid.unshift(`${av.kennung} | ${av.kurz ?? '–'} | ${av.titel} | ${av.objekt ?? '–'} | ${av.status} | gleiche Datei wie Anhang einer eigenen gesendeten Mail (±48 h)`);
     }
+    const beispiele = d.korrekturen?.length ? passendeKorrekturen(d.korrekturen, { titel: e.titel, text: e.text, von: e.von }) : [];
     let antwort;
     try {
-      antwort = await bewerteMitKi(e, kontext, d.ki, kandidatenNachNummer(e, s.vorgaenge, s.elemente),
-        kandidatenNachGegenueber(e, s.vorgaenge, s.elemente as any, (d.kontext.objekte ?? []).map((o) => o.kuerzel)));
+      antwort = await bewerteMitKi(e, kontext, d.ki, kandidatenNummer, [...passend, ...hybrid], beispiele);
     } catch (x: any) {
+      /* Gemeinsame Gesundheitssperre (Punkt 3) hat den Aufruf verhindert: nichts ging an das Modell. Sofort lokal und
+         sichtbar als „Privat/Gesundheit (ungeprüft)“ — kein Wiederholen, kein KI-Fehler. */
+      if (x?.name === 'GesundheitsSperre') {
+        Object.assign(st, { status: 'abgelegt', vorfilter: 'Gesundheit', gesundheit: { art: 'verdacht', grund: String(x.message).slice(0, 120) },
+          wartend: undefined, begruendung: `Gesundheit (Verdacht: ${String(x.message).slice(0, 120)}) — lokal, nicht an die KI${st.netz.length ? `; Netz: ${st.netz.map((n) => n.grund).join(', ')}` : ''}` });
+        st.kette.abgelegt = zeit;
+        z.vorgefiltert++;
+        haenge(d, 'nichtRelevant', { zeit, kennung: e.kennung, titel: e.titel, von: e.von, grund: 'Gesundheitssperre vor dem Modellaufruf (lokal)', beleg: st.beleg });
+        await sichere(d, s);
+        continue;
+      }
       antwort = { bewertung: null, fehler: String(x?.message ?? x).slice(0, 200), tokensEin: 0, tokensAus: 0, aufrufe: 1 };
     }
     aufrufe += antwort.aufrufe;
@@ -581,7 +675,29 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
       log(`[sekretariat] ${e.kennung}: Bestellung ${anschaffung.haendler} ${anschaffung.betrag} € als Anschaffung erfasst`);
     }
 
-    if (!b.relevant && !st.netz.length && !perThread) {
+    /* Ergebnis-Matrix (KI-first, Panel-Gutachten §2):
+         KI relevant                         → Akte (bestehend oder neu); ein fehlender Netztreffer hat kein Veto.
+         KI unwichtig, Aktenbezug (Verlauf)  → als Information an die Akte, ohne Statuswirkung.
+         KI unwichtig, Netz schlägt an       → sichtbare Prüfposition (Dashboard „Nicht zugeordnet“), Grund + Fundstelle.
+         KI unwichtig, Inhalt unvollständig  → sichtbare Prüfposition, nie still.
+         KI unwichtig, Netz negativ, voll    → still ablegen, mit Grund, Original auffindbar.
+       Spam/Papierkorb: KI relevant ohne Verlauf → Prüfposition (keine Akte, kein Wecken, keine Buchung aus Spam). */
+    const unvollstaendig = inhaltUnvollstaendig(e);
+    if (!b.relevant && perThread) {
+      const v = s.vorgaenge.find((x) => x.kennung === perThread);
+      if (v) {
+        if (!v.elemente.includes(e.kennung)) v.elemente.push(e.kennung);
+        Object.assign(st, { status: 'abgelegt', vorgang: v.kennung, wartend: undefined,
+          begruendung: `Information zur Akte (Verlauf), ohne Statuswirkung — KI: ${b.begruendung}${st.netz.length ? `; Netz: ${st.netz.map((n) => n.grund).join(', ')}` : ''}` });
+        st.kette.abgelegt = zeit;
+        z.abgelegtKi++;
+        beruehrt.add(v.kennung);
+        await sichere(d, s);
+        log(`[sekretariat] ${e.kennung} → ${v.kennung} nur Information (Verlauf)`);
+        continue;
+      }
+    }
+    if (!b.relevant && !st.netz.length && !unvollstaendig) {
       Object.assign(st, { status: 'abgelegt', wartend: undefined });
       st.kette.abgelegt = zeit;
       z.abgelegtKi++;
@@ -589,14 +705,18 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
       await sichere(d, s);
       continue;
     }
-    if (!b.relevant && !perThread) {
-      /* Zweites Netz schlägt an, die KI nicht: immer melden, als Einzelzeile. */
-      Object.assign(st, { status: 'netz', wartend: undefined,
-        begruendung: `Netz: ${st.netz.map((n) => n.grund).join(', ')} — KI: ${b.begruendung}` });
+    const spamOhneBestaetigung = ausSpam && b.relevant && !perThread;
+    if (!b.relevant || spamOhneBestaetigung) {
+      /* Sichtbare Prüfposition (N07/Q03/Q06 geändert): auch ohne Vorgang und ohne Rechnungswort im Betreff. */
+      const gruende = [
+        spamOhneBestaetigung ? `aus ${e.ordner!.replace(' [Spam/Papierkorb]', '')} — KI hält für relevant` : '',
+        st.netz.length ? `Netz: ${st.netz.map((n) => `${n.grund} („${n.beleg}“)`).join(', ')}` : '',
+        unvollstaendig ? `nicht vollständig gelesen: ${unvollstaendig}` : '',
+      ].filter(Boolean);
+      Object.assign(st, { status: 'netz', wartend: undefined, begruendung: `${gruende.join('; ')} — KI: ${b.begruendung}` });
       st.kette.netz = zeit;
-      /* Auch in die Nicht-relevant-Ablage, mit Netz-Vermerk (Chat-Review 27.10.2026). */
       haenge(d, 'nichtRelevant', { zeit, kennung: e.kennung, titel: e.titel, von: e.von, grund: `KI: ${b.begruendung}`,
-        netz: st.netz.map((n) => n.grund), beleg: st.beleg });
+        netz: st.netz.map((n) => n.grund), pruefposition: gruende, beleg: st.beleg });
       z.netzEinzeln++;
       ergebnis.einzeln.push(st);
       await sichere(d, s);
@@ -616,12 +736,16 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
         ...(b.vorgang.kurz ? { kurz: kurzMitObjekt(b.vorgang.kurz, kiObjekt, vt.vertrag.objekt) } : {}) };
       vertragVermerke.push({ element: e.kennung, text: `Objekt laut Vertrag ${vt.vertrag.titel} (${kurzMerkmal(vt.merkmal)}): ${vt.vertrag.objekt} statt ${kiObjekt ?? 'leer'} (KI)` });
     }
-    /* Vorgang: Thread-ID hart, dann Rechnungsnummer hart (Owner 09.12.2026: dieselbe Rechnung ist derselbe
-       Vorgang — Befund Maurer RE 26115817 als PDF-Scan und als Mail in zwei Vorgängen), sonst KI (nur
-       bestehende Kennung), sonst gleicher Titel und Objekt, sonst neu. */
+    /* Vorgang (KI-first, Owner-Freigabe 17.12.2026 15:43, Punkt 5): Harte Schlüssel bleiben — Verlauf (Thread),
+       Belegnummer mit gleichem Aussteller (Owner 09.12.2026, Befund Maurer RE 26115817), gültiger Vertrag für den
+       Leistungsort. Sonst entscheidet die KI aus den Kandidaten (bestehend/neu/unklar). Entfallen als Entscheidung:
+       gleicher Titel (Z07) und die starre Rangfolge darüber (Z08); der Anhang einer eigenen Mail (Z03) ist ein Hinweis
+       in der Kandidatenliste. */
     const vStatus = new Map(s.vorgaenge.map((x) => [x.kennung, x.status] as const));
-    const perNummer = perThread ? null : vorgangPerNummer({ titel: e.titel, nummern: b.fakten?.nummern },
-      Object.values(s.elemente).map((x) => ({ vorgang: x.vorgang, titel: x.titel, nummern: x.bewertung?.fakten?.nummern, datum: x.datum })),
+    const aussteller = e.typ === 'mail' ? absenderDomain(e.von) : null;
+    const perNummer = perThread || !aussteller ? null : vorgangPerNummer({ titel: e.titel, nummern: b.fakten?.nummern },
+      Object.values(s.elemente).filter((x) => x.typ === 'mail' && absenderDomain(x.von) === aussteller)
+        .map((x) => ({ vorgang: x.vorgang, titel: x.titel, nummern: x.bewertung?.fakten?.nummern, datum: x.datum })),
       (k) => vStatus.get(k));
     let perKi = b.vorgang.bestehend && s.vorgaenge.some((v) => v.kennung === b.vorgang.bestehend) ? b.vorgang.bestehend : null;
     /* Mit Vertrag: Ein KI-Vorgang mit anderem Objekt ist falsch; dann der offene Vorgang dieses Vertrags (oder neu). */
@@ -632,62 +756,92 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
         perKi = perVertrag && s.vorgaenge.some((x) => x.kennung === perVertrag) ? perVertrag : null;
       }
     }
-    const perTitel = s.vorgaenge.find((v) => v.titel.toLowerCase() === b.vorgang.titel.toLowerCase()
-      && (v.objekt ?? '') === (b.objekt ?? ''))?.kennung ?? null;
-    /* Anhang hart (Owner 14.12.2026, N24-Stromliefervertrag): Ein Dokument mit genau dem Dateinamen eines Anhangs
-       einer eigenen gesendeten Mail (±48 h) gehört zu deren Vorgang — es ist dieselbe Datei. */
-    const perAnhang = perThread ? null : vorgangPerAnhang(e, s.elemente);
-    let v = s.vorgaenge.find((x) => x.kennung === (perThread ?? perAnhang ?? perNummer ?? perKi ?? perTitel));
-    if (perAnhang && perAnhang !== perKi) d.log?.(`[sekretariat] ${e.kennung} über den Anhang einer eigenen Mail zu ${perAnhang}`);
-    if (perNummer && !perThread && !perAnhang && perNummer !== perKi) d.log?.(`[sekretariat] ${e.kennung} über die Rechnungsnummer zu ${perNummer}`);
+    /* Vor „neu“ erneut suchen (Punkt 5): mit dem Titel, den die KI dem neuen Vorgang geben will. Taucht dabei eine Akte
+       auf, die die KI noch nicht gesehen hat, fragt der Lauf die KI einmal mit dieser erweiterten Liste. */
+    if (!perThread && !perNummer && !perKi && b.zuordnung !== 'unklar') {
+      const zweite = await sucheKandidaten({ typ: e.typ, quelle: e.quelle, familie, titel: `${b.vorgang.titel} ${b.vorgang.kurz ?? ''}`, von: e.von,
+        text: `${b.begruendung}\n${e.text.slice(0, 1500)}` }, s.vorgaenge as any, s.elemente as any, { vektor: d.vektor ?? null, speicher: d.vektorSpeicher, log });
+      const angeboten = new Set([...kandidatenNummer, ...passend, ...hybrid].map((z) => z.split(' | ')[0].trim()));
+      const neuGefunden = zweite.filter((k) => !angeboten.has(k.kennung) && k.wert >= ZWEITE_SUCHE_MIN).slice(0, 8);
+      if (neuGefunden.length) {
+        try {
+          const nochmal = await bewerteMitKi(e, kontext, d.ki, kandidatenNummer, [...passend, ...hybrid, ...neuGefunden.map((k) => k.zeile)], beispiele);
+          aufrufe += nochmal.aufrufe; ergebnis.tokensEin += nochmal.tokensEin; ergebnis.tokensAus += nochmal.tokensAus;
+          ergebnis.cacheLesen! += nochmal.cacheLesen ?? 0; ergebnis.cacheSchreiben! += nochmal.cacheSchreiben ?? 0;
+          const k2 = nochmal.bewertung?.vorgang.bestehend;
+          if (nochmal.bewertung && k2 && s.vorgaenge.some((v) => v.kennung === k2) && (!vt || s.vorgaenge.find((v) => v.kennung === k2)?.objekt === vt.vertrag.objekt)) {
+            perKi = k2;
+            b.zuordnung = 'bestehend'; b.zuordnungGrund = nochmal.bewertung.zuordnungGrund ?? 'zweite Suche';
+            b.wirkung = nochmal.bewertung.wirkung ?? null; b.fundstelle = nochmal.bewertung.fundstelle ?? null;
+            log(`[sekretariat] ${e.kennung}: zweite Suche vor „neu“ fand ${k2}`);
+          }
+        } catch (x: any) { log(`[sekretariat] ${e.kennung}: zweite Suche ohne Ergebnis (${String(x?.message ?? x).slice(0, 80)})`); }
+      }
+    }
+    if (perNummer && !perThread && perNummer !== perKi) d.log?.(`[sekretariat] ${e.kennung} über die Rechnungsnummer (gleicher Aussteller) zu ${perNummer}`);
+    let v = s.vorgaenge.find((x) => x.kennung === (perThread ?? perNummer ?? perKi));
+    /* Mandantgrenze hart (Owner 08.12.2026): Familienpost nie in eine Akte des Owners, Owner-Post nie in eine Familienakte —
+       gleich, was die KI oder ein Schlüssel sagt. */
+    if (v && (v.mandant === 'familie') !== familie) {
+      d.log?.(`[sekretariat] ${e.kennung}: Zuordnung zu ${v.kennung} verworfen (Mandantgrenze familie)`);
+      v = undefined;
+    }
+    /* „unklar“ (mehrere Akten möglich): nicht still zuordnen — neue Akte mit sichtbarem Hinweis auf die möglichen Akten. */
+    const unklar = !v && b.zuordnung === 'unklar';
     if (!v) {
       v = { kennung: vorgangKennung(b.vorgang.titel, `${zeit}|${e.kennung}`),
         kurz: vergibKurz({ titel: b.vorgang.titel, objekt: b.objekt }, b.vorgang.kurz, s.vorgaenge), titel: b.vorgang.titel, objekt: b.objekt,
         status: 'offen', erstellt: zeit, aktualisiert: zeit, frist: null, vorschlag: b.vorschlag,
         naechsterSchritt: b.naechsterSchritt, kurzfassung: b.kurzfassung ?? null, begruendung: b.begruendung, elemente: [] };
+      if (unklar) {
+        v.kurzfassung = kurzfassungKuerzen(`Zuordnung prüfen: ${b.zuordnungGrund ?? 'mehrere Akten möglich'}. ${b.kurzfassung ?? ''}`);
+        v.begruendung = `Zuordnung unklar (KI): ${b.zuordnungGrund ?? '–'}. ${b.begruendung}`;
+      }
       /* GMX Eltern (Owner 08.12.2026): Familienpost — Mandant „familie“, nie ein Objekt des Owners;
          der Mandant sperrt auch das spätere automatische Füllen des Objekts (unten). */
-      if (e.quelle === 'gmx') { v.objekt = null; v.mandant = 'familie'; }
+      if (familie) { v.objekt = null; v.mandant = 'familie'; }
       s.vorgaenge.push(v);
     }
     if (!v.elemente.includes(e.kennung)) v.elemente.push(e.kennung);
     v.aktualisiert = zeit;
-    /* Wiedervorlage (Owner 15.12.2026 22:40): Nur ein neuer Fakt weckt — relevante Post, keine eigene Ablage durch cc,
-       kein Newsletter. Der Hinweis nennt den Fakt. */
-    if (istWiedervorlage(v)) postWecktWiedervorlage(v, { titel: e.titel, datum: e.datum }, b.relevant && !eigeneAblage(v, e), zeit);
-    /* Neue Post weckt einen ruhenden Vorgang (Owner-Entscheidung 5, 03.12.2026); die Bedingung ist damit erledigt (ruhen.ts). */
-    else if (v.status === 'ruhend') {
-      v.status = 'offen';
-      if (v.ruhen) { v.geweckt = { zeit, grund: `Neue Post von ${e.von || 'unbekannt'} (${e.kennung})`, bedingung: v.ruhen.bedingung }; delete v.ruhen; }
+    /* KI weckt (Owner-Freigabe 17.12.2026 15:43, Punkt 6): Für eine BESTEHENDE Akte sagt die KI, was die Post bedeutet —
+       erfüllt / geändert / nur Information / unklar, mit Fundstelle. „Nur Information“ (Danke, Eingangsbestätigung)
+       hängt die Post an, weckt aber nicht und ändert den Schritt nicht. Fehlt die Angabe (alte Antwortform), gilt
+       wie bisher: relevante Post weckt. Owner-Grundsätze 15.12.2026 bleiben: ein neuer Fakt zum Vorgang weckt; Post,
+       die einem anderen Vorgang gehört, weckt nicht (ruhen.ts anlassSeit). */
+    const eigen = eigeneAblage(v, e);
+    const nurInfo = b.wirkung === 'info';
+    const wirkt = b.relevant && !eigen && !nurInfo;
+    if (nurInfo && !eigen) {
+      vertragVermerke.push({ element: e.kennung, vorgang: v.kennung, text: `Neue Post nur zur Information (KI): ${e.titel.slice(0, 80)}${b.fundstelle ? ` — „${b.fundstelle.slice(0, 120)}“` : ''}` });
     }
-    /* Neue relevante Post öffnet auch einen erledigten Vorgang wieder (Owner 03.12.2026, z. B.
-       Kündigungsbestätigung) — sonst läge sie still im erledigten Vorgang. Kenntnisnahmen landen
-       über den Vorschlag f in „Kenntnis“. Der frühere Abschluss bleibt in `wiedereroeffnet` sichtbar. */
+    /* Wiedervorlage (Owner 15.12.2026 22:40): Nur ein neuer Fakt weckt — keine eigene Ablage durch cc, kein Newsletter. */
+    if (istWiedervorlage(v)) postWecktWiedervorlage(v, { titel: e.titel, datum: e.datum }, wirkt, zeit);
+    /* Ruhend: Bis 17.12.2026 weckte JEDE zugeordnete Post (W02); jetzt nur, was die KI als neuen Fakt sieht. */
+    else if (v.status === 'ruhend' && wirkt) {
+      v.status = 'offen';
+      if (v.ruhen) { v.geweckt = { zeit, grund: `Neue Post von ${e.von || 'unbekannt'} (${e.kennung})${b.wirkung ? ` — ${WIRKUNG_TEXT[b.wirkung]}` : ''}`, bedingung: v.ruhen.bedingung }; delete v.ruhen; }
+    }
     /* Eigene Antwort erkannt (gesendet.ts) und jetzt meldet sich die Gegenseite: wieder offen. */
-    if (v.status === 'wartet' && v.eigeneAntwort && b.relevant && e.datum >= v.eigeneAntwort.zeit) {
+    if (v.status === 'wartet' && v.eigeneAntwort && wirkt && e.datum >= v.eigeneAntwort.zeit) {
       v.status = 'offen'; delete v.eigeneAntwort; delete v.wartetAuf; delete v.warten;
     }
-    /* Eigene Ablage ist keine neue Post (Befund 09.12.2026, N24 Rechnung 2026-0042): cc legte den Beleg in den
-       Monatsstapel, das Dokumenten-Register meldete die Datei als neu, der erledigte Vorgang öffnete sich mit
-       „Beleg ablegen“ wieder und der Owner bekam dieselbe Freigabe ein zweites Mal. */
-    const eigen = eigeneAblage(v, e);
-    /* Umbau Stufe 2 (Übergangstabelle, Plan 2b): Neue Post während eines laufenden cc-Auftrags öffnet den
-       Vorgang NICHT mehr (bis 14.12.2026: Punkt 1 vom 10.12. → offen). Sie steht als neue Tatsache am Auftrag
-       (`waehrendAuftrag`); der Report kommt an und setzt „Ergebnis prüfen“, der Ablauf ohne Report folgt in Stufe 4. */
+    /* Umbau Stufe 2: Neue Post während eines laufenden cc-Auftrags öffnet den Vorgang NICHT (waehrendAuftrag). */
     /* „wartet“ mit Termin (Owner 11.12.2026): Post zum Vorgang ist das erwartete Ereignis oder ändert die Lage → Ergebnis prüfen. */
-    if (v.status === 'wartet' && v.warten && b.relevant && !eigen) beendeWarten(v, `Neue Post von ${e.von || 'unbekannt'} (${e.kennung})`, zeit, false);
-    if (v.status === 'freigegeben' && b.relevant && !eigen) {
+    if (v.status === 'wartet' && v.warten && wirkt) beendeWarten(v, `Neue Post von ${e.von || 'unbekannt'} (${e.kennung})${b.wirkung ? ` — ${WIRKUNG_TEXT[b.wirkung]}` : ''}`, zeit, false);
+    if (v.status === 'freigegeben' && wirkt) {
       const liste = v.waehrendAuftrag ?? [];
       if (!liste.some((x) => x.element === e.kennung)) liste.push({ zeit, element: e.kennung, titel: e.titel.slice(0, 120) });
       v.waehrendAuftrag = liste.slice(-20);
     }
-    if (v.status === 'erledigt' && b.relevant && !eigen) {
+    /* Neue Post mit neuem Fakt öffnet auch einen erledigten Vorgang wieder (Owner 03.12.2026, z. B. Kündigungsbestätigung). */
+    if (v.status === 'erledigt' && wirkt) {
       v.wiedereroeffnet = { zeit, element: e.kennung, vorherVerweis: v.verweis ?? null };
       v.status = 'offen';
     }
     /* Das jüngste relevante Element bestimmt den nächsten Schritt; die früheste Frist gilt. */
     const juengstes = v.elemente.map((k) => s.elemente[k]?.datum ?? '').sort().slice(-1)[0] ?? '';
-    if (b.relevant && e.datum >= juengstes && !eigen) {
+    if (wirkt && e.datum >= juengstes) {
       v.vorschlag = b.vorschlag; v.naechsterSchritt = b.naechsterSchritt; v.kurzfassung = b.kurzfassung ?? null; v.begruendung = b.begruendung;
       const ab = bestimmeAbsender({ titel: `${v.titel} ${e.titel}`, gegenueber: e.typ === 'mail' ? `${e.vonName ?? ''} ${e.von}` : '',
         art: b.art, ki: b.absender ?? null, owner: v.absenderOwner ?? null, persoenlich });

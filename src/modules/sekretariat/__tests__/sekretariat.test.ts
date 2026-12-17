@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  pruefeBewertung, vorfilter, zweitesNetz, bewerteMitKi, verarbeite, ladeSpeicher, vorgangsZeilen,
+  pruefeBewertung, vorfilter, istFamilie, passendeKorrekturen, zweitesNetz, bewerteMitKi, verarbeite, ladeSpeicher, vorgangsZeilen,
   stundenReportSekretariat, telegramZeilen, mieterErsetzer, ohneZugangsdaten, vorgangsTabelle, wendeAn, speichereKorrektur,
   ladeKorrekturen, korrekturZeilen, type Element, type KiClient, type Bewertung,
 } from '../index.js';
@@ -74,12 +74,15 @@ describe('Schema', () => {
 });
 
 describe('Vorfilter — nur Offensichtliches', () => {
-  test('Newsletter, Paketstatus, Systemmeldung, Social, eigene Mail', () => {
-    expect(vorfilter(mail({ von: 'x@shop.de', titel: 'Angebote', kopf: { 'list-unsubscribe': '<x>' } }), R, D)).toBe('Newsletter');
-    expect(vorfilter(mail({ von: 'zustellung@dhl.de', titel: 'Ihre Sendung kommt', text: '' }), R, D)).toBe('Paketstatus');
-    expect(vorfilter(mail({ von: 'noreply@clockin.de', titel: 'Neue Projektnotiz', text: '' }), R, D)).toBe('Systemmeldung');
-    expect(vorfilter(mail({ von: 'messages-noreply@linkedin.com', titel: 'x', text: '' }), R, D)).toBe('Social');
-    expect(vorfilter(mail({ von: 'juergen.bickel@bikolino.com', titel: 'Abendbriefing', text: '' }), R, D)).toBe('eigene Mail');
+  /* KI-first (Owner-Freigabe 17.12.2026 15:43, Punkt 1): Newsletter, Paketstatus, Systemmeldung und Social entscheidet die
+     KI; ohne KI bleibt nur, was technisch beweisbar ist — eigene Mail nur aus dem Gesendet-Ordner. */
+  test('Newsletter, Paketstatus, Systemmeldung, Social gehen an die KI; eigene Mail nur aus Gesendet', () => {
+    expect(vorfilter(mail({ von: 'x@shop.de', titel: 'Angebote', kopf: { 'list-unsubscribe': '<x>' } }), R, D)).toBeNull();
+    expect(vorfilter(mail({ von: 'zustellung@dhl.de', titel: 'Ihre Sendung kommt', text: '' }), R, D)).toBeNull();
+    expect(vorfilter(mail({ von: 'noreply@clockin.de', titel: 'Neue Projektnotiz', text: '' }), R, D)).toBeNull();
+    expect(vorfilter(mail({ von: 'messages-noreply@linkedin.com', titel: 'x', text: '' }), R, D)).toBeNull();
+    expect(vorfilter(mail({ von: 'juergen.bickel@bikolino.com', titel: 'Abendbriefing', text: '' }), R, D)).toBeNull();
+    expect(vorfilter(mail({ von: 'juergen.bickel@bikolino.com', titel: 'Abendbriefing', text: '', ordner: 'Gesendete Elemente' }), R, D)).toBe('eigene Mail');
   });
   test('Ermessensfragen gehen an die KI: Bewerbung, Verein, Werbeordner, Privatkauf', () => {
     expect(vorfilter(mail({ von: 'x@o-vivi.com', titel: 'Projektmanager-Elektroingenieur - Parin Gandhi', text: '' }), R, D)).toBeNull();
@@ -100,11 +103,14 @@ describe('Vorfilter — nur Offensichtliches', () => {
       text: 'W3 (E3) Süd/West Befund: 165 kWh Wärme bei 0 m³ Warmwasser. Diagnose der Leittechnik folgt.' });
     expect(vorfilter(e, R, D)).toBeNull();
   });
-  test('Dokumente: eigener Kanal, Eltern, Dateityp', () => {
+  test('Dokumente: eigener Kanal bleibt technisch; Eltern und Dateityp gehen zur KI', () => {
     const dok = (pfad: string): Element => ({ typ: 'dokument', kennung: 'd-2', quelle: 'dropbox', datum: '2026-10-27T00:00:00Z', titel: pfad.split('/').pop()!, von: '/', pfad, text: '' });
     expect(vorfilter(dok('/Apps/bikosoc-reports/x/Rechnung.pdf'), R, D)).toBe('eigener Kanal/cc-Ablage');
-    expect(vorfilter(dok('/Papa/Rechnung Hunzinger.pdf'), R, D)).toBe('Privat (Eltern)');
-    expect(vorfilter(dok('/Austausch/daten.csv'), R, D)).toBe('Dateityp');
+    /* Seit 17.12.2026: Eltern-Pfad und Dateityp gehen zur KI (Eltern bleiben hart Mandant „familie“, istFamilie). */
+    expect(vorfilter(dok('/Papa/Rechnung Hunzinger.pdf'), R, D)).toBeNull();
+    expect(istFamilie(dok('/Papa/Rechnung Hunzinger.pdf'), D)).toBe(true);
+    expect(istFamilie(dok('/Austausch/x.pdf'), D)).toBe(false);
+    expect(vorfilter(dok('/Austausch/daten.csv'), R, D)).toBeNull();
     expect(vorfilter(dok('/Austausch/2026-10-19_MG24 Erfuellungsnachweis EWaermeG.pdf'), R, D)).toBeNull();
   });
 });
@@ -190,11 +196,24 @@ describe('Verarbeiten: Vorgänge, Netz, Ablage, Deckel, Statuskette', () => {
     const anhangLesen = async (e: Element) => { gelesen.push(e.kennung); return '--- Anhang Rechnung.pdf ---\nLieferort: Schönhalde 28 · Heizöl 4860,00 €'; };
     await verarbeite([
       mail({ kennung: 'm-h1', messageId: '<h1@x>', titel: 'Rechnung Heizöl', text: 'hier ist die Rechnung', anhaenge: ['Rechnung Heizöl.pdf', 'Prüfbericht.pdf'] }),
-      mail({ kennung: 'm-h2', messageId: '<h2@x>', titel: 'Termin', text: 'ohne Anhang', anhaenge: ['foto.jpg'] }),
+      /* Bis 17.12.2026 stand hier 'foto.jpg'; seit KI-first werden Fotos gelesen (eigener Fall unten). Zweck unverändert:
+         ohne lesbaren Anhang kein Abruf. */
+      mail({ kennung: 'm-h2', messageId: '<h2@x>', titel: 'Termin', text: 'ohne Anhang', anhaenge: ['plan.docx'] }),
+      mail({ kennung: 'm-h4', messageId: '<h4@x>', titel: 'Logo', text: 'nur Signatur', anhaenge: ['image001.png'] }),
     ], deps(z, ki, { anhangLesen }));
-    expect(gelesen).toEqual(['m-h1']);                       // nur, wo ein PDF hängt
+    expect(gelesen).toEqual(['m-h1']);                       // nur, wo ein lesbarer Anhang hängt (PDF, Foto ohne Dekor)
     expect(ki.aufrufe[0]).toMatch(/Lieferort: Schönhalde 28/);  // der Inhalt erreicht die Bewertung
     expect(ki.aufrufe[1]).not.toMatch(/Anhang Rechnung/);
+  });
+
+  test('Foto-Anhang wird vor der Bewertung gelesen (KI-first 17.12.2026)', async () => {
+    const z = tmp();
+    const ki = fakeKi([bew()]);
+    const gelesen: string[] = [];
+    const anhangLesen = async (e: Element) => { gelesen.push(e.kennung); return '--- Anhang foto.jpg ---\n(Bildinhalt)\nFoto eines Zählerstands 12345'; };
+    await verarbeite([mail({ kennung: 'm-h5', messageId: '<h5@x>', titel: 'Zähler', text: 'siehe Foto', anhaenge: ['foto.jpg'] })], deps(z, ki, { anhangLesen }));
+    expect(gelesen).toEqual(['m-h5']);
+    expect(ki.aufrufe[0]).toMatch(/Zählerstands 12345/);
   });
 
   test('nicht lesbarer Anhang wird benannt, die Bewertung läuft trotzdem', async () => {
@@ -205,9 +224,16 @@ describe('Verarbeiten: Vorgänge, Netz, Ablage, Deckel, Statuskette', () => {
     expect(ki.aufrufe[0]).toMatch(/PDF-Anhänge nicht lesbar: Graph 503/);
   });
 
-  test('gleicher Titel und Objekt ohne Kennung → derselbe Vorgang', async () => {
+  /* KI-first (Owner-Freigabe 17.12.2026 15:43, Punkt 5, Gutachten Z07): Gleicher Titel + Objekt ist kein harter Schlüssel
+     mehr, sondern ein Kandidat für die KI. Bis 17.12.2026 ordnete der Titel ohne KI zu. */
+  test('gleicher Titel und Objekt ohne Kennung → Kandidat für die KI, die KI entscheidet', async () => {
     const z = tmp();
-    await verarbeite([mail({ kennung: 'm-a' }), mail({ kennung: 'm-c', messageId: '<c@x>', datum: '2026-10-23T00:00:00Z' })], deps(z, fakeKi([bew()])));
+    const ki = fakeKi([bew()]);
+    await verarbeite([mail({ kennung: 'm-a' })], deps(z, ki));
+    const erster = ladeSpeicher(z).vorgaenge[0].kennung;
+    const ki2 = fakeKi([bew({ vorgang: { bestehend: erster, titel: 'egal' } as any, zuordnung: 'bestehend' } as any)]);
+    await verarbeite([mail({ kennung: 'm-c', messageId: '<c@x>', datum: '2026-10-23T00:00:00Z' })], deps(z, ki2));
+    expect(ki2.aufrufe[0]).toContain(erster);
     expect(ladeSpeicher(z).vorgaenge).toHaveLength(1);
   });
 
@@ -267,16 +293,19 @@ describe('Verarbeiten: Vorgänge, Netz, Ablage, Deckel, Statuskette', () => {
     expect(e.zaehler.erfasst).toBe(2);
     const laeufe = fs.readFileSync(path.join(z, 'laeufe.jsonl'), 'utf-8').trim().split('\n');
     expect(laeufe).toHaveLength(1);
+    /* Seit 17.12.2026 geht auch die Paketmail an die KI (KI-first, Punkt 1); entscheidend: der zweite Lauf fragt nicht erneut. */
+    const nachErstem = ki.aufrufe.length;
+    expect(nachErstem).toBeGreaterThanOrEqual(2);
     await verarbeite(el, deps(z, ki));
-    expect(ki.aufrufe).toHaveLength(1);
+    expect(ki.aufrufe).toHaveLength(nachErstem);
   });
 
   test('Kosten werden protokolliert', async () => {
     const z = tmp();
     await verarbeite([mail()], deps(z, fakeKi([bew()])));
     const k = JSON.parse(fs.readFileSync(path.join(z, 'kosten.jsonl'), 'utf-8').trim());
-    expect([k.aufrufe, k.tokensEin, k.tokensAus, k.modell]).toEqual([1, 1000, 200, 'claude-sonnet-5-5']);
-    expect(k.kostenUsd).toBeCloseTo(0.004, 5);   // Sonnet 5.5: 1000 × 2 $ + 200 × 10 $ je Mio.
+    expect([k.aufrufe, k.tokensEin, k.tokensAus, k.modell]).toEqual([1, 1000, 200, SEK_MODELL]);   // Opus 5.5 seit 17.12.2026 (Modell nach Messung)
+    expect(k.kostenUsd).toBeCloseTo(0.008, 5);   // Opus 5.5 (seit 17.12.2026): 1000 × 4 $ + 200 × 20 $ je Mio.
   });
 
   test('Abbruchfest: jede Neuheit liegt als „erfasst" mit Inhalt im Speicher, bevor das Modell gefragt wird', async () => {
@@ -452,20 +481,32 @@ describe('Fristen, Wartestatus, Netz-Ablage, Korrekturen (Chat-Review 27.10.2026
     speichereKorrektur(z, { zeit: 'x', quelle: 'Chat', art: 'fehler', bezug: ['v-1'], befund: 'Passwort', regel: 'Zugangsdaten nie speichern.' });
     speichereKorrektur(z, { zeit: 'x', quelle: 'Chat', art: 'bestaetigt', bezug: ['v-2'], befund: 'MG24 EWärmeG: Stadt + Handwerker + PDF ein Vorgang' });
     fs.appendFileSync(path.join(z, 'korrekturen.jsonl'), '{kaputt\n');
-    expect(korrekturZeilen(ladeKorrekturen(z))).toEqual(['Korrektur des Owners: Zugangsdaten nie speichern.', 'Richtig bewertet (Beispiel): MG24 EWärmeG: Stadt + Handwerker + PDF ein Vorgang']);
+    /* Seit 17.12.2026 (KI-first, Punkt 8): global nur allgemeine Regeln; Beispiele und fallbezogene Regeln holt
+       passendeKorrekturen je Post (3–5 passende). */
+    expect(korrekturZeilen(ladeKorrekturen(z))).toEqual(['Korrektur des Owners: Zugangsdaten nie speichern.']);
+    const p = passendeKorrekturen(ladeKorrekturen(z), { titel: 'MG24 EWärmeG Erfüllungsnachweis Stadt', text: 'PDF anbei' });
+    expect(p.some((x) => x.includes('MG24 EWärmeG'))).toBe(true);
+  });
+  test('Lernschleife: fallbezogene Regel mit Kundennummer nur bei passender Post', () => {
+    const z = tmp();
+    speichereKorrektur(z, { zeit: 'x', quelle: 'Chat', art: 'fehler', bezug: ['v-1'], befund: 'SWT Kundennummer 4711234 gehört zu N24', regel: 'Kundennummer 4711234 ist N24.' });
+    expect(korrekturZeilen(ladeKorrekturen(z))).toEqual([]);
+    expect(passendeKorrekturen(ladeKorrekturen(z), { titel: 'Rechnung', text: 'Kunden-Nr. 4711234' })).toHaveLength(1);
+    expect(passendeKorrekturen(ladeKorrekturen(z), { titel: 'Urlaubsgrüße', text: 'Hallo' })).toHaveLength(0);
   });
 });
 
 /* ── Vorlauf-Suche vor dem Briefing (Vorschlag 4a, 07.11.2026) ── */
 import { zuordnungsFragen, VORBRIEFING_DECKEL_USD } from '../index.js';
+import { SEK_MODELL } from '../ki.js';
 
 describe('4a: Kostendeckel je Lauf und Zuordnungsfragen', () => {
   test('Deckel erreicht → Rest wartet, kein Fehlversuch, Lauf meldet es', async () => {
     const z = tmp();
     const ki = fakeKi([bew()]);
     const liste = ['m-1', 'm-2', 'm-3'].map((k, i) => mail({ kennung: k, messageId: `<${k}@x>`, titel: `Thema ${k}`, datum: `2026-10-2${i + 1}T08:00:00Z` }));
-    // je Aufruf 1000/200 Tokens = 0,004 $ (Sonnet 5.5); Deckel 0,007 $ → nach zwei Aufrufen Schluss
-    const e = await verarbeite(liste, deps(z, ki, { kostenDeckelUsd: 0.007 }));
+    // je Aufruf 1000/200 Tokens = 0,008 $ (Opus 5.5 seit 17.12.2026; vorher Sonnet 0,004 $); Deckel 0,014 $ → nach zwei Aufrufen Schluss
+    const e = await verarbeite(liste, deps(z, ki, { kostenDeckelUsd: 0.014 }));
     expect(ki.aufrufe.length).toBe(2);
     expect(e.kostendeckel).toBe(true);
     expect(e.zaehler.wartet).toBe(1);

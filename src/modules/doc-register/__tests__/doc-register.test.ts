@@ -211,12 +211,26 @@ describe('Register, Dedup über Hash, Stand', () => {
     expect(fs.existsSync(path.join(z, 'dropbox.jsonl'))).toBe(false);
   });
 
-  test('Kopie in Austausch über Größe und Endung erkannt', async () => {
+  /* KI-first (Owner-Freigabe 17.12.2026 15:43, Punkt 1, V18): Größe + Endung allein beweisen keine Kopie mehr — erst der
+     gleiche Inhalt (SHA-256). Bis 17.12.2026 genügten Größe und Endung. */
+  test('Kopie in Austausch: Größe und Endung UND gleicher Inhalt', async () => {
+    const z = tmp();
+    const e = await dokLauf({ ...basis, zustand: z, quellen: [fakeQuelle([[datei()]])], nachlauf: true,
+      kopieMerkmale: new Set(['220175.pdf']), kopieInhalte: async () => [Buffer.from('%PDF')] });
+    expect(e.relevant).toHaveLength(0);
+    expect(e.zaehler['Kopie aus anderer Ablage']).toBe(1);
+  });
+  test('gleiche Größe und Endung, anderer Inhalt: keine Kopie, geht zur Bewertung', async () => {
+    const z = tmp();
+    const e = await dokLauf({ ...basis, zustand: z, quellen: [fakeQuelle([[datei()]])], nachlauf: true,
+      kopieMerkmale: new Set(['220175.pdf']), kopieInhalte: async () => [Buffer.from('%PDF-anders')] });
+    expect(e.zaehler['Kopie aus anderer Ablage'] ?? 0).toBe(0);
+  });
+  test('ohne Inhaltsvergleich (kein Abruf möglich): keine Kopie, nichts geht still verloren', async () => {
     const z = tmp();
     const e = await dokLauf({ ...basis, zustand: z, quellen: [fakeQuelle([[datei()]])], nachlauf: true,
       kopieMerkmale: new Set(['220175.pdf']) });
-    expect(e.relevant).toHaveLength(0);
-    expect(e.zaehler['Kopie aus anderer Ablage']).toBe(1);
+    expect(e.zaehler['Kopie aus anderer Ablage'] ?? 0).toBe(0);
   });
 
   test('CSV mit Kopf und einer Zeile je Version', () => {
@@ -416,10 +430,16 @@ describe('Review-Befunde 27.10.2026', () => {
 
   test('Kopie gegen SharePoint-Datei desselben Laufs', async () => {
     const z = tmp();
-    const sp: DokQuelle = { name: 'sharepoint', async aenderungen() { return { dateien: [datei({ quelle: 'sharepoint', id: 'sp1', pfad: '/Scans/2026-10-20_ZZ5 Rechnung Heilo.pdf', name: '2026-10-20_ZZ5 Rechnung Heilo.pdf' })], stand: 's' }; }, async inhalt() { return Buffer.from(''); } };
+    const sp: DokQuelle = { name: 'sharepoint', async aenderungen() { return { dateien: [datei({ quelle: 'sharepoint', id: 'sp1', pfad: '/Scans/2026-10-20_ZZ5 Rechnung Heilo.pdf', name: '2026-10-20_ZZ5 Rechnung Heilo.pdf' })], stand: 's' }; }, async inhalt() { return Buffer.from('%PDF'); } };
     const e = await dokLauf({ ...basis, zustand: z, quellen: [sp, fakeQuelle([[datei()]])], nachlauf: true, kopieMerkmale: new Set() });
     expect(e.relevant.map((x) => x.quelle)).toEqual(['sharepoint']);
     expect(e.zaehler['Kopie aus anderer Ablage']).toBe(1);
+  });
+  test('SharePoint-Datei desselben Laufs mit anderem Inhalt: keine Kopie (seit 17.12.2026)', async () => {
+    const z = tmp();
+    const sp: DokQuelle = { name: 'sharepoint', async aenderungen() { return { dateien: [datei({ quelle: 'sharepoint', id: 'sp1', pfad: '/Scans/x.pdf', name: 'x.pdf' })], stand: 's' }; }, async inhalt() { return Buffer.from('anders'); } };
+    const e = await dokLauf({ ...basis, zustand: z, quellen: [sp, fakeQuelle([[datei()]])], nachlauf: true, kopieMerkmale: new Set() });
+    expect(e.zaehler['Kopie aus anderer Ablage'] ?? 0).toBe(0);
   });
 
   test('fehlender Pfad: nicht raten, nachholen', async () => {

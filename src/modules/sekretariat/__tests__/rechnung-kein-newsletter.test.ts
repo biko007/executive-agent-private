@@ -42,29 +42,39 @@ describe('Rechnung mit Newsletter-Kopf geht zur Bewertung', () => {
   });
 });
 
-describe('Echte Werbung bleibt Newsletter', () => {
+/* KI-first (Owner-Freigabe 17.12.2026 15:43, Punkt 1): „Newsletter“ und „Paketstatus“ entscheiden nicht mehr ohne KI.
+   Die Kopf-Erkennung (kopfAusschluss) bleibt für Mail-Register und Stundenbericht und erkennt echte Werbung weiter;
+   im Sekretariat geht dieselbe Mail an die KI (vorfilter → null) und wird nur still abgelegt, wenn KI und Netz
+   „unwichtig“ sagen. Bis 17.12.2026 legte der Vorfilter sie ohne KI ab. */
+describe('Echte Werbung: Kopf-Erkennung bleibt, Sekretariat fragt die KI', () => {
   test('DATEV „Rechnungswesen: Informationen zum Jahreswechsel“ — kein ganzes Wort', () => {
-    expect(vorfilter(mail({ von: 'newsletter@info.datev.de', titel: 'Infoservice Rechnungswesen: Informationen zum Jahreswechsel' }), R, D)).toBe('Newsletter');
+    const t = { absender: 'newsletter@info.datev.de', betreff: 'Infoservice Rechnungswesen: Informationen zum Jahreswechsel' };
+    expect(kopfAusschluss(kopf(t), R)).toBe('Newsletter');
+    expect(vorfilter(mail({ von: t.absender, titel: t.betreff }), R, D)).toBeNull();
   });
   test('„Kauf auf Rechnung“ in der Fußzeile zählt nicht', () => {
-    expect(vorfilter(mail({ von: 'news@mail.shop.de', titel: 'Winterschlussverkauf', text: 'Bequem per Kauf auf Rechnung bezahlen. Abmelden' }), R, D)).toBe('Newsletter');
+    expect(kopfAusschluss(kopf({ absender: 'news@mail.shop.de', betreff: 'Winterschlussverkauf' }), R)).toBe('Newsletter');
+    expect(vorfilter(mail({ von: 'news@mail.shop.de', titel: 'Winterschlussverkauf', text: 'Bequem per Kauf auf Rechnung bezahlen. Abmelden' }), R, D)).toBeNull();
   });
   test('getarnte Werbung „Ihre Rechnung: Sparen Sie 20 %“', () => {
     expect(kopfAusschluss(kopf({ betreff: 'Ihre Rechnung: Sparen Sie 20 %' }), R)).toBe('Newsletter');
   });
   test('gewöhnlicher Newsletter', () => {
-    expect(vorfilter(mail({ von: 'newsletter@shop.de', titel: 'Angebote der Woche' }), R, D)).toBe('Newsletter');
+    expect(kopfAusschluss(kopf({ absender: 'newsletter@shop.de', betreff: 'Angebote der Woche' }), R)).toBe('Newsletter');
+    expect(vorfilter(mail({ von: 'newsletter@shop.de', titel: 'Angebote der Woche' }), R, D)).toBeNull();
   });
 });
 
-describe('Andere Ausschlüsse unverändert', () => {
+describe('Andere Ausschlüsse', () => {
   test('Gesundheit bleibt draußen, auch mit Rechnung', () => {
     expect(vorfilter(mail({ von: 'info@email-zavamed.com', titel: 'Rechnung zu Ihrem Rezept' }), R, D)).toBe('Gesundheit');
   });
-  test('eigene Mail bleibt eigene Mail', () => {
-    expect(vorfilter(mail({ von: 'juergen.bickel@bikolino.com', titel: 'Rechnung Microsoft', kopf: {} }), R, D)).toBe('eigene Mail');
+  test('eigene Mail nur aus dem Gesendet-Ordner (die Absenderadresse allein beweist keinen Versand)', () => {
+    expect(vorfilter(mail({ von: 'juergen.bickel@bikolino.com', titel: 'Rechnung Microsoft', kopf: {}, ordner: 'Gesendete Elemente' }), R, D)).toBe('eigene Mail');
+    expect(vorfilter(mail({ von: 'juergen.bickel@bikolino.com', titel: 'Rechnung Microsoft', kopf: {} }), R, D)).toBeNull();
   });
-  test('Paketstatus bleibt Paketstatus', () => {
-    expect(vorfilter(mail({ von: 'zustellung@dhl.de', titel: 'Ihre Sendung kommt', kopf: {} }), R, D)).toBe('Paketstatus');
+  test('Paketstatus: Kopf-Erkennung bleibt, Sekretariat fragt die KI', () => {
+    expect(kopfAusschluss(kopf({ absender: 'zustellung@dhl.de', betreff: 'Ihre Sendung kommt', kopf: {} }), R)).toBe('Paketstatus');
+    expect(vorfilter(mail({ von: 'zustellung@dhl.de', titel: 'Ihre Sendung kommt', kopf: {} }), R, D)).toBeNull();
   });
 });

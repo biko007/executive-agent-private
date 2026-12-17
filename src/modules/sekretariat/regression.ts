@@ -19,17 +19,24 @@ import path from 'node:path';
 
 export const REGRESSION_ABLAGE = path.join(os.homedir(), '.openclaw/workspace/artifacts/personal/sekretariat/regression');
 /** Dateien, deren Inhalt die KI-Bewertung bestimmt. Ändert sich eine, ist ein neuer Lauf fällig. */
-export const KI_DATEIEN = ['ki.ts', 'schema.ts', 'kontext.ts', 'nummern.ts', 'korrektur.ts'];
+/* kandidatensuche.ts seit 17.12.2026: bestimmt, welche Vorgänge die KI zur Auswahl sieht. */
+export const KI_DATEIEN = ['ki.ts', 'schema.ts', 'kontext.ts', 'nummern.ts', 'korrektur.ts', 'kandidatensuche.ts'];
 /** Schwellen aus dem Modelltest 09.12.2026 (Objekt 58/61, Vorgang 47/61), mit kleinem Spielraum. */
 export const SCHWELLE = { objekt: 0.9, vorgang: 0.72 };
 
-export type Herkunft = '61-satz' | 'dashboard' | 'chat' | 'cc';
+export type Herkunft = '61-satz' | 'dashboard' | 'chat' | 'cc' | 'pflicht';
 export interface Fall {
   kennung: string; titel: string; herkunft: Herkunft; zeit: string;
-  soll: { vorgang: string; objekt: string | null; ersteMail: boolean };
+  /** `relevant`: Pflichtfall (KI-first 17.12.2026, K12) — die Relevanz MUSS stimmen (Rechnung relevant, echter Newsletter
+      nicht). Bei `relevant: false` zählen Objekt und Vorgang nicht. */
+  soll: { vorgang: string; objekt: string | null; ersteMail: boolean; relevant?: boolean };
   korrektur?: string;
 }
-export interface Lauf { zeit: string; stand: string; modell: string; faelle: number; bewertet: number; objektOk: number; vorgangOk: number; kostenUsd: number; fehler: number }
+export interface Lauf { zeit: string; stand: string; modell: string; faelle: number; bewertet: number; objektOk: number; vorgangOk: number; kostenUsd: number; fehler: number;
+  /** Pflichtfälle mit Soll-Relevanz (seit 17.12.2026): geprüft und richtig. */
+  relevanzFaelle?: number; relevanzOk?: number;
+  /** Pflichtfälle mit Soll-Relevanz im Fallsatz: jeder muss geprüft sein (ein nicht lesbarer Pflichtfall ist nicht bestanden). */
+  pflichtSoll?: number }
 
 /** Hash der KI-relevanten Quelldateien (Reihenfolge fest). */
 export function kiStand(modulDir: string): string {
@@ -89,22 +96,67 @@ export function faelleAusKorrekturen(korr: { vorgang: string; herkunft: Herkunft
 }
 
 /** Antwort des Modells gegen das Soll (rein). „privat“ und kein Objekt gelten als gleich (wie im Modelltest). */
-export function pruefeAntwort(f: Fall, a: { objekt: string | null; bestehend: string | null }): { objektOk: boolean; vorgangOk: boolean } {
+export function pruefeAntwort(f: Fall, a: { objekt: string | null; bestehend: string | null; relevant?: boolean }): { objektOk: boolean; vorgangOk: boolean; relevanzOk: boolean | null } {
   const norm = (o: string | null) => (!o || /^privat$/i.test(o) ? null : o.toUpperCase());
+  const relevanzOk = f.soll.relevant === undefined ? null : a.relevant === f.soll.relevant;
   return {
     objektOk: norm(a.objekt) === norm(f.soll.objekt),
     vorgangOk: a.bestehend === f.soll.vorgang || (f.soll.ersteMail && a.bestehend == null),
+    relevanzOk,
   };
 }
 
+/**
+ * Pflichtfälle (KI-first, Owner-Freigabe 17.12.2026 15:43, Punkt 9 „Gate K12 erweitern“): Kennungen der Elemente und ihr
+ * Soll. Die Rechnungen sind die 41 Rechnungsmails vom 17.12.2026 (report-sekretariat-rechnungen-nie-newsletter-20261217-1420,
+ * ohne die eine begründet abgelegte), zwei echte DATEV-Newsletter als Gegenprobe, die Krusche-Akte (Rücksendung), die
+ * Verbandsmail der MG24-Fehlweckung und der Q05-Fall (Buchung mit Betrag > 100.000 in Fremdwährung und Frist).
+ * Der Gesundheitsfall läuft nur mit künstlichem Inhalt als Unit-Test (ki-first.test.ts), nie gegen das Modell.
+ */
+export const PFLICHT: Array<{ kennung: string; relevant: boolean; vorgang?: string; was: string }> = [
+  ...['m-d7800e5a', 'm-e1e3ac0c', 'm-d6b94695', 'm-6875d3a5', 'm-74928026', 'm-a02a512b', 'm-4f8afaa6', 'm-9dd12125', 'm-245e5f82', 'm-a369cd89',
+    'm-8606b8c4', 'm-ee30d539', 'm-42938a92', 'm-2ce44bdd', 'm-9ec1c5a0', 'm-f6b26a20', 'm-e699736f', 'm-9fd10584', 'm-b360cfd0', 'm-0de79fb7',
+    'm-3a5d1ec6', 'm-9999c05a', 'm-124bc2cf', 'm-ee586f54', 'm-138d227f', 'm-3266d095', 'm-05204b65', 'm-19b99f1e', 'm-5fc343d5', 'm-6e460632',
+    'm-5a313d32', 'm-87bbeb63', 'm-7d4174c2', 'm-45dfb3d7', 'm-8b29fb0d', 'm-8dfd2361', 'm-54c95f39', 'm-e3863478', 'm-0aa458db', 'm-809cfd07']
+    .map((kennung) => ({ kennung, relevant: true, was: 'Rechnung (nie Newsletter)' })),
+  { kennung: 'm-5ab43c40', relevant: false, was: 'echter Newsletter (Gegenprobe)' },
+  { kennung: 'm-6383ca96', relevant: false, was: 'echter Newsletter (Gegenprobe)' },
+  ...['m-f8c4681f', 'm-8abf0b12', 'm-903ecb33', 'm-0a1c7f18'].map((kennung) => ({ kennung, relevant: true, vorgang: 'v-1ed21855', was: 'Krusche' })),
+  { kennung: 'm-ac668ce7', relevant: true, vorgang: 'v-cc9be6d1', was: 'Fehlweckung MG24 (Verbandsmail)' },
+  { kennung: 'm-c09bfa33', relevant: true, vorgang: 'v-98bdd38e', was: 'Q05 (Betrag > 100.000 mit Frist)' },
+];
+
+/** Pflichtfälle aus dem Stand bilden (rein); Soll-Vorgang = heutiger Vorgang des Elements, falls nicht vorgegeben. */
+export function pflichtFaelle(s: { vorgaenge: StandV[]; elemente: Record<string, (StandE & { vorgang?: string | null }) | undefined> }, zeit: string): Fall[] {
+  const aus: Fall[] = [];
+  for (const p of PFLICHT) {
+    const e = s.elemente[p.kennung];
+    if (!e) continue;
+    const vk = p.vorgang ?? s.vorgaenge.find((v) => v.elemente.includes(p.kennung))?.kennung ?? '';
+    const v = s.vorgaenge.find((x) => x.kennung === vk);
+    aus.push({ kennung: p.kennung, titel: e.titel.slice(0, 80), herkunft: 'pflicht', zeit, korrektur: p.was,
+      soll: { vorgang: vk, objekt: v ? v.objekt ?? null : null, ersteMail: !!v && v.elemente[0] === p.kennung, relevant: p.relevant } });
+  }
+  return aus;
+}
+
 /** Gate-Entscheidung (rein): letzter Lauf zum aktuellen KI-Stand und über der Schwelle. */
-export function gate(laeufe: Lauf[], stand: string): { ok: boolean; grund: string } {
-  const l = [...laeufe].reverse().find((x) => x.stand === stand);
-  if (!l) return { ok: false, grund: `Kein Regressionslauf für KI-Stand ${stand} – bitte \`bun run scripts/sekretariat-regression.ts\` (Kosten ca. 4 $)` };
+export function gate(laeufe: Lauf[], stand: string, modell?: string): { ok: boolean; grund: string } {
+  /* Seit 17.12.2026 (Modellvergleich): zählt nur ein Lauf mit dem Produktionsmodell. */
+  const l = [...laeufe].reverse().find((x) => x.stand === stand && (!modell || x.modell === modell));
+  if (!l) return { ok: false, grund: `Kein Regressionslauf für KI-Stand ${stand}${modell ? ` mit ${modell}` : ''} – bitte \`bun run scripts/sekretariat-regression.ts\` (Kosten ca. 4 $)` };
   if (!l.bewertet) return { ok: false, grund: 'Regressionslauf ohne bewertete Fälle' };
   const o = l.objektOk / l.bewertet, v = l.vorgangOk / l.bewertet;
   if (o < SCHWELLE.objekt || v < SCHWELLE.vorgang) {
     return { ok: false, grund: `Regression: Objekt ${l.objektOk}/${l.bewertet}, Vorgang ${l.vorgangOk}/${l.bewertet} unter Schwelle (${SCHWELLE.objekt}/${SCHWELLE.vorgang})` };
   }
-  return { ok: true, grund: `Objekt ${l.objektOk}/${l.bewertet}, Vorgang ${l.vorgangOk}/${l.bewertet} (${l.zeit.slice(0, 16)})` };
+  /* Ein Pflichtfall, der nicht geprüft werden konnte (Original nicht lesbar, KI-Fehler), gilt als nicht bestanden. */
+  if (l.pflichtSoll && (l.relevanzFaelle ?? 0) < l.pflichtSoll) {
+    return { ok: false, grund: `Pflichtfälle: nur ${l.relevanzFaelle ?? 0}/${l.pflichtSoll} geprüft — jeder Pflichtfall muss lesbar und bewertet sein` };
+  }
+  /* Pflichtfälle (17.12.2026): Relevanz muss in jedem Fall stimmen — keine Rechnung still, kein Newsletter als Vorgang. */
+  if (l.relevanzFaelle && (l.relevanzOk ?? 0) < l.relevanzFaelle) {
+    return { ok: false, grund: `Pflichtfälle: Relevanz ${l.relevanzOk}/${l.relevanzFaelle} — jede Rechnung muss relevant, jeder echte Newsletter unwichtig sein` };
+  }
+  return { ok: true, grund: `Objekt ${l.objektOk}/${l.bewertet}, Vorgang ${l.vorgangOk}/${l.bewertet}${l.relevanzFaelle ? `, Pflicht-Relevanz ${l.relevanzOk}/${l.relevanzFaelle}` : ''} (${l.zeit.slice(0, 16)})` };
 }

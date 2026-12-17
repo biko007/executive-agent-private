@@ -43,9 +43,9 @@ describe('Bedingung erfüllt?', () => {
   test('passender Händler, Betrag > 2 % daneben: nichts', () => {
     expect(bedingungErfuellt(swiss, [umsatz(-7900, 'SWISS BASEL')], [])).toBeNull();
   });
-  test('ohne Betrag: Stichwort ab 5 Zeichen im Umsatz genügt, kurzes nicht', () => {
+  test('ohne Betrag: Stichwort im Umsatz weckt seit 17.12.2026 nicht mehr (KI-first, Punkt 6: Bank nur über Betrag/Zahlungsabgleich)', () => {
     const r = ruhenBedingung('bis die Erstattung von BOGNER eingeht', '2027-01-15', ZEIT);
-    expect(bedingungErfuellt(r, [umsatz(1200, 'BOGNER Homeshopping Gutschrift')], [])).not.toBeNull();
+    expect(bedingungErfuellt(r, [umsatz(1200, 'BOGNER Homeshopping Gutschrift')], [])).toBeNull();
     const kurz = ruhenBedingung('Antwort Amex abwarten', '2027-01-15', ZEIT);   // „amex“ hat nur 4 Zeichen
     expect(bedingungErfuellt(kurz, [umsatz(-10, 'AMEX GEBUEHR')], [])).toBeNull();
   });

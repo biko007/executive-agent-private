@@ -118,7 +118,7 @@ export const DRINGEND_BETRAG = 5000;
 /**
  * Beträge darüber aus der Dokumentextraktion gelten als unplausibel (Befund 29.11.2026:
  * „Privat-Zinsbescheid2018-Einspruch-Heni 1.500.000,00 €" — Betrag falsch gelesen).
- * Sie lösen nie „Dringend" aus; die Vorlauf-Suche stellt stattdessen „Betrag prüfen".
+ * Sie lösen nie die Betragswarnung aus; die Frist-Warnung bleibt (seit 17.12.2026, Q05), die Meldung sagt „Betrag unklar“.
  */
 export const BETRAG_UNPLAUSIBEL = 100_000;
 
@@ -142,7 +142,7 @@ const euroText = (b: number) => `${b.toLocaleString('de-DE', { minimumFractionDi
  * ANLASS: Am 29.11. kamen 7 Einzelmeldungen, derselbe Vorgang bis zu dreimal —
  * jedes neue Element machte ihn im nächsten Lauf wieder „dringend". Jetzt:
  *   - dringend nur bei Frist ≤ 3 Tage ODER Betrag ≥ 5.000 € MIT (künftiger) Frist;
- *   - Beträge > 100.000 € zählen nicht (unplausibel, s. o.);
+ *   - Beträge > 100.000 € zählen nicht für die Betragswarnung (unplausibel, s. o.); die Frist warnt trotzdem (17.12.2026);
  *   - je Vorgang genau einmal (Merker); erneut nur bei einer neuen, NÄHEREN Frist.
  * Rein: Der Aufrufer speichert `merker` erst, wenn die Meldung zugestellt ist.
  */
@@ -159,8 +159,9 @@ export function dringendAuswahl(p: {
   for (const { v } of zeilen) {
     const neu = p.ergebnis.elemente.filter((e) => e.vorgang === v.kennung);
     const { plausibel, unplausibel } = betraegeVon(neu);
-    /* Owner-Vorgabe wörtlich: unplausibler Betrag → kein Dringend (auch nicht über die Frist), stattdessen „Betrag prüfen". */
-    if (unplausibel > 0) continue;
+    /* KI-first (Owner-Freigabe 17.12.2026 15:43, Punkt 0 / Gutachten §6 Nr. 22): Ein unplausibler Betrag (> 100.000 €)
+       unterdrückt die Frist-Warnung NICHT mehr. Er zählt nie für die Betragswarnung und wird in der Meldung als
+       „Betrag unklar“ gekennzeichnet — die Zahl selbst steht nicht in der Meldung. */
     const kuenftigeFrist = !!v.frist && v.frist >= heute;
     const fristDringend = kuenftigeFrist && v.frist! <= grenze;
     const betragDringend = plausibel >= DRINGEND_BETRAG && kuenftigeFrist;
@@ -171,6 +172,7 @@ export function dringendAuswahl(p: {
     const was = [
       v.frist ? `Frist ${tag(v.frist).slice(0, 6)}` : '',
       betragDringend ? euroText(plausibel) : '',
+      unplausibel > 0 ? 'Betrag unklar' : '',
     ].filter(Boolean).join(', ');
     // „wartet" wartet auf die Gegenseite — dort gibt es nichts freizugeben.
     out.push(`⚠️ Dringend: ${anzeigeName(v)} – ${was}${v.status === 'wartet' ? '' : ` – Freigabe Vorgang ${anzeigeName(v)}`}`);

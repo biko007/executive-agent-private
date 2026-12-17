@@ -1,6 +1,6 @@
 /** Zahlungsabgleich (Owner 09.12.2026, Befund Heizöl Sambale) — die Fälle des Trockenlaufs als Prüfungen. */
 import { describe, expect, test } from 'bun:test';
-import { rechnungsNummern, zahlungBleibtOffen, schrittNachBuchungOhneKi, tatsachenVon, erwarteteRichtung, findeZahlung, schrittOhneKi, unterscheidendeWorte, betraegeAusText, type Merkmale, type Umsatz } from '../zahlungsabgleich.js';
+import { rechnungsNummern, zahlungBleibtOffen, schrittNachBuchungOhneKi, tatsachenVon, erwarteteRichtung, findeZahlung, schrittOhneKi, ersatzOhneKi, unterscheidendeWorte, betraegeAusText, type Merkmale, type Umsatz } from '../zahlungsabgleich.js';
 
 const u = (id: number, datum: string, betrag: number, gegenueber: string, text = '', ibanEnde = ''): Umsatz =>
   ({ id, datum, betrag, gegenueber, text, ibanEnde, konto: 'Mietkonto' });
@@ -79,6 +79,19 @@ describe('Hilfen', () => {
     const r = schrittOhneKi({ naechsterSchritt: 'Beleg buchen.', kurzfassung: 'Beleg buchen: N24, Mieterlöse Rietzler, 1.789,00 € brutto, Zahlungseingang 07.12. prüfen' },
       { umsatz: 1, datum: '2026-12-04', betrag: 1789, gegenueber: 'RF Maschinen', konto: 'Geschäftsgiro', gesehen: '' });
     expect(r.kurzfassung).toBe('Beleg buchen: N24, Mieterlöse Rietzler, 1.789,00 € brutto – eingegangen 04.12.');
+  });
+});
+
+describe('P04: Ersatztext bei KI-Ausfall streicht nichts (KI-first 17.12.2026)', () => {
+  test('Zahlungssatz bleibt, Zahlung kommt als zu prüfende Tatsache dazu', () => {
+    const r = ersatzOhneKi({
+      naechsterSchritt: 'Beleg ablegen; Buchungsvorschlag: S28, Heizöl, 4.860,00 €. Überweisung an Daniela Sambale veranlassen.',
+      kurzfassung: 'Beleg buchen: S28, Heizöl Sambale, 4.860,00 € brutto – Überweisung veranlassen.',
+    }, { umsatz: 1, datum: '2026-12-09', betrag: -4860, gegenueber: 'Daniela Sambale', konto: 'Mietkonto', gesehen: '' });
+    expect(r.naechsterSchritt).toContain('Überweisung an Daniela Sambale veranlassen.');
+    expect(r.naechsterSchritt).toContain('Zahlung gesehen: Abgang 4.860,00 € am 9.12.2026 (Daniela Sambale), Mietkonto — prüfen, ob damit erledigt.');
+    expect(r.kurzfassung).toContain('Überweisung veranlassen');
+    expect(r.kurzfassung).toMatch(/Abgang 09\.12\. gesehen, prüfen$/);
   });
 });
 

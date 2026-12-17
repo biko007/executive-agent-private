@@ -134,9 +134,9 @@ export function bedingungErfuellt(r: RuhenBedingung & { quelle?: string }, umsae
       if (passtBetrag(r.betrag, u.betrag, r.worte, u.text, owner) && (r.worte.length === 0 || hatWort(r.worte, u.text))) {
         return `Umsatz ${u.datum} ${u.betrag.toFixed(2).replace('.', ',')} € (${u.konto}): ${u.text.slice(0, 80)}`;
       }
-    } else if (hatWort(r.worte, u.text, 5)) {
-      return `Umsatz ${u.datum} ${u.betrag.toFixed(2).replace('.', ',')} € (${u.konto}): ${u.text.slice(0, 80)}`;
     }
+    /* Umsatz nur mit Stichwort, ohne Betrag (R03): weckt seit 17.12.2026 nicht mehr — Bank weckt über den Betrag oder
+       den Zahlungsabgleich (KI-first, Owner-Freigabe 17.12.2026 15:43, Punkt 6). */
   }
   for (const p of post) {
     const text = `${p.titel} ${p.von}`;
@@ -191,7 +191,7 @@ export async function ladeNeueDaten(aeltester: string): Promise<NeueDaten> {
 }
 
 /** Anlass aus den Daten seit `r.seit` oder null (gleiche Regel für Ruhen und Warten). */
-export function anlassSeit(r: Pick<RuhenBedingung, 'seit' | 'betrag' | 'worte'>, d: NeueDaten, eigenerVorgang?: string): string | null {
+export function anlassSeit(r: Pick<RuhenBedingung, 'seit' | 'betrag' | 'worte'>, d: NeueDaten, eigenerVorgang?: string, postWecken = false): string | null {
   const neuU: NeuerUmsatz[] = d.u.filter((x) => new Date(x.imported_at).toISOString() >= r.seit).map((x) => ({
     id: Number(x.id), betrag: Number(x.amount), text: `${x.counterparty_name ?? ''} ${x.reference ?? ''}`.trim(),
     datum: new Date(x.booking_date).toISOString().slice(0, 10), konto: x.konto ?? 'Konto' }));
@@ -199,12 +199,21 @@ export function anlassSeit(r: Pick<RuhenBedingung, 'seit' | 'betrag' | 'worte'>,
      m-ac668ce7, richtig v-cc9be6d1 zugeordnet, weckte über das Wort „Rückmeldung“ zwei wartende MG24-Vorgänge).
      Post, die schon einem ANDEREN Vorgang zugeordnet ist, weckt keinen fremden Vorgang; Post zum eigenen Vorgang weckt
      ohnehin beim Zuordnen (lauf.ts). Stichwort-Wecken bleibt für Post ohne Vorgang. */
-  const neuP: NeuePost[] = d.e.filter((x) => (x.erfasst ?? '') >= r.seit)
+  /* KI-first (Owner-Freigabe 17.12.2026 15:43, Punkt 6): Post weckt nicht mehr über Wortlisten (R02–R04, R09, R10).
+     Post zum Vorgang ordnet lauf.ts zu, und die KI entscheidet dort, ob die Wartebedingung erfüllt oder die Lage
+     geändert ist (erfuellt/geaendert/info/unklar). Die Stichworte der Bedingung bleiben Suchhilfe (Kandidatensuche
+     zeigt der KI die Bedingung). `postWecken` = true nur für Altaufrufer/Tests. */
+  const neuP: NeuePost[] = !postWecken ? [] : d.e.filter((x) => (x.erfasst ?? '') >= r.seit)
     .filter((x) => !x.vorgang || !eigenerVorgang || x.vorgang === eigenerVorgang).map((x) => ({
     kennung: x.kennung, titel: x.titel ?? '', von: x.von ?? '', absender: x.absender ?? null, vorgang: x.vorgang ?? null,
     betraege: (Array.isArray(x.betraege) ? x.betraege : []).map((b: any) => Number(b?.betrag)).filter((n: number) => Number.isFinite(n)) }));
   return bedingungErfuellt(r as RuhenBedingung, neuU, neuP);
 }
+
+/** Frist so nah → ruhender Vorgang wird geweckt (wie „Dringend“: 3 Tage). */
+export const FRIST_WECKT_TAGE = 3;
+const plusTageIso = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+const tageBis = (von: string, bis: string) => Math.round((Date.parse(`${bis}T00:00:00Z`) - Date.parse(`${von}T00:00:00Z`)) / 86_400_000);
 
 /** Stundenlauf: ruhende Vorgänge mit Bedingung prüfen. Ohne Bedingung: nur zählen. */
 export async function ruhendePruefen(o: { zustand: string; jetzt?: Date; log?: (s: string) => void }):
@@ -214,24 +223,27 @@ export async function ruhendePruefen(o: { zustand: string; jetzt?: Date; log?: (
   const zeit = jetzt.toISOString();
   const heute = zeit.slice(0, 10);
   const { rows } = await query<{ daten: Vorgang }>(`SELECT daten FROM sek_vorgaenge WHERE status = 'ruhend'`);
-  const mit = rows.map((r) => r.daten).filter((v) => v.ruhen?.seit);
+  const alle = rows.map((r) => r.daten);
+  const mit = alle.filter((v) => v.ruhen?.seit);
   const geweckt: { kennung: string; kurz: string | null; grund: string }[] = [];
-  if (mit.length) {
-    const daten = await ladeNeueDaten(mit.map((v) => v.ruhen!.seit).sort()[0]);
-    for (const v of mit) {
-      const r = v.ruhen!;
-      let grund: string | null = null;
-      if (r.wiedervorlage <= heute) grund = r.art === 'wiedervorlage' ? `Wiedervorlage ${r.wiedervorlage} erreicht` : `Wiedervorlage ${r.wiedervorlage} erreicht (Bedingung: ${r.bedingung})`;
-      else if (r.art !== 'wiedervorlage') {   // Wiedervorlage: nur Datum oder neuer Fakt (lauf.ts, zahlungsabgleich.ts, akte.ts)
-        const anlass = anlassSeit(r, daten, v.kennung);
-        if (anlass) grund = `Bedingung erfüllt (${r.bedingung}): ${anlass}`;
-      }
-      if (!grund) continue;
-      if (!(await wecken(o.zustand, v, grund, zeit))) { log(`[sekretariat] ${v.kurz ?? v.kennung}: Wecken abgewiesen (Übergangstabelle)`); continue; }
-      geweckt.push({ kennung: v.kennung, kurz: v.kurz ?? null, grund });
-      log(`[sekretariat] ${v.kurz ?? v.kennung} wieder offen: ${grund}`);
+  const daten = mit.length ? await ladeNeueDaten(mit.map((v) => v.ruhen!.seit).sort()[0]) : null;
+  for (const v of alle) {
+    const r = v.ruhen;
+    let grund: string | null = null;
+    if (r?.seit && r.wiedervorlage <= heute) grund = r.art === 'wiedervorlage' ? `Wiedervorlage ${r.wiedervorlage} erreicht` : `Wiedervorlage ${r.wiedervorlage} erreicht (Bedingung: ${r.bedingung})`;
+    /* Fristen in ruhenden Akten werden überwacht (KI-first 17.12.2026, Gutachten R12/Q05–Q07): Eine Frist, die in
+       höchstens FRIST_WECKT_TAGE Tagen fällig ist, holt den Vorgang zurück — auch vor der Wiedervorlage und auch ohne
+       Ruhe-Bedingung. */
+    else if (v.frist && v.frist >= heute && v.frist <= plusTageIso(heute, FRIST_WECKT_TAGE)) grund = `Frist ${v.frist} in ${tageBis(heute, v.frist)} Tag(en) — ruhende Akte`;
+    else if (r?.seit && r.art !== 'wiedervorlage' && daten) {   // Wiedervorlage: nur Datum oder neuer Fakt (lauf.ts, zahlungsabgleich.ts, akte.ts)
+      const anlass = anlassSeit(r, daten, v.kennung);
+      if (anlass) grund = `Bedingung erfüllt (${r.bedingung}): ${anlass}`;
     }
-    if (geweckt.length) await schreibeAbbild(o.zustand);
+    if (!grund) continue;
+    if (!(await wecken(o.zustand, v, grund, zeit))) { log(`[sekretariat] ${v.kurz ?? v.kennung}: Wecken abgewiesen (Übergangstabelle)`); continue; }
+    geweckt.push({ kennung: v.kennung, kurz: v.kurz ?? null, grund });
+    log(`[sekretariat] ${v.kurz ?? v.kennung} wieder offen: ${grund}`);
   }
+  if (geweckt.length) await schreibeAbbild(o.zustand);
   return { geprueft: mit.length, geweckt, ohneBedingung: rows.length - mit.length };
 }

@@ -27,6 +27,8 @@ export interface Zahlungsplan {
   konto: string | null; zweck: string | null; sicher: boolean; gelesen: string; quelle: 'ki' | 'regel';
   /** Grund, warum die Angabe unklar ist (Frage an den Owner) */
   frage?: string | null;
+  /** Stand der Belegbeträge beim Lesen (P08, 17.12.2026): neuer Beleg mit Betrag → neu lesen */
+  belege?: string;
 }
 
 /** Fassung der Anweisung an das Modell: Erhöhen liest alle Vorgänge neu (planHash). */
@@ -97,13 +99,18 @@ export async function zahlungsplaeneAktualisieren(o: PlanOptionen): Promise<{ ge
   let gelesen = 0; let kiAufrufe = 0; let kosten = 0;
   for (const { daten: v } of rows) {
     if (v.zahlung) continue;
-    const hash = planHash(v);
-    if (v.zahlungsplan?.hash === hash) continue;
     const text = `${v.naechsterSchritt ?? ''}\n${v.kurzfassung ?? ''}`;
     const eigene = el.filter((e) => e.vorgang === v.kennung);
     const belegBetraege = eigene.flatMap((e) => (e.betraege ?? []).map((b) => Number(b.betrag)).filter((b) => b > 0));
+    const hash = planHash(v);
+    /* KI-first (Owner-Freigabe 17.12.2026 15:43, Punkt 7; Gutachten §6 P08): Auch ein neuer Beleg mit Betrag löst das Lesen
+       aus, nicht nur ein geänderter Schritt mit Zahlwort. Der Belegstand steht neben dem Schritt-Hash im Plan. */
+    const belege = belegBetraege.length ? crypto.createHash('sha256').update(eigene.filter((e) => (e.betraege ?? []).length)
+      .map((e) => `${e.titel ?? ''}:${(e.betraege ?? []).map((b) => b.betrag).join(',')}`).sort().join('|')).digest('hex').slice(0, 12) : undefined;
+    if (v.zahlungsplan?.hash === hash && (v.zahlungsplan.belege ?? undefined) === belege) continue;
     let plan: Zahlungsplan;
-    if (!ZAHLWORT.test(text)) {
+    /* Ohne Zahlwort im Schritt UND ohne Beleg mit Betrag: keine Zahlung (P08: ein Beleg mit Betrag geht an die KI). */
+    if (!ZAHLWORT.test(text) && !belegBetraege.length) {
       plan = { hash, art: 'keine', betrag: null, empfaenger: null, faellig: null, konto: null, zweck: null, sicher: true, gelesen: zeit, quelle: 'regel' };
     } else if (gesundheitsVorgang(v) || eigene.some((e) => gesundheitImText({ titel: e.titel ?? '', von: e.von ?? '' }))) {
       /* Gesundheit nie an das Modell: als unklar zeigen, Owner entscheidet. */
@@ -121,7 +128,7 @@ export async function zahlungsplaeneAktualisieren(o: PlanOptionen): Promise<{ ge
         plan = pruefePlan(JSON.parse(jsonAus(r.text)), text, belegBetraege, hash, zeit);
       } catch (e: any) { log(`[sekretariat] Zahlungsangabe ${v.kurz ?? v.kennung}: ${String(e?.message ?? e).slice(0, 120)}`); continue; }
     }
-    await aendereVorgang(o.zustand, v.kennung, (x) => { x.zahlungsplan = plan; }, { abbild: false, akteur: 'stundenlauf', quelle: 'zahlungslauf' });
+    await aendereVorgang(o.zustand, v.kennung, (x) => { x.zahlungsplan = belege ? { ...plan, belege } : plan; }, { abbild: false, akteur: 'stundenlauf', quelle: 'zahlungslauf' });
     gelesen++;
   }
   if (gelesen) await schreibeAbbild(o.zustand);

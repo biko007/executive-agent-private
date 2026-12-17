@@ -37,7 +37,8 @@ mock.module('imapflow', () => ({ ImapFlow: FakeImap }));
 const { erstelleImapQuelle } = await import('../../mail-register/lesend.js');
 const { mailLauf, gmxKonfiguriert, quelleEingerichtet, POSTFACH, QUELL_START, QUELLE_ANZEIGE, regelnMitEigenenAdressen, GMX_ADRESSEN } = await import('../mail-lauf.js');
 const { STANDARD_REGELN, kopfAusschluss } = await import('../../mail-register/relevanz.js');
-const { gmxAdressat, zweitesNetz } = await import('../../sekretariat/element.js');
+const { gmxAdressat, zweitesNetz, istFamilie } = await import('../../sekretariat/element.js');
+const { STANDARD_DOK_REGELN } = await import('../../doc-register/relevanz.js');
 const { nutzerPrompt, systemPrompt } = await import('../../sekretariat/ki.js');
 const { pruefeBeleg } = await import('../../sekretariat/belegautomatik.js');
 const { pruefeIntegrationen } = await import('../../../shared/lebenszeichen/index.js');
@@ -177,7 +178,11 @@ describe('Zuordnung zur Familie', () => {
 
   test('neuer Vorgang aus gmx: Mandant familie, kein Objekt (Quellcode lauf.ts)', () => {
     const t = fs.readFileSync(path.join(ROOT, 'src/modules/sekretariat/lauf.ts'), 'utf-8');
-    expect(t).toMatch(/if \(e\.quelle === 'gmx'\) \{ v\.objekt = null; v\.mandant = 'familie'; \}/);
+    /* Seit 17.12.2026 über istFamilie (GMX oder Eltern-Pfad) und zusätzlich harte Mandantgrenze bei der Zuordnung. */
+    expect(t).toMatch(/if \(familie\) \{ v\.objekt = null; v\.mandant = 'familie'; \}/);
+    expect(t).toMatch(/if \(v && \(v\.mandant === 'familie'\) !== familie\)/);
+    expect(istFamilie({ typ: 'mail', quelle: 'gmx', von: 'a@b.de' } as any, STANDARD_DOK_REGELN)).toBe(true);
+    expect(istFamilie({ typ: 'mail', quelle: 'm365', von: 'a@b.de' } as any, STANDARD_DOK_REGELN)).toBe(false);
   });
 
   test('Belegautomatik bucht Familienpost nie — auch mit Objekt und Rechnung', async () => {
@@ -195,11 +200,20 @@ describe('Zweites Netz: Rente und Nachlass', () => {
     expect(zweitesNetz(el('Nachlasssache Klaus Bickel – Erbschein')).map((n) => n.grund)).toContain('Behördenbezug');
     expect(zweitesNetz(el('Witwenrente')).map((n) => n.grund)).toContain('Behördenbezug');
   });
-  test('Spam/Papierkorb aller Postfächer: nur Netz, keine KI, außer Verlauf zu einem Vorgang (Quellcode lauf.ts)', () => {
+  /* KI-first (Owner-Freigabe 17.12.2026 15:43, Punkt 2): Spam und Papierkorb gehen an die KI; Wecken, Buchen oder
+     Schließen aus Spam nur mit unabhängiger Bestätigung (Verlauf zu einem Vorgang) — sonst sichtbare Prüfposition.
+     Bis 17.12.2026: nur Netz, keine KI. */
+  test('Spam/Papierkorb: an die KI, Wirkung nur mit Verlauf, sonst Prüfposition (Quellcode lauf.ts)', () => {
     const t = fs.readFileSync(path.join(ROOT, 'src/modules/sekretariat/lauf.ts'), 'utf-8');
-    const i = t.indexOf("e.typ === 'mail' && (e.ordner ?? '').includes('[Spam/Papierkorb]') && !gehoertZuVorgang(s, e)");
-    expect(i).toBeGreaterThan(0);
-    expect(i).toBeLessThan(t.indexOf('bewerteMitKi(e, kontext'));
+    const spam = t.indexOf("const ausSpam = e.typ === 'mail' && (e.ordner ?? '').includes('[Spam/Papierkorb]')");
+    const ki = t.indexOf('bewerteMitKi(e, kontext');
+    const regel = t.indexOf('const spamOhneBestaetigung = ausSpam && b.relevant && !perThread;');
+    const pruef = t.indexOf("status: 'netz'", regel);
+    expect(spam).toBeGreaterThan(0);
+    expect(spam).toBeLessThan(ki);
+    expect(regel).toBeGreaterThan(ki);
+    expect(pruef).toBeGreaterThan(regel);
+    expect(pruef).toBeLessThan(t.indexOf('perThread ?? perNummer ?? perKi'));
   });
 });
 

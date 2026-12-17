@@ -318,6 +318,21 @@ export function schrittOhneKi(v: Pick<Vorgang, 'naechsterSchritt' | 'kurzfassung
 }
 
 /**
+ * Ersatztext bei KI-Ausfall (KI-first, Owner-Freigabe 17.12.2026 15:43, Punkt 7; Gutachten §6 P04): Eine Wortliste löscht
+ * keine Zahlungssätze mehr — der bisherige Schritt bleibt vollständig stehen, die gesehene Zahlung kommt als Tatsache
+ * dazu, mit „prüfen“. Ob die Zahlung die Pflicht erfüllt, entscheidet erst die KI im nächsten Lauf oder der Owner.
+ * (`schrittOhneKi` mit Streichen bleibt für die ausdrückliche Owner-Zuordnung, bewegungen.ts.)
+ */
+export function ersatzOhneKi(v: Pick<Vorgang, 'naechsterSchritt' | 'kurzfassung'>, z: Zahlung): { naechsterSchritt: string; kurzfassung: string } {
+  const wort = z.betrag > 0 ? 'Eingang' : 'Abgang';
+  const k = String(v.kurzfassung ?? '').replace(/…$/, '').replace(/[.,;\s]+$/, '');
+  return {
+    naechsterSchritt: `${String(v.naechsterSchritt ?? '').trim()} Zahlung gesehen: ${zahlungText(z)} — prüfen, ob damit erledigt.`.trim(),
+    kurzfassung: kurzfassungKuerzen(`${k}${k ? ' – ' : ''}${wort} ${tagKurz(z.datum)} gesehen, prüfen`),
+  };
+}
+
+/**
  * Neue Tatsachen → Vorgang neu bewerten (Owner 09.12.2026: „der einfachste Standard“). Bankumsatz und Buchung
  * sind Tatsachen wie neue Post; was sie erledigen, verschwindet aus dem nächsten Schritt. Ein Weg für alle,
  * damit nicht jede Quelle ihre eigene Sonderregel braucht.
@@ -547,7 +562,7 @@ export async function zahlungsabgleich(o: AbgleichOptionen): Promise<{ geprueft:
         if (tz.vollstaendig) {
           /* Summe erreicht: Zahlung = Summe aller Teile (Schlussregel vergleicht mit der Buchung). */
           const z: Zahlung = { ...teil, betrag: Math.sign(tz.u.betrag) * tz.summe, zuordnung: 'nummer', teil: true };
-          const { neu, erledigt, kosten } = await neuerSchritt(v, tatsachenVon({ ...v, zahlung: z }), schrittOhneKi(v, z), o.ki, log);
+          const { neu, erledigt, kosten } = await neuerSchritt(v, tatsachenVon({ ...v, zahlung: z }), ersatzOhneKi(v, z), o.ki, log);
           kostenUsd += kosten;
           await anwenden(o.zustand, v, neu, erledigt, `Restzahlung gesehen: ${zahlungText(teil)} – Summe ${tz.summe.toFixed(2).replace('.', ',')} € bezahlt`,
             (x) => { x.teilzahlungen = [...(x.teilzahlungen ?? []), teil]; x.zahlung = z; delete x.zahlungVorschlag; }, jetzt.toISOString());
@@ -588,7 +603,7 @@ export async function zahlungsabgleich(o: AbgleichOptionen): Promise<{ geprueft:
     const z: Zahlung = { umsatz: u.id, datum: u.datum, betrag: u.betrag, gegenueber: u.gegenueber, konto: u.konto, gesehen: jetzt.toISOString(),
       zuordnung: m.nummern?.some((n) => nummerNorm(`${u.text} ${u.gegenueber}`).includes(n)) ? 'nummer' : 'betrag' };
 
-    const { neu, erledigt, kosten } = await neuerSchritt(v, tatsachenVon({ ...v, zahlung: z }), schrittOhneKi(v, z), o.ki, log);
+    const { neu, erledigt, kosten } = await neuerSchritt(v, tatsachenVon({ ...v, zahlung: z }), ersatzOhneKi(v, z), o.ki, log);
     kostenUsd += kosten;
     const zeit = jetzt.toISOString();
     await anwenden(o.zustand, v, neu, erledigt, `Zahlung gesehen: ${zahlungText(z)}`, (x) => { x.zahlung = z; delete x.zahlungVorschlag; }, zeit);
@@ -606,7 +621,7 @@ export async function zahlungsabgleich(o: AbgleichOptionen): Promise<{ geprueft:
       const v = ohneZahlung.find((x) => x.kennung === a.kennung)!;
       const z: Zahlung = { umsatz: sz.u.id, datum: sz.u.datum, betrag: a.betrag, gegenueber: sz.u.gegenueber, konto: sz.u.konto, gesehen: jetzt.toISOString(), zuordnung: 'nummer', sammel: sz.anteile.length };
       if (o.trocken) { log(`[trocken] Sammelzahlung ${v.kurz ?? v.kennung}: Anteil ${a.betrag} € von ${sz.u.betrag} €`); treffer.push({ vorgang: v.kennung, kurz: v.kurz ?? null, zahlung: z, erledigt: false }); continue; }
-      const { neu, erledigt, kosten } = await neuerSchritt(v, tatsachenVon({ ...v, zahlung: z }), schrittOhneKi(v, z), o.ki, log);
+      const { neu, erledigt, kosten } = await neuerSchritt(v, tatsachenVon({ ...v, zahlung: z }), ersatzOhneKi(v, z), o.ki, log);
       kostenUsd += kosten;
       await anwenden(o.zustand, v, neu, erledigt, `Sammelzahlung gesehen: ${zahlungText(z)} (Anteil an ${sz.u.betrag.toFixed(2).replace('.', ',')} € für ${sz.anteile.length} Rechnungen)`,
         (x) => { x.zahlung = z; delete x.zahlungVorschlag; }, jetzt.toISOString());

@@ -131,9 +131,17 @@ export function dokAusschluss(d: Pick<DokDatei, 'name' | 'pfad'>, r: DokRegeln, 
 }
 
 /** Braucht die Bewertung die erste Seite? Nur PDF ohne Stichwort im Namen. */
+/** Textformate, deren Inhalt direkt lesbar ist (KI-first 17.12.2026, V19: „unterstützte Inhalte lesen“). */
+export const TEXT_ENDUNGEN = /^(txt|csv|tsv|json|md|xml|html?|eml|ics|vcf)$/;
 export function brauchtText(d: Pick<DokDatei, 'name' | 'pfad'>, _r?: DokRegeln): boolean {
   /* Auch mit Stichwort im Namen: Seite 1 kann Gesundheitspost verraten. */
-  return endung(d.name) === 'pdf';
+  return endung(d.name) === 'pdf' || TEXT_ENDUNGEN.test(endung(d.name)) || BILD_ENDUNGEN.test(endung(d.name));
+}
+/** Bilddateien, die über den Bildleser gelesen werden können (KI-first 17.12.2026; HEIC nicht). */
+export const BILD_ENDUNGEN = /^(png|jpe?g|gif|webp)$/;
+/** Inhalt einer Textdatei (rein): UTF-8, höchstens `max` Zeichen. */
+export function textDateiInhalt(b: Buffer, max = 20_000): string {
+  return b.toString('utf-8').replace(/\u0000/g, '').slice(0, max);
 }
 
 export function bewerteDok(

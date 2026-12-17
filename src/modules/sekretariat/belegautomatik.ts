@@ -183,8 +183,11 @@ export function kostenartBestimmen(
   const name = passend[0].lieferant;
   if (arten.size > 1) return { grund: `${name}: bisher mit ${arten.size} verschiedenen Kostenarten gebucht — Kostenart nicht eindeutig` };
   if (passend.length < 2) return { grund: `${name}: erst eine frühere Buchung — Kostenart noch nicht gesichert` };
-  const [art, umlage] = [...arten.keys()][0].split('|');
-  return { kostenart: art, umlagefaehig: umlage === 'true', lieferant: name, grundlage: `${passend.length} frühere Buchungen ${name}` };
+  /* KI-first (Owner-Freigabe 17.12.2026 15:43, Punkt 7; Gutachten §6 B09): Frühere Buchungen desselben Lieferanten
+     begründen keine feste Kostenart mehr — sie gehen als Vergleichsbelege an die KI (KI-Weg, „Bisherige Buchungen“),
+     das Ergebnis ist ein Vorschlag, keine Selbstbuchung. Bis 17.12.2026 buchte eine einheitliche Historie (≥ 2) selbst. */
+  const [art] = [...arten.keys()][0].split('|');
+  return { grund: `Historie: ${passend.length} frühere Buchungen ${name} als ${art} — nur Vergleich, keine feste Kostenart` };
 }
 
 /* ── KI-Kostenart (Owner-Freigabe „KI-Kostenart ok“, 07.12.2026) ─────────────────
@@ -456,7 +459,7 @@ export async function pruefeBeleg(e: ElementStand, regeln: AusgabenRegel[], kiZu
        FROM expense_bookings b JOIN cost_categories c ON c.id = b.cost_category_id
       WHERE b.archived_at IS NULL AND b.property_id = $1 AND b.vendor_name IS NOT NULL`, [propertyId]);
 
-  /* 1. Fester Weg: Regel oder einheitliche Historie. */
+  /* 1. Fester Weg: nur ausdrückliche Ausgabenregel (Historie seit 17.12.2026 nur Vergleich, B09). */
   let grundFest = aus;
   if (!grundFest) {
     const betrag = bruttoAus(b.fakten?.betraege ?? []);

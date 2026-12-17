@@ -10,7 +10,7 @@
 
 import { ANTHROPIC_MODEL, fetchWithTimeout } from '../../shared/utils/index.js';
 import { SCHEMA_TEXT, pruefeBewertung, type Bewertung } from './schema.js';
-import { gesundheitImText, gmxAdressat, type Element } from './element.js';
+import { gesundheitImText, gmxAdressat, pruefeModellEingabe, type Element } from './element.js';
 import { maskiere, maskiere as maskiereIban } from '../mail-register/relevanz.js';
 
 export interface Kontext {
@@ -52,11 +52,16 @@ export type KiClient = (system: string | string[], nutzer: string) => Promise<{
 
 /** Anthropic Messages API, wie in travel/enrichment.ts. */
 /** Modell des Sekretariats (Owner 09.12.2026: Test 61 Mails — Zuordnung gleich, Objekt besser, 20 % billiger, halbe Zeit). */
-export const SEK_MODELL = 'claude-sonnet-5-5';
+/* KI-first (Owner-Freigabe 17.12.2026 15:43, Punkt 4: Modell nach Messung, Kosten kein Kriterium): Opus 5.5 — Messung auf
+   gleichem KI-Stand: Opus Objekt 185/195, Vorgang 175/195, Pflicht 48/48; Sonnet 187/195, 172/195, 47/48 (Vereinsfrist übersehen). */
+export const SEK_MODELL = 'claude-opus-5-5';
 
 /** `maxTokens`: Sonnet/Opus 5.x denken immer mit; 1500 reichte nur für Sonnet 4.6. */
 export function anthropicClient(apiKey: string, model = SEK_MODELL, maxTokens = 8000): KiClient {
   return async (system, nutzer) => {
+    /* Gemeinsame Gesundheitssperre vor JEDEM Modellaufruf (Owner-Freigabe 17.12.2026, Punkt 3) — Bewertung,
+       Kandidaten, Schritt, Aktenprüfung, Abschluss, Nachläufe: alle gehen durch diesen Client. */
+    pruefeModellEingabe(nutzer);
     const res = await fetchWithTimeout('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
@@ -98,6 +103,8 @@ export function systemBloecke(k: Kontext): string[] {
   const fest = [
     'Du bist das Sekretariat von Jürgen Bickel (Owner). Er besitzt und vermietet Immobilien (Objekte unten) und führt Firmen.',
     'Du bewertest EINE neue Mail oder EIN neues Dokument: Ist es für den Owner relevant, zu welchem Objekt und Vorgang gehört es, was wird erwartet, bis wann, und was ist der konkrete nächste Schritt.',
+    /* KI-first (Owner-Freigabe 17.12.2026 15:43, Punkt 8): wenige feste Grundsätze statt wachsender Einzelregeln. */
+    'Grundsätze: (1) Du entscheidest, was die Post bedeutet; ausgeführt wird nichts ohne Freigabe des Owners. (2) Im Zweifel relevant — eine übersehene Rechnung, Frist, Zahlung oder Behördenpost wiegt schwerer als eine überflüssige Meldung. (3) Rechnungen, Belege, Gutschriften, Erstattungen und Zahlungsbestätigungen sind immer relevant, auch im Gewand eines Newsletters oder einer Systemmail. (4) Was unsicher ist, kennzeichnest du (zuordnung „unklar“, wirkung „unklar“) statt zu raten. (5) Werbung, Newsletter und Benachrichtigungen ohne Handlungsbedarf sind nicht relevant.',
     'Relevant ist, was eine Handlung, Entscheidung, Zahlung, Frist oder Ablage verlangt oder Fakten zu Objekten, Verträgen, Behörden, Banken, Versicherungen enthält. Nicht relevant: Werbung, Newsletter, reine Information ohne Bezug, Privates ohne Handlungsbedarf.',
     'Quellen (Zeile „Art“): rechnung = Postfach rechnung@bikolino.com, Rechnungseingang aller Gesellschaften und des Owners (meist Vorschlag a: Beleg ablegen + Buchungsvorschlag; Gesellschaft aus dem Empfänger, Objekt aus dem Leistungsort ableiten — Anschluss-, Liefer- oder Verbrauchsstelle, nie aus der Rechnungs- oder Postanschrift); gmail = privates Gmail des Owners (vor allem Buchungsbestätigungen, Reisen, Konferenzen — Termine und Fristen sind wichtig, Werbung nicht); gmx = Postfach der Eltern des Owners (Klaus Bickel, verstorben Oktober 2026, und Waltraud Bickel), das der Owner verwaltet: Nachlass, Umschreibung auf Waltraud, Rente (DRV), Daueraufträge, Bank, Versicherungen, Behörden — Zeile „Adressat“ sagt, wen es betrifft; Objekt immer leer; Titel beginnt mit „Familie Klaus Bickel“ bzw. „Familie Waltraud Bickel“; bestehende Familien-Vorgänge (Bezug Klaus Bickel bzw. Waltraud Bickel) bevorzugen.',
     'Ordne einem BESTEHENDEN Vorgang zu, wenn Objekt und Thema passen (auch bei anderem Absender, z. B. Behörde und Handwerker zum selben Nachweis). Sonst neuer Vorgang mit kurzem Titel „<Objekt> <Thema>".',
@@ -138,6 +145,9 @@ export function systemPrompt(k: Kontext): string {
   return systemBloecke(k).join('\n\n');
 }
 
+/** Höchstlänge des Textes für die KI (vorher 12.000). */
+export const KI_TEXT_MAX = 60_000;
+
 export function nutzerPrompt(e: Element): string {
   return [
     `Art: ${e.typ === 'mail' ? 'Mail' : 'Dokument'} (${e.quelle})`,
@@ -148,13 +158,14 @@ export function nutzerPrompt(e: Element): string {
     e.anhaenge?.length ? `Anhänge: ${e.anhaenge.join(', ')}` : '',
     '',
     /* IBAN und Kontonummern verlassen den Server nicht (C5). */
-    /* 12.000 Zeichen: Mailtext (≤ 3.000) plus Inhalt der PDF-Anhänge (Owner 07.12.2026). */
-    e.text ? `Text (gekürzt, mit Inhalt der PDF-Anhänge):\n${ohneZugangsdaten(maskiere(e.text.slice(0, 12_000)))}` : 'Text: (keiner lesbar)',
+    /* KI-first (17.12.2026, Kosten kein Kriterium): bis KI_TEXT_MAX Zeichen Mailtext plus Inhalt der Anhänge; was darüber
+       liegt, gilt als „nicht vollständig gelesen“ und wird nie still abgelegt (lauf.ts). */
+    e.text ? `Text${e.text.length > KI_TEXT_MAX ? ' (gekürzt)' : ''}, mit Inhalt der PDF-Anhänge:\n${ohneZugangsdaten(maskiere(e.text.slice(0, KI_TEXT_MAX)))}` : 'Text: (keiner lesbar)',
   ].filter((z) => z !== '').join('\n');
 }
 
 /** Eine Neuheit bewerten. Ungültiges JSON → ein zweiter Versuch mit Hinweis. */
-export async function bewerteMitKi(e: Element, k: Kontext, client: KiClient, kandidaten: string[] = [], passende: string[] = []): Promise<KiAntwort> {
+export async function bewerteMitKi(e: Element, k: Kontext, client: KiClient, kandidaten: string[] = [], passende: string[] = [], beispiele: string[] = []): Promise<KiAntwort> {
   if (gesundheitImText(e)) throw new Error('Gesundheitspost darf nicht an das Modell');
   const system = systemBloecke(k);
   /* Erledigte/ruhende Vorgänge mit gleicher Nummer (nummern.ts) — in der Nutzernachricht, der Systemteil bleibt im Cache. */
@@ -164,9 +175,13 @@ export async function bewerteMitKi(e: Element, k: Kontext, client: KiClient, kan
   /* Offene Vorgänge mit gleichem Gegenüber oder Objekt (kandidaten.ts, Owner 14.12.2026): auch die, die in der
      auf 120 Zeilen gekürzten Liste im Systemteil fehlen. */
   const zusatzPassend = passende.length
-    ? `\n\n## Offene Vorgänge, die zu dieser Post passen könnten (gleicher Absender oder gleiches Objekt) — Kennung | Kurzbezeichnung | Titel | Objekt | Status | Grund\nGeht es um dieselbe Sache, diese Kennung als „bestehend“ wählen; sonst ignorieren.\n${passende.join('\n')}`
+    ? `\n\n## Vorgänge, die zu dieser Post passen könnten (Suche über ALLE Vorgänge, auch wartende, ruhende und erledigte) — Kennung | Kurzbezeichnung | Titel | Objekt | Status | Grund\nGeht es um dieselbe Sache, diese Kennung als „bestehend“ wählen (zuordnung „bestehend“) und angeben, was die Post für diese Akte bedeutet („wirkung“); passt keine, „neu“; sind mehrere möglich oder ist die Identität nicht sicher, „unklar“.\n${passende.join('\n')}`
     : '';
-  let nutzer = nutzerPrompt(e) + zusatz + zusatzPassend;
+  /* Lernschleife (Punkt 8): die 3–5 passenden früheren Korrekturen/Bestätigungen — Hinweise, keine Regeln. */
+  const zusatzBeispiele = beispiele.length
+    ? `\n\n## Frühere Entscheidungen des Owners in ähnlichen Fällen (Hinweise)\n${beispiele.map((b) => `- ${b}`).join('\n')}`
+    : '';
+  let nutzer = nutzerPrompt(e) + zusatz + zusatzPassend + zusatzBeispiele;
   let ein = 0; let aus = 0; let lesen = 0; let schreiben = 0; let letzterFehler = ''; let aufrufe = 0;
   for (let versuch = 0; versuch < 2; versuch++) {
     aufrufe++;
@@ -180,7 +195,9 @@ export async function bewerteMitKi(e: Element, k: Kontext, client: KiClient, kan
       if (p.ok) return { bewertung: maskiereBewertung(p.wert), fehler: null, tokensEin: ein, tokensAus: aus, aufrufe, cacheLesen: lesen, cacheSchreiben: schreiben };
       letzterFehler = p.fehler.join('; ');
     } else if (!letzterFehler) letzterFehler = 'kein JSON in der Antwort';
-    nutzer = `${nutzerPrompt(e)}${zusatz}\n\nDeine letzte Antwort war ungültig (${letzterFehler}). Antworte nur mit gültigem JSON nach Schema.`;
+    /* Wiederholung mit DERSELBEN Kandidatenliste (Gutachten §6 Nr. 11; bis 17.12.2026 fehlte die Liste der passenden
+       offenen Vorgänge beim zweiten Versuch). */
+    nutzer = `${nutzerPrompt(e)}${zusatz}${zusatzPassend}${zusatzBeispiele}\n\nDeine letzte Antwort war ungültig (${letzterFehler}). Antworte nur mit gültigem JSON nach Schema.`;
   }
   return { bewertung: null, fehler: letzterFehler, tokensEin: ein, tokensAus: aus, aufrufe, cacheLesen: lesen, cacheSchreiben: schreiben };
 }
@@ -190,7 +207,7 @@ export async function bewerteMitKi(e: Element, k: Kontext, client: KiClient, kan
  * stehen in keinem Report (C5). Nachlauf 27.10.2026: Ein weitergeleitetes
  * Portal-Passwort stand im Vorschlag. Ersetzt wird der Wert hinter dem Stichwort.
  */
-const ZUGANG = /\b(pw|passwort|kennwort|password|passcode|pin|zugangscode|freischaltcode|tan)(\s*[:=]\s*|\s+(?:lautet|ist)\s+)("[^"]*"|'[^']*'|[^\s,;)]+)/gi;
+const ZUGANG = /\b(pw|passwort|kennwort|password|passcode|pin|zugangscode|freischaltcode|tan|code|einmalcode|anmeldecode|bestätigungscode|bestaetigungscode|sicherheitscode|verifizierungscode|verification code|security code|otp)(\s*[:=]\s*|\s+(?:lautet|ist)\s+)("[^"]*"|'[^']*'|[^\s,;)]+)/gi;
 export function ohneZugangsdaten(t: string): string {
   return t.replace(ZUGANG, (_m, wort, trenn) => `${wort}${trenn}[entfernt]`);
 }
@@ -227,7 +244,13 @@ export function maskiereBewertung(b: Bewertung): Bewertung {
  * Geschätzte Kosten (Listenpreis claude-sonnet-5-5: 2 $ / 10 $ je Mio. Tokens;
  * Cache lesen 0,10 $, Cache schreiben 2,50 $). `ein` enthält die Cache-Tokens.
  */
-export function kostenUsd(ein: number, aus: number, cacheLesen = 0, cacheSchreiben = 0): number {
+/** Preise je Mio. Tokens: Eingabe, Cache lesen, Cache schreiben, Ausgabe. */
+export const MODELL_PREISE: Record<string, [number, number, number, number]> = {
+  'claude-sonnet-5-5': [2, 0.1, 2.5, 10],
+  'claude-opus-5-5': [4, 0.2, 5, 20],
+};
+export function kostenUsd(ein: number, aus: number, cacheLesen = 0, cacheSchreiben = 0, modell = SEK_MODELL): number {
+  const [pe, pl, ps, pa] = MODELL_PREISE[modell] ?? MODELL_PREISE['claude-sonnet-5-5'];
   const normal = Math.max(0, ein - cacheLesen - cacheSchreiben);
-  return Math.round(((normal * 2 + cacheLesen * 0.1 + cacheSchreiben * 2.5 + aus * 10) / 1_000_000) * 10000) / 10000;
+  return Math.round(((normal * pe + cacheLesen * pl + cacheSchreiben * ps + aus * pa) / 1_000_000) * 10000) / 10000;
 }

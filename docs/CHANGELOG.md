@@ -4,6 +4,32 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 17.12.2026 — Leerlauf-Wächter: Erledigt-Erkennung, Kennzeichen, Hintergrundarbeit
+
+- **Freigabe:** Owner 17.12.2026 19:23 „Freigabe Wächter-Korrektur“ (Vorschlag Punkte 1–3 aus `report-diagnose-fremde-terminal-auftraege-20261217-1820.md`).
+- **Befund:** sechs „weiter mit …“ am 17.12.2026 kamen vom Wächter, nicht von außen; zwei Reports trugen deshalb fälschlich „Owner am Terminal“ (korrigiert).
+- **Erledigt-Erkennung:** zusätzlich Datei/Kennung in `quelle:`/`aufgabe:`/`auftrag:` eines späteren Reports; Fenster 12 h statt 3 Tage.
+- **Kennzeichen:** Stups lautet `weiter mit <Datei> (Leerlauf-Wächter)`; Regel in `~/CLAUDE.md`.
+- **Hintergrundarbeit:** `scripts/waechter-merken.ts`, Merkdatei mit Ablauf (höchstens 12 h).
+- **Tests:** `waechter-korrektur.test.ts` (14 Fälle, davon 6 Missbrauch); fünf ältere Fälle mit Testzeit ins 12-h-Fenster gezogen, Prüfinhalt unverändert.
+
+## 17.12.2026 — Sekretariat KI-first nach Panel
+
+- **Freigabe:** Owner 17.12.2026 15:43 „Freigegeben, bauen – Sekretariat KI-first nach Panel (Vorfilter entmachten, Netz auf alles, Kandidatensuche, KI weckt, Recall-Messung)“; Vorgabe 15:25: Kosten kein Kriterium, Funktion zählt. Grundlage: Regelwerk-Inventur und Panel-Gutachten.
+- **Bilder lesen:** Fotos/Bildschirmfotos in Ablagen und als Mailanhang über `bildDateiText` (Bildeingabe, verkleinert, Ablage je Inhalt); gelesener Bildanhang zählt als gelesen. Anlass 90-Tage-Probe: 190 Bildschirmfotos + 40 Foto-Anhänge sonst Prüfposition. Tests in `ki-first.test.ts`; `sekretariat.test.ts` Beispiel `foto.jpg` → `plan.docx` (Zweck unverändert) plus Foto-Fall.
+- **Sofortfehler:** Q05 — Betrag > 100.000 € unterdrückt die Fristwarnung nicht mehr („Betrag unklar“); Netz-Treffer ohne Vorgang im Dashboard („🔎 zu prüfen“); KI-Wiederholung mit Kandidatenliste; data@ mit Kopfzeilen.
+- **Vorfilter** nur noch Beweisbares (eigene Mail aus Gesendet, eigene Ablage/Artefakt, System/temporär, Foto, Kopie nach Inhalts-Hash); alles andere inkl. Spam, Newsletter, Paketstatus, Dateityp und Eltern-Pfad an die KI; Textdateien werden gelesen.
+- **Netz auf alles**, Ergebnis-Matrix: still nur bei KI „unwichtig“ + kein Netz-Treffer + vollständig gelesen; sonst Prüfposition. Spam wirkt nur mit unabhängiger Bestätigung.
+- **Gesundheit:** sicher/Verdacht (`gesundheitBefund`), eine Sperre vor jedem Modellaufruf (`pruefeModellEingabe` im Client), Liste „🔒 Privat/Gesundheit (ungeprüft)“; Tests nur mit erfundenen Inhalten.
+- **Kandidatensuche** (`kandidatensuche.ts`): Trigramme + bge-m3 über alle Vorgänge (auch ruhend/erledigt), bis 15 Kandidaten, Antwort bestehend/neu/unklar, zweite Suche vor „neu“, Mandantgrenze Familie hart; Z07 (Titel) und Z03 (Anhang) nur noch Kandidaten, Nummer hart nur beim selben Aussteller.
+- **Status:** KI-Wirkung erfüllt/geändert/info/unklar; Post weckt nicht mehr über Wortlisten, Umsatz nur mit Betrag; Fristen ruhender Akten wecken 3 Tage vorher.
+- **Nachkorrekturen:** KV1 gestrichen (Bestellungen sind nicht pauschal unwichtig); B09 — Historie begründet keine feste Kostenart mehr (Vorschlag über den KI-Weg, Selbstbuchung nur mit Ausgabenregel); P04 — bei KI-Ausfall streicht keine Wortliste Zahlungssätze (`ersatzOhneKi`); P08 — neuer Beleg mit Betrag löst das Lesen des Zahlungsplans aus (`belege`).
+- **Lernschleife:** Systemprompt nur allgemeine Regeln + Grundsätze; fallbezogene Korrekturen je Post (`passendeKorrekturen`).
+- **Messung:** wöchentliche Stichprobe (35 stille Ablagen, KI-Zweitprüfung, Dashboard); Gate mit Pflichtfällen (40 Rechnungen, 2 Newsletter, Krusche, MG24-Fehlweckung, Q05) und Modellvergleich; Schattenprüfung 90 Tage (`scripts/sekretariat-kifirst-probe.ts`).
+- Deckel KI-Aufrufe mindestens 400/Stunde.
+- **Modell nach Messung: Opus 5.5** (`SEK_MODELL`). Gleicher KI-Stand, 199 Fälle, 48 Pflichtfälle: Opus Objekt 185/195, Vorgang 175/195, Pflicht 48/48 (25,21 $); Sonnet 187/195, 172/195, 47/48 (12,39 $) — Sonnet übersah die Vorstandsabstimmung mit Frist. Kontext nachgeschärft: Vereinsabstimmung/Rückmeldung mit Termin ist eine Frist; Abo-/Vertragsbestätigung mit Preis ist relevant. Zahlungsabgleich-Rückblick zum neuen Stand: 22/33 richtig, 0 falsch.
+- Gate: nicht prüfbarer Pflichtfall = nicht bestanden (`pflichtSoll`); erster Lauf hatte nur 29/48 geprüft. Ursache: Yahoo antwortet unter Last mit „SERVERBUG“, der Originalleser meldete „nicht gefunden“ — jetzt zwei Wiederholungen, danach 503 „vorübergehend nicht erreichbar“ (`original.ts`). Schattenprüfung liest mit höchstens drei Zugriffen.
+
 ## 17.12.2026 — Fehlweckung durch fremd zugeordnete Post behoben
 
 - **Befund:** Im Stundenlauf 14:07 weckte die weitergeleitete Verbandsmail m-ac668ce7 (richtig v-cc9be6d1) die wartenden MG24-Vorgänge v-01044079 und v-dc62cde3: Wartewort „rückmeldung“ (aus „Rückmeldung von Matthias“) im Betreff „… RÜCKMELDUNG erforderlich“. „von unbekannt“, weil `warten.ts` den Absender leert, damit er nicht als Stichwort zählt.
