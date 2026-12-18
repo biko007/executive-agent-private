@@ -73,8 +73,11 @@ export async function vorgangAntrag(p: P, k: Kontext) {
   if (!neu || st?.status !== r.status) return teilstand('Ereignis nicht nachweisbar in der Akte', { status: st?.status, letztes: rows[0] });
   const schritt = art === 'anweisung'
     ? (await query(`SELECT id, status FROM sek_schritte WHERE vorgang = $1 AND art = 'freigabe' ORDER BY id DESC LIMIT 1`, [v.id])).rows[0] ?? null : null;
-  return { ergebnis: 'ok', vorgang: v.kurz, status: st.status, ereignis: rows[0], freigabeschritt: schritt,
-    hinweis: schritt?.status === 'offen' ? 'Freigabe offen: im Dashboard oder hier mit vorgang_freigeben (nur auf Owner-Wort).' : undefined };
+  /* Seit 18.12.2026 (Owner 07:58): Eine Owner-Anweisung aus Telegram geht sofort als Auftrag an cc (akte.ts). */
+  const auftrag = (r as any).auftrag ?? null;
+  return { ergebnis: 'ok', vorgang: v.kurz, status: st.status, ereignis: rows[0], freigabeschritt: schritt, auftrag,
+    hinweis: auftrag ? `Auftrag an cc übergeben ${auftrag.uhrzeit}; das Ergebnis erscheint im Vorgang zur Freigabe.`
+      : schritt?.status === 'offen' ? 'Freigabe offen: im Dashboard oder hier mit vorgang_freigeben (nur auf Owner-Wort).' : undefined };
 }
 
 export async function vorgangFreigeben(p: P, k: Kontext) {

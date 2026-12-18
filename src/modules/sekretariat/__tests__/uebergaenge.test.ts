@@ -47,7 +47,9 @@ describe('Tabelle (rein)', () => {
   });
   test('unbekannter Akteur: nur der Wechsel selbst wird geprüft', () => {
     expect(pruefeUebergang({ von: 'offen', nach: 'erledigt', akteur: 'unbekannt' }).erlaubt).toBe(true);
-    expect(pruefeUebergang({ von: 'erledigt', nach: 'freigegeben', akteur: 'unbekannt' }).erlaubt).toBe(false);
+    /* erledigt → freigegeben ist seit 18.12.2026 erlaubt (Owner-Anweisung); ruhend → abgelegt steht weiter nicht in der Tabelle. */
+    expect(pruefeUebergang({ von: 'ruhend', nach: 'abgelegt', akteur: 'unbekannt' }).erlaubt).toBe(false);
+    expect(pruefeUebergang({ von: 'erledigt', nach: 'freigegeben', akteur: 'stundenlauf' }).erlaubt).toBe(false);
   });
   test('24-h-Sperre entfernt (Owner 15.12.2026): Owner-Entscheidung vor 2 min sperrt die Automatik nicht', () => {
     const jetzt = '2026-12-14T12:00:00.000Z';

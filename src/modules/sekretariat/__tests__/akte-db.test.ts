@@ -176,23 +176,25 @@ describe('Ablehnen, Anweisung, Erledigt, Wiedervorlage', () => {
     expect(d!.vorgang.naechsterSchritt).toMatch(/^Vorschlag abgelehnt \(„Erst Rückruf abwarten“\)\. Was stattdessen\?/);
     expect(d!.vorgang.einzelpruefung?.anlass).toBe('kommentar');   // neuer Vorschlag aus der Einzelprüfung
     expect((await akte.liste({ ansicht: 'fuer-sie' })).vorgaenge.map((v) => v.kurz)).toContain('MG24-Termin-B');
-    await akte.ereignis('MG24-Termin-B', { art: 'anweisung', text: 'Bitte kürzer und mit Terminvorschlag 15.12.' }, 'owner', u);
+    /* Seit 18.12.2026 (Owner 07:58): Die Anweisung ist die Freigabe — sie geht sofort als Auftrag an cc. */
+    const vorher = auftraege().length;
+    const r: any = await akte.ereignis('MG24-Termin-B', { art: 'anweisung', text: 'Bitte kürzer und mit Terminvorschlag 15.12.' }, 'owner', u);
     d = await akte.detail('MG24-Termin-B');
     expect(d!.schritte.filter((s: any) => s.art === 'rueckfrage').map((s: any) => s.status)).toEqual(['erledigt']);
-    const neu = d!.schritte.find((s: any) => s.status === 'offen');
-    expect(neu).toBeTruthy();
-    const v = await akte.vorschau('MG24-Termin-B', neu.id, owner);
-    expect(v.auftrag).toContain('- Bitte kürzer und mit Terminvorschlag 15.12.');
-    expect(v.hinweise).toContain('Bitte kürzer und mit Terminvorschlag 15.12.');
-    expect(v.absender).toBe('B');
+    expect(d!.schritte.filter((s: any) => s.status === 'offen' && s.art === 'freigabe')).toHaveLength(0);
+    expect(d!.schritte.filter((s: any) => s.status === 'uebergeben')).toHaveLength(1);
+    expect(d!.vorgang.status).toBe('freigegeben');
+    expect(auftraege().length).toBe(vorher + 1);
+    const text = fs.readFileSync(path.join(u.inboxDir, r.auftrag.datei), 'utf-8');
+    expect(text).toContain('> Bitte kürzer und mit Terminvorschlag 15.12.');
+    expect(text).toContain('absender: B');
   });
 
   test('Anweisung „kündigen“: Vorschau zeigt sie, Absender A (Verträge/Kündigungen, Befund Vodafone 03.12.2026)', async () => {
-    await akte.ereignis('MG24-Termin-B', { art: 'anweisung', text: 'Bitte den Vertrag kündigen.' }, 'owner', u);
-    const v = await akte.vorschau('MG24-Termin-B', await offenerSchritt('MG24-Termin-B'), owner);
-    expect(v.hinweise).toContain('Bitte den Vertrag kündigen.');
-    expect(v.absender).toBe('A');
-    expect(v.auftrag).toContain('absender: A');
+    const r: any = await akte.ereignis('MG24-Termin-B', { art: 'anweisung', text: 'Bitte den Vertrag kündigen.' }, 'owner', u);
+    const text = fs.readFileSync(path.join(u.inboxDir, r.auftrag.datei), 'utf-8');
+    expect(text).toContain('> Bitte den Vertrag kündigen.');
+    expect(text).toContain('absender: A');
   });
 
   test('Erledigt schließt den Vorgang und lässt offene Schritte erlöschen', async () => {
@@ -414,7 +416,7 @@ describe('Zeitliche Sortierung (Owner 09.12.2026: „die ältesten Vorgänge vor
 });
 
 describe('Anweisung bei „Ergebnis prüfen“ (Owner 09.12.2026: „ja, Lücke beheben“)', () => {
-  test('Anweisung legt trotz prüfendem Schritt einen Freigabeschritt an; Freigabe schließt das Prüfen', async () => {
+  test('Anweisung bei prüfendem Schritt: geht sofort als Auftrag an cc und schließt das Prüfen (seit 18.12.2026)', async () => {
     await db.query(`UPDATE sek_schritte SET status = 'erledigt' WHERE vorgang = 'v-0000000d' AND status IN ('offen','uebergeben','pruefen')`);
     const { rows } = await db.query(`INSERT INTO sek_schritte (vorgang, art, status, inhalt, inhalt_hash)
       SELECT 'v-0000000d', 'freigabe', 'pruefen', jsonb_build_object('naechsterSchritt', daten->>'naechsterSchritt'), 'h-test' FROM sek_vorgaenge WHERE id = 'v-0000000d' RETURNING id`);
@@ -423,11 +425,9 @@ describe('Anweisung bei „Ergebnis prüfen“ (Owner 09.12.2026: „ja, Lücke 
     await akte.stelleSchritteSicher();
     expect((await akte.detail('MG24-Fremd-D'))!.schritte.filter((s: any) => s.status === 'offen').length).toBe(0);  // ohne Anweisung: nichts
 
-    await akte.ereignis('MG24-Fremd-D', { art: 'anweisung', text: 'Bitte beim Handwerker nachhaken.' }, 'owner', u);
-    const neu = await offenerSchritt('MG24-Fremd-D');
-    const v = await akte.vorschau('MG24-Fremd-D', neu, owner);
-    await akte.freigeben('MG24-Fremd-D', neu, v.token, v.body, owner, { ...u, jetzt: new Date('2026-12-09T21:00:00Z') });
+    await akte.ereignis('MG24-Fremd-D', { art: 'anweisung', text: 'Bitte beim Handwerker nachhaken.' }, 'owner', { ...u, jetzt: new Date('2026-12-09T21:00:00Z') });
     const s = (await akte.detail('MG24-Fremd-D'))!.schritte;
+    expect(s.filter((x: any) => x.status === 'uebergeben')).toHaveLength(1);
     expect(s.find((x: any) => x.id === pruefen)!.status).toBe('erledigt');
     const auftrag = auftraege().map((f) => fs.readFileSync(path.join(u.inboxDir, f), 'utf-8')).find((t) => t.includes('Bitte beim Handwerker nachhaken.'));
     expect(auftrag).toBeDefined();

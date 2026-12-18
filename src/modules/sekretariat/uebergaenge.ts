@@ -54,6 +54,8 @@ export interface Uebergang {
   akteure: Akteur[];
   /** Klartext für Handbuch und Bericht */
   anlass: string;
+  /** Nur über eine Owner-Anweisung (akte.ts, 18.12.2026) — kein eigener Statusknopf im Dashboard. */
+  nurAnweisung?: true;
 }
 
 /**
@@ -87,7 +89,9 @@ export const UEBERGAENGE: Uebergang[] = [
   { von: 'ruhend', nach: 'offen', akteure: ['owner', 'stundenlauf', 'terminueberwachung'], anlass: 'Bedingung erfüllt, Wiedervorlage, neue Post' },
   { von: 'ruhend', nach: 'wartet', akteure: ['owner'], anlass: 'Wartet…' },
   { von: 'ruhend', nach: 'erledigt', akteure: ['owner'], anlass: 'erledigt' },
+  { von: 'ruhend', nach: 'freigegeben', akteure: ['owner'], anlass: 'Anweisung des Owners → Auftrag an cc (weckt)', nurAnweisung: true },
 
+  { von: 'erledigt', nach: 'freigegeben', akteure: ['owner'], anlass: 'Anweisung des Owners → Auftrag an cc (nimmt wieder auf)', nurAnweisung: true },
   { von: 'erledigt', nach: 'offen', akteure: ['owner', 'stundenlauf', 'zahlungsabgleich'], anlass: 'neue relevante Post (wiedereröffnet), wieder geöffnet oder Rücklastschrift (Zahlung nicht geleistet)' },
   { von: 'abgelegt', nach: 'offen', akteure: ['owner', 'stundenlauf'], anlass: 'doch ein Anliegen' },
 ];
@@ -159,7 +163,7 @@ export function ergaenzeKorrekturStatus(v: Record<string, any>, status: string |
  * Pflichtangaben (Termin, Bedingung) prüft das Formular; hier zählt nur die Tabellenzeile.
  */
 export function erlaubteOwnerAktionen(status: Status): { wartet: boolean; ruhend: boolean; erledigt: boolean; aufwecken: boolean; freigeben: boolean } {
-  const darf = (nach: Status) => UEBERGAENGE.some((u) => u.von === status && u.nach === nach && (u.akteure as string[]).includes('owner'));
+  const darf = (nach: Status) => UEBERGAENGE.some((u) => u.von === status && u.nach === nach && (u.akteure as string[]).includes('owner') && !u.nurAnweisung);
   return { wartet: darf('wartet'), ruhend: darf('ruhend'), erledigt: darf('erledigt'), aufwecken: darf('offen'), freigeben: darf('freigegeben') };
 }
 

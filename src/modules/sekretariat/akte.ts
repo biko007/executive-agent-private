@@ -23,6 +23,7 @@ import { pruefePflichtdaten, bestaetigungPasst, fehltKurz, type Pflichtfeld, typ
 import { ruhenBedingung, RuhenFehler, wiedervorlageRuhen, faktGrund, istBegruendung, BEGRUENDUNG_MIN, type RuhenBedingung } from './ruhen.js';
 import { wartenBedingung, WartenFehler, setzeWarten, type WartenBedingung } from './warten.js';
 import { pruefeVorSchreiben, erlaubteOwnerAktionen, PROTOKOLL_AKTEUR } from './uebergaenge.js';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -180,6 +181,8 @@ export interface ListenZeile {
   aktionen: ReturnType<typeof erlaubteOwnerAktionen>;
   /** Stufe 3: Anzeigezustand aus Vorgang und Schritt (anzeigeVon). */
   anzeige: string;
+  /** Owner 18.12.2026: Auftrag an cc länger als CC_WARNUNG_MIN ohne Ergebnis. */
+  ccWarnung?: { minuten: number; text: string } | null;
 }
 
 /**
@@ -199,6 +202,23 @@ export function anzeigeVon(status: string, schritt: { art: string; status: strin
   if (schritt?.status === 'offen') return 'Wartet auf Ihre Freigabe';
   if (status === 'wartet') return 'wartet (ohne Termin)';
   return 'offen';
+}
+
+/** Ab hier gilt ein Auftrag an cc ohne Ergebnis als hängend (Owner 18.12.2026: „bleibt ein Auftrag > 60 Min ohne Ergebnis, sichtbare Warnung“). */
+export const CC_WARNUNG_MIN = 60;
+
+/**
+ * Warnung „seit … ohne Ergebnis“ für einen an cc übergebenen Schritt; null, solange er jünger als CC_WARNUNG_MIN ist
+ * oder kein übergebener Schritt vorliegt. `seit` ist der Zeitpunkt der Übergabe (updated_at des Schritts).
+ */
+export function ccWarnungVon(schritt: { status: string; seit?: string | Date | null; updated_at?: string | Date | null } | null, jetzt: Date): { minuten: number; text: string } | null {
+  if (!schritt || schritt.status !== 'uebergeben') return null;
+  const seit = schritt.seit ?? schritt.updated_at;
+  if (!seit) return null;
+  const minuten = Math.floor((jetzt.getTime() - new Date(seit).getTime()) / 60_000);
+  if (!(minuten > CC_WARNUNG_MIN)) return null;
+  const dauer = minuten < 120 ? `${minuten} Min` : minuten < 2880 ? `${Math.floor(minuten / 60)} Std` : `${Math.floor(minuten / 1440)} Tagen`;
+  return { minuten, text: `Auftrag an cc seit ${dauer} ohne Ergebnis` };
 }
 
 /** In welche Ansicht gehört ein Vorgang? (Eine Zuordnung, damit Zähler und Listen übereinstimmen.) */
@@ -223,7 +243,7 @@ export async function liste(f: ListenFilter = {}, jetzt = new Date()) {
   const [{ rows }, { rows: betraege }] = await Promise.all([
     query<{ daten: Vorgang; schritt: any }>(
       `SELECT v.daten,
-              (SELECT json_build_object('id', s.id, 'art', s.art, 'status', s.status) FROM sek_schritte s
+              (SELECT json_build_object('id', s.id, 'art', s.art, 'status', s.status, 'seit', s.updated_at) FROM sek_schritte s
                 WHERE s.vorgang = v.id AND s.status IN ('offen','uebergeben','pruefen')
                 ORDER BY s.id DESC LIMIT 1) AS schritt
          FROM sek_vorgaenge v
@@ -274,6 +294,7 @@ export async function liste(f: ListenFilter = {}, jetzt = new Date()) {
     ruhen: v.status === 'ruhend' && v.ruhen ? { bis: v.ruhen.wiedervorlage, art: v.ruhen.art === 'wiedervorlage' ? 'wiedervorlage' : 'bedingung', bedingung: v.ruhen.bedingung } : null,
     aktionen: erlaubteOwnerAktionen(v.status),
     anzeige: anzeigeVon(v.status, schritt ?? null, !!v.warten),
+    ccWarnung: ccWarnungVon(schritt ?? null, jetzt),
     erstellt: v.erstellt,
     delegiert: (v as any).delegiert ? (({ an, name, seit, benachrichtigt }: Delegation) => ({ an, name, seit, benachrichtigt }))((v as any).delegiert) : null,
     bezuege: bezuegeVon.get(v.kennung) ?? [],
@@ -378,6 +399,8 @@ export async function detail(schluessel: string) {
     aktionen: erlaubteOwnerAktionen(v.status),
     /* Stufe 3: Anzeigezustand (jüngster offener/übergebener/zu prüfender Schritt, wie in der Liste). */
     anzeige: anzeigeVon(v.status, [...sch.rows].reverse().find((x: any) => ['offen', 'uebergeben', 'pruefen'].includes(x.status)) ?? null, !!v.warten),
+    /* Owner 18.12.2026: Auftrag > 60 Min ohne Ergebnis → sichtbare Warnung (kein stilles Hängen). */
+    ccWarnung: ccWarnungVon([...sch.rows].reverse().find((x: any) => x.status === 'uebergeben') ?? null, new Date()),
     /* Owner 17.12.2026: worauf der Vorgang wartet, mit Vorschlag für „Wartet…“ (wartegrund.ts). */
     wartegrund: (await wartegruende([v], new Date().toISOString().slice(0, 10))).get(v.kennung) ?? null,
     fehlt: fehltKurz(v as any, el.rows.map((r: any) => r.daten as PflichtElement)),
@@ -432,6 +455,8 @@ export async function ereignis(schluessel: string, e: EreignisEingabe, akteur: s
 
   const c = await getClient();
   let nachher: Vorgang = v0;
+  /* Anweisung → Auftrag an cc (Owner 18.12.2026): Datei und Nummer, damit ein Fehlschlag die Datei wieder entfernt. */
+  let auftrag: AnweisungAuftrag | null = null;
   try {
     await c.query('BEGIN');
     const { rows } = await c.query('SELECT daten FROM sek_vorgaenge WHERE id = $1 FOR UPDATE', [v0.kennung]);
@@ -471,6 +496,24 @@ export async function ereignis(schluessel: string, e: EreignisEingabe, akteur: s
       neuerStatus = 'offen';
       v.geweckt = { zeit, grund: faktGrund(`${e.art === 'kommentar' ? 'Ihr Kommentar' : 'Ihre Anweisung'} „${text.slice(0, 60)}“`, zeit,
         v.ruhen.art === 'wiedervorlage' ? 'wiedervorlage' : 'ruhen'), bedingung: v.ruhen.bedingung };
+    }
+    /* Owner 18.12.2026 07:58 „Freigegeben, bauen – Anweisung im Vorgang geht immer sofort als Auftrag an cc, Ergebnis
+       kommt zur Freigabe zurück (in jedem Status)“. Befund Maxim (v-e0d30000, „Zur Kenntnis“): Die Anweisung stand nur im
+       Verlauf, weil ein Freigabeschritt bisher nur bei offen/wartet und Art a–e entstand und dann noch auf „Freigeben“
+       wartete. Jetzt: Die Anweisung des Owners IST die Freigabe für genau diesen Auftrag. Sie weckt den Vorgang (neuer Fakt
+       vom Owner) und geht unten in derselben Transaktion als Auftragsdatei an cc. Abgelegt (nie ein Anliegen) bleibt wie
+       bisher; cc selbst (Kanal agent) erzeugt so keinen Auftrag an sich. */
+    const anweisungAuftrag = e.art === 'anweisung' && ownerKanal && v.status !== 'abgelegt';
+    let geweckt: string | null = null;
+    if (anweisungAuftrag) {
+      if (['ruhend', 'erledigt', 'wartet'].includes(v.status)) {
+        geweckt = v.status;
+        v.geweckt = { zeit, grund: v.status === 'erledigt'
+          ? `Wieder aufgenommen durch Ihre Anweisung „${text.slice(0, 60)}“ (${zeit.slice(8, 10)}.${zeit.slice(5, 7)}.${zeit.slice(0, 4)})`
+          : faktGrund(`Ihre Anweisung „${text.slice(0, 60)}“`, zeit, v.ruhen?.art === 'wiedervorlage' ? 'wiedervorlage' : 'ruhen'),
+          bedingung: v.ruhen?.bedingung ?? null };
+      }
+      neuerStatus = v.status === 'freigegeben' ? null : 'freigegeben';
     }
     if (e.art === 'erledigt') { dbArt = 'abschluss'; neuerStatus = 'erledigt'; v.verweis = `Dashboard ${zeit.slice(0, 10)}${text ? `: ${text}` : ''}`; }
     if (e.art === 'ruhend') { dbArt = 'statuswechsel'; neuerStatus = 'ruhend'; v.ruhen = ruhen!; }
@@ -530,7 +573,9 @@ export async function ereignis(schluessel: string, e: EreignisEingabe, akteur: s
     /* Anweisung: neuer Freigabeschritt, falls keiner offen oder bei cc ist — die Anweisung geht in den Auftrag.
        „Ergebnis prüfen“ sperrt nicht: Wer nach dem Ergebnis eine Anweisung gibt, will den nächsten Auftrag
        (Owner 09.12.2026: „ja, Lücke beheben“). Dessen Freigabe schließt das Prüfen ab (freigeben). */
-    if (e.art === 'anweisung' && (FREIGABE_ARTEN as readonly string[]).includes(v.vorschlag) && ['offen', 'wartet'].includes(v.status)) {
+    if (anweisungAuftrag) {
+      auftrag = await anweisungUebergeben(c, v, text, kanal, akteur, zeit, u, geweckt);
+    } else if (e.art === 'anweisung' && (FREIGABE_ARTEN as readonly string[]).includes(v.vorschlag) && ['offen', 'wartet'].includes(v.status)) {
       const { rows: offen } = await c.query(
         `SELECT 1 FROM sek_schritte WHERE vorgang = $1 AND art = 'freigabe' AND status IN ('offen','uebergeben')`, [v.kennung]);
       if (!offen.length) {
@@ -545,18 +590,84 @@ export async function ereignis(schluessel: string, e: EreignisEingabe, akteur: s
     nachher = v;
   } catch (err) {
     await c.query('ROLLBACK').catch(() => {});
+    if (auftrag) { try { fs.unlinkSync(auftrag.pfad); } catch { /* nie geschrieben */ } }
     throw err;
   } finally { c.release(); }
 
   await auditLog({ actor: akteur, module: 'sekretariat', action: `vorgang.${e.art}`, entityType: 'vorgang', entityId: v0.kennung,
-    before: { status: v0.status }, after: { status: nachher.status, kanal }, source: kanal });
+    before: { status: v0.status }, after: { status: nachher.status, kanal, ...(auftrag ? { auftrag: auftrag.nr, datei: auftrag.datei } : {}) }, source: kanal });
   /* Kalender nur mit Häkchen und erst nach dem Festschreiben: Scheitert Graph, bleibt die Wiedervorlage gültig. */
   const kalender = e.kalender === true && KALENDER_ARTEN.has(e.art)
     ? await kalenderNachtragen(nachher, { datum: e.datum!, text: e.art === 'ruhend' ? `ruht – ${text}` : e.art === 'wartet' ? `wartet auf: ${text}` : (text || 'Wiedervorlage'), art: 'Wiedervorlage' }, akteur, u)
     : null;
   if (e.art !== 'kommentar') await schreibeAbbild(u.zustand);
   if (nachher.einzelpruefung?.anlass === 'kommentar' && nachher.einzelpruefung.zeit === zeit) await anstossen(akteur);
-  return { ok: true, status: nachher.status, ...(kalender ? { kalender } : {}) };
+  return { ok: true, status: nachher.status, ...(kalender ? { kalender } : {}),
+    ...(auftrag ? { auftrag: { nr: auftrag.nr, datei: auftrag.datei, zeit: auftrag.zeit, uhrzeit: auftrag.uhrzeit } } : {}) };
+}
+
+export interface AnweisungAuftrag { nr: string; datei: string; pfad: string; zeit: string; uhrzeit: string; schritt: number }
+
+/** Uhrzeit HH:MM in Berlin für „Auftrag an cc übergeben HH:MM“ (der Owner liest Ortszeit, die Akte speichert UTC). */
+export function uhrzeitBerlin(zeit: string): string {
+  return new Intl.DateTimeFormat('de-DE', { timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit' }).format(new Date(zeit));
+}
+
+/**
+ * Anweisung des Owners → genau ein Auftrag an cc, in der laufenden Transaktion (Owner 18.12.2026 07:58).
+ * Schritt: eine offene Freigabe wird übernommen, sonst entsteht ein neuer Freigabeschritt — beide gleich „uebergeben“,
+ * denn die Anweisung ist die Freigabe. Rückfrage „Was stattdessen?“ und ein offenes „Ergebnis prüfen“ sind damit
+ * beantwortet. Verlauf: „uebergabe“ mit Auftragsnummer (daran findet rueckmeldung.ts den Report und setzt „Ergebnis
+ * prüfen“). Datei zuletzt, atomar (tmp → .txt), Name wie bei der Dashboard-Freigabe — die Prompt-Inbox setzt
+ * „QUELLE: Dashboard-Freigabe“ (gilt für genau diesen Vorgang, C9).
+ */
+async function anweisungUebergeben(
+  c: { query: (s: string, p?: unknown[]) => Promise<{ rows: any[]; rowCount?: number | null }> },
+  v: Vorgang, text: string, kanal: Kanal, akteur: string, zeit: string, u: Umgebung, geweckt: string | null,
+): Promise<AnweisungAuftrag> {
+  const kurz = v.kurz || v.kennung;
+  const inhalt = { ...freigabeInhalt(v), anweisung: text.slice(0, 2000) };
+  const hash = canonicalHash(inhalt);
+  const { rows: offen } = await c.query(
+    `SELECT id FROM sek_schritte WHERE vorgang = $1 AND art = 'freigabe' AND status = 'offen' ORDER BY id DESC LIMIT 1 FOR UPDATE`, [v.kennung]);
+  let schritt: number;
+  if (offen.length) {
+    schritt = offen[0].id;
+    await c.query(`UPDATE sek_schritte SET status = 'uebergeben', inhalt = $2::jsonb, inhalt_hash = $3, updated_at = now() WHERE id = $1`,
+      [schritt, JSON.stringify(inhalt), hash]);
+  } else {
+    const { rows } = await c.query(`INSERT INTO sek_schritte (vorgang, art, inhalt, inhalt_hash, status) VALUES ($1, 'freigabe', $2::jsonb, $3, 'uebergeben') RETURNING id`,
+      [v.kennung, JSON.stringify(inhalt), hash]);
+    schritt = rows[0].id;
+  }
+  /* Weitere offene Freigaben desselben Vorgangs wären derselbe Schritt in alter Fassung — sie erlöschen. */
+  await c.query(`UPDATE sek_schritte SET status = 'erloschen', updated_at = now() WHERE vorgang = $1 AND art = 'freigabe' AND status = 'offen' AND id <> $2`, [v.kennung, schritt]);
+  await c.query(`UPDATE sek_schritte SET status = 'erledigt', updated_at = now() WHERE vorgang = $1 AND art = 'rueckfrage' AND status = 'offen'`, [v.kennung]);
+  const alt = await c.query(`UPDATE sek_schritte SET status = 'erledigt', updated_at = now() WHERE vorgang = $1 AND status = 'pruefen' AND id <> $2 RETURNING id`, [v.kennung, schritt]);
+  if (alt.rows.length) await c.query(
+    `INSERT INTO sek_ereignisse (vorgang, schritt, art, kanal, akteur, text, daten, zeit) VALUES ($1,$2,'vermerk',$3,$4,$5,'{}'::jsonb,$6)`,
+    [v.kennung, alt.rows[0].id, kanal, akteur, 'Ergebnis geprüft (mit Ihrer neuen Anweisung)', zeit]);
+
+  const jetzt = new Date(zeit);
+  const nr = `${kurz}-s${schritt}-a${crypto.randomBytes(4).toString('hex')}`;
+  fs.mkdirSync(u.inboxDir, { recursive: true });
+  /* Zwei Anweisungen in derselben Minute: zweiter Name mit Zähler (die Inbox erkennt -sekretariat-<slug>.txt weiter). */
+  let name = auftragDateiname(jetzt, kurz);
+  for (let i = 2; fs.existsSync(path.join(u.inboxDir, name)) || fs.existsSync(path.join(u.inboxDir, 'done', name)); i++) {
+    name = auftragDateiname(jetzt, `${kurz}-${i}`);
+  }
+  const uhrzeit = uhrzeitBerlin(zeit);
+  await c.query(
+    `INSERT INTO sek_ereignisse (vorgang, schritt, art, kanal, akteur, text, daten, auftrag_nr, zeit) VALUES ($1,$2,'uebergabe','system','sekretariat',$3,$4::jsonb,$5,$6)`,
+    [v.kennung, schritt, `Auftrag an cc übergeben ${uhrzeit} (Ihre Anweisung): ${name}`,
+      JSON.stringify({ datei: name, anweisung: true, kanal, ...(geweckt ? { geweckt } : {}) }), nr, zeit]);
+  const hinweise = await ownerHinweise(v.kennung, c);
+  const pfad = path.join(u.inboxDir, name);
+  const tmp = `${pfad}.tmp`;
+  fs.writeFileSync(tmp, auftragText({ auftragNr: nr, vorgang: v, freigegebenVon: akteur, zeit, ownerHinweise: hinweise,
+    vorgeschichte: await vorgeschichte(v.kennung), anweisung: { text, kanal } }), { flag: 'wx' });
+  fs.renameSync(tmp, pfad);
+  return { nr, datei: name, pfad, zeit, uhrzeit, schritt };
 }
 
 /**

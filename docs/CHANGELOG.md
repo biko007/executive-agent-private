@@ -4,6 +4,16 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 18.12.2026 — Anweisung im Vorgang geht sofort als Auftrag an cc
+
+- **Freigabe:** Owner 18.12.2026 07:58 „Freigegeben, bauen – Anweisung im Vorgang geht immer sofort als Auftrag an cc, Ergebnis kommt zur Freigabe zurück (in jedem Status)“. Befund: Anweisung im Vorgang Maxim („Zur Kenntnis“) stand nur im Verlauf.
+- **Ursache:** `akte.ts` legte bei einer Anweisung nur für offen/wartet und Art a–e einen Freigabeschritt an, der zusätzlich auf „Freigeben“ wartete. Art f, ruhend, erledigt: nichts.
+- **Core:** `anweisungUebergeben` (Schritt `uebergeben`, Verlauf `uebergabe` mit Auftragsnummer, Auftragsdatei wie Dashboard-Freigabe, alles in der Transaktion des Ereignisses; Datei wird bei Fehler entfernt); Wecken aus ruhend/wartet/erledigt; Übergangstabelle `ruhend → freigegeben`, `erledigt → freigegeben` (owner). `auftrag.ts` `anweisungsAuftragText`. Warnung `ccWarnungVon` (> 60 Min) in Liste und Detail. Telegram (`vorgang_antrag`) meldet „Auftrag an cc übergeben HH:MM“.
+- **Dashboard:** Spur „Auftrag an cc übergeben … → in Arbeit“, Marke „⚠️ Auftrag an cc seit … ohne Ergebnis“, Knöpfe „Passt – erledigt“ und „Ändern…“, Meldung nach dem Speichern; kein zweiter Freigabeklick mehr.
+- **Tests:** `anweisung-auftrag-db.test.ts` (10), `akte-db.test.ts` auf das neue Verhalten umgestellt (3 Fälle), Dashboard `sekretariat-anweisung-auftrag.test.mjs` (4).
+
+---
+
 ## 17.12.2026 — Knöpfe an „Nicht zugeordnet“ (direkt, mit Lernschleife)
 
 - **Freigabe:** Owner 17.12.2026 23:27 „Freigegeben, bauen – Nicht zugeordnet mit Knöpfen (zu Vorgang, neuer Vorgang, unwichtig, später), direkt und mit Lernschleife“. Anlass: „Ich kann nichts einstellen/rückmelden“.
