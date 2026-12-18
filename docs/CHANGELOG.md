@@ -4,6 +4,16 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 18.12.2026 — Freigaben direkt: einfache Freigaben ohne cc
+
+- **Freigabe:** Owner 17.12.2026 19:32 „Freigegeben, bauen – Einfache Freigaben direkt ausführen, cc nur für echte Arbeitsschritte (gleiche Prüfungen, gleicher Schreibweg, gleiche Spuren, Index sofort, Probelauf 50 Fälle)“; Nachtrag 18.12.2026.
+- **Core:** `sekretariat/direkt.ts` (Einstufung „einfach“ und Prüfungen inkl. P05 Zahlpflicht bis belegt, offene Fristen, Teilaufgaben), `akte.ts` `freigeben` mit direktem Zweig in derselben Transaktion (Übergangstabelle Quelle `akte.freigeben:direkt`, Ereignisse `freigabe` + `abschluss`, Audit `direkt: true`), Vorschau mit `direkt`, Kanal telegram für Freigaben über Hans Dampf. `suchindex.ts`: Suchvektor sofort nachführen (`Umgebung.index`). Hans Dampf `vorgang_freigeben` meldet den direkten Abschluss.
+- **Dashboard:** Vorschau „Sofort erledigt – ohne cc“ bzw. „Es fehlt: … – darum geht die Freigabe an cc“, Knopf „Erledigt bestätigen“, „Wieder öffnen“ an der Meldung.
+- **Probelauf:** `scripts/freigaben-direkt-probe.ts` – alle 222 bisherigen Übergaben an cc in einer Test-DB über den neuen Weg nachgespielt; 5 einfach, davon 2 direkt (gleiches Ergebnis wie cc), 3 an cc (Lücke); 217 Arbeitsfälle, keiner direkt geschlossen.
+- **Tests:** `direkt.test.ts` (11), `freigaben-direkt-db.test.ts` (6), Dashboard `sekretariat-freigaben-direkt.test.mjs` (3).
+
+---
+
 ## 18.12.2026 — Anweisung im Vorgang geht sofort als Auftrag an cc
 
 - **Freigabe:** Owner 18.12.2026 07:58 „Freigegeben, bauen – Anweisung im Vorgang geht immer sofort als Auftrag an cc, Ergebnis kommt zur Freigabe zurück (in jedem Status)“. Befund: Anweisung im Vorgang Maxim („Zur Kenntnis“) stand nur im Verlauf.

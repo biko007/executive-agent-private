@@ -42,6 +42,8 @@ import { bezugsschreiben } from './original.js';
 import { DELEGATION_PERSONEN, type Delegation } from './delegation.js';
 import { vorgangFristInfo } from './fristinfo.js';
 import { graphSekKalender, kalenderEintragen, KalenderFehler, type SekKalenderApi } from './kalender.js';
+import { direktEntscheid, PRUEFUNGEN, type DirektEntscheid } from './direkt.js';
+import { standardIndex } from './suchindex.js';
 import type { ElementStand, Vorgang } from './lauf.js';
 
 export const ENDPOINT_FREIGABE = 'sekretariat.freigabe';
@@ -58,6 +60,8 @@ export interface Umgebung {
   jetzt?: Date;
   /** Kalender juergen.bickel@ für das Häkchen „auch im M365-Kalender“ (Owner 11.12.2026); Tests geben einen Ersatz. */
   kalender?: SekKalenderApi | null;
+  /** Index sofort nachführen (Freigaben direkt, Owner 17.12.2026): Suchvektor des geänderten Vorgangs. Tests lassen ihn weg. */
+  index?: ((kennung: string) => Promise<string>) | null;
 }
 
 export function standardUmgebung(): Umgebung {
@@ -65,6 +69,7 @@ export function standardUmgebung(): Umgebung {
   return {
     zustand: path.join(home, '.openclaw', 'workspace', 'artifacts', 'personal', 'sekretariat'),
     inboxDir: process.env.SEKRETARIAT_INBOX || path.join(home, 'inbox'),
+    index: standardIndex(path.join(home, '.openclaw', 'workspace', 'artifacts', 'personal', 'sekretariat')),
   };
 }
 
@@ -707,7 +712,7 @@ export async function kalenderNachtragen(
 
 async function ladeSchritt(c: { query: (s: string, p?: unknown[]) => Promise<{ rows: any[] }> }, kennung: string, schrittId: number, sperren: boolean) {
   const { rows } = await c.query(
-    `SELECT id, vorgang, art, status, inhalt, inhalt_hash, updated_at FROM sek_schritte WHERE id = $1 AND vorgang = $2${sperren ? ' FOR UPDATE' : ''}`,
+    `SELECT id, vorgang, art, status, inhalt, inhalt_hash, erstellt_at, updated_at FROM sek_schritte WHERE id = $1 AND vorgang = $2${sperren ? ' FOR UPDATE' : ''}`,
     [schrittId, kennung]);
   return rows[0] ?? null;
 }
@@ -767,6 +772,8 @@ export async function vorschau(schluessel: string, schrittId: number, s: Sitzung
     diffSummary: { vorgang: kennung, inhalt: schritt.inhalt },
   });
   const hinweise = await ownerHinweise(kennung);
+  /* Freigaben direkt: Die Vorschau sagt vorher, ob das System selbst schließt oder cc den Auftrag bekommt (und warum). */
+  const direkt = await direktLage({ query }, v, schritt, new Date().toISOString().slice(0, 10), body.kalender === true);
   const auftragVorschau = auftragText({
     auftragNr: '(wird bei Freigabe vergeben)', vorgang: v, freigegebenVon: s.actor, zeit: '(Zeitpunkt der Freigabe)',
     ownerHinweise: hinweise, vorgeschichte: await vorgeschichte(kennung), kalender: body.kalender === true,
@@ -774,7 +781,7 @@ export async function vorschau(schluessel: string, schrittId: number, s: Sitzung
   return { token: p.token, expires_at: p.expires_at, body, inhalt: schritt.inhalt, auftrag: auftragVorschau,
     kurzfassung: v.kurzfassung ?? null, entwurf: /NUR Entwurf/.test(auftragVorschau),
     hinweise, absender: auftragAbsender(v.absender as 'A' | 'B' | undefined, hinweise), pflicht,
-    kalenderMoeglich, kalender: body.kalender === true, fristInfo: vorgangFristInfo(v as any, new Date().toISOString().slice(0, 10)) };
+    kalenderMoeglich, kalender: body.kalender === true, fristInfo: vorgangFristInfo(v as any, new Date().toISOString().slice(0, 10)), direkt };
 }
 
 async function elementeZumVorgang(kennung: string, c: { query: (s: string, p?: unknown[]) => Promise<{ rows: any[] }> } = { query }): Promise<PflichtElement[]> {
@@ -787,6 +794,26 @@ async function ownerHinweise(kennung: string, c: { query: (s: string, p?: unknow
     `SELECT text FROM sek_ereignisse WHERE vorgang = $1 AND art IN ('kommentar','anweisung') AND text IS NOT NULL ORDER BY zeit, id`, [kennung]);
   return rows.map((r) => String(r.text));
 }
+
+/**
+ * Lage für „Freigaben direkt“ (direkt.ts): Elemente, andere offene Schritte, Owner-Hinweise nach dem Anlegen des
+ * Schritts. In der Transaktion der Freigabe gelesen, damit Prüfung und Schreiben denselben Stand sehen.
+ */
+async function direktLage(c: { query: (s: string, p?: unknown[]) => Promise<{ rows: any[] }> }, v: Vorgang, schritt: { id: number; erstellt_at?: Date | string },
+  heute: string, kalender: boolean): Promise<DirektEntscheid> {
+  const [{ rows: andere }, { rows: danach }] = await Promise.all([
+    c.query(`SELECT art, status FROM sek_schritte WHERE vorgang = $1 AND id <> $2 AND status IN ('offen','uebergeben')`, [v.kennung, schritt.id]),
+    c.query(`SELECT text FROM sek_ereignisse WHERE vorgang = $1 AND art IN ('kommentar','anweisung') AND kanal IN ('dashboard','telegram')
+               AND akteur <> 'cc' AND text IS NOT NULL AND zeit > $2::timestamptz`, [v.kennung, schritt.erstellt_at ?? new Date(0)]),
+  ]);
+  const e = direktEntscheid(v as any, { heute, elemente: await elementeZumVorgang(v.kennung, c), andereSchritte: andere, ownerHinweiseDanach: danach.map((r) => String(r.text)) });
+  /* Das Kalender-Häkchen (Art d) verlangt einen Eintrag im M365-Kalender — das ist Arbeit für cc. */
+  if (e.regel && kalender) return { ...e, moeglich: false, fehlt: [...e.fehlt, 'Kalendereintrag gewünscht (Häkchen)'] };
+  return e;
+}
+
+/** Kanal der Freigabe: Hans Dampf in Telegram setzt die Sitzung „telegram:…“ (hans-dampf/schreiben.ts), sonst Dashboard. */
+export const freigabeKanal = (s: Sitzung): 'telegram' | 'dashboard' => (String(s.sessionId).startsWith('telegram:') ? 'telegram' : 'dashboard');
 
 /**
  * Freigeben: prüft die Kennung (einmalig, Inhalt und Stand unverändert),
@@ -811,6 +838,8 @@ export async function freigeben(schluessel: string, schrittId: number, token: st
   let v: Vorgang;
   let pflichtFehlt: Pflichtfeld[] = [];
   let kalender = false;
+  const kanal = freigabeKanal(s);
+  let direkt: DirektEntscheid | null = null;
   try {
     await c.query('BEGIN');
     const pruefung = await validateApprovalToken(token, s.sessionId, s.actor, 'POST', ENDPOINT_FREIGABE, body, c);
@@ -829,54 +858,101 @@ export async function freigeben(schluessel: string, schrittId: number, token: st
     /* Häkchen gilt nur bei Art d; der Body ist durch die Freigabe-Kennung gebunden (validateApprovalToken). */
     kalender = b.kalender === true && v.vorschlag === 'd';
 
-    auftragNr = `${v.kurz || v.kennung}-s${schrittId}-${token.slice(0, 8)}`;
-    const hinweise = await ownerHinweise(kennung, c);
-    await c.query(
-      `INSERT INTO sek_ereignisse (vorgang, schritt, art, kanal, akteur, text, daten, zeit) VALUES ($1,$2,'freigabe','dashboard',$3,$4,$5::jsonb,$6)`,
-      [kennung, schrittId, s.actor, `${ENTWURF_ARTEN.has(v.vorschlag) ? 'Antwortentwurf freigegeben' : 'Vorgeschlagenen Schritt freigegeben'}${kalender ? ' – mit Kalendereintrag (Häkchen)' : ''}${pflichtFehlt.length ? ` – trotz fehlender Pflichtdaten (${pflichtFehlt.join(', ')}), ausdrücklich bestätigt` : ''}`,
-        JSON.stringify({ inhalt: schritt.inhalt, inhalt_hash: schritt.inhalt_hash, pflichtFehlt, kalender }), zeit]);
-    const name = auftragDateiname(jetzt, v.kurz || v.kennung);
-    await c.query(
-      `INSERT INTO sek_ereignisse (vorgang, schritt, art, kanal, akteur, text, daten, auftrag_nr, zeit) VALUES ($1,$2,'uebergabe','system','sekretariat',$3,$4::jsonb,$5,$6)`,
-      [kennung, schrittId, `Auftrag an cc: ${name}`, JSON.stringify({ datei: name }), auftragNr, zeit]);
-    const upd = await c.query(`UPDATE sek_schritte SET status = 'uebergeben', updated_at = now() WHERE id = $1 AND status = 'offen'`, [schrittId]);
-    if (upd.rowCount !== 1) throw new AkteFehler(409, 'SCHRITT_NICHT_OFFEN', 'Schritt wurde parallel bearbeitet');
-    /* Wer den Folgeschritt freigibt, hat das vorige Ergebnis gesehen: zu prüfende Schritte davor sind damit erledigt. */
-    const alt = await c.query(`UPDATE sek_schritte SET status = 'erledigt', updated_at = now() WHERE vorgang = $1 AND status = 'pruefen' AND id < $2 RETURNING id`, [kennung, schrittId]);
-    if (alt.rowCount) await c.query(
-      `INSERT INTO sek_ereignisse (vorgang, schritt, art, kanal, akteur, text, daten, zeit) VALUES ($1,$2,'vermerk','dashboard',$3,$4,'{}'::jsonb,$5)`,
-      [kennung, alt.rows[0].id, s.actor, 'Ergebnis geprüft (mit Freigabe des Folgeschritts)', zeit]);
-    const vorFreigabe = v.status;
-    v.status = 'freigegeben';
-    v.aktualisiert = zeit;
-    /* Umbau Stufe 2 (Schreiber 8): Freigabe nur aus offen/wartet (Tabelle); sonst 409, nichts übergeben (ROLLBACK). */
-    const uebergang = await pruefeVorSchreiben(c as any, { kennung, von: vorFreigabe, nach: 'freigegeben', akteur: 'owner', quelle: 'akte.freigeben', v, jetzt: zeit, inTransaktion: true });
-    if (uebergang?.abgewiesen) {
-      await c.query('ROLLBACK');
-      await uebergang.protokolliere({ nachRollback: true });
-      throw new AkteFehler(409, 'UEBERGANG_UNZULAESSIG', `Freigabe aus „${vorFreigabe}“ ist nicht zulässig: ${uebergang.pruefung.verstoesse.join('; ')}`);
-    }
-    await c.query(`UPDATE sek_vorgaenge SET status = 'freigegeben', daten = $2::jsonb, updated_at = now() WHERE id = $1`, [kennung, JSON.stringify(v)]);
-    await uebergang?.protokolliere();
+    /* Freigaben direkt (Owner-Freigabe 17.12.2026 19:32, direkt.ts): Verlangt der Schritt nur noch den Abschluss und
+       sind alle Prüfungen erfüllt, schließt das System selbst — gleiche Transaktion, gleiche Übergangstabelle, gleiche
+       Spuren (Verlauf, Audit), keine Inbox-Datei, kein cc, kein Report. Sonst bleibt alles wie bisher (Auftrag an cc). */
+    direkt = await direktLage(c, v, schritt, zeit.slice(0, 10), kalender);
+    if (direkt.moeglich) {
+      await c.query(
+        `INSERT INTO sek_ereignisse (vorgang, schritt, art, kanal, akteur, text, daten, zeit) VALUES ($1,$2,'freigabe',$3,$4,$5,$6::jsonb,$7)`,
+        [kennung, schrittId, kanal, s.actor, `Vorgeschlagenen Schritt freigegeben – direkt erledigt, ohne cc (${direkt.regelText})`,
+          JSON.stringify({ inhalt: schritt.inhalt, inhalt_hash: schritt.inhalt_hash, pflichtFehlt, kalender, direkt: { regel: direkt.regel, pruefungen: PRUEFUNGEN } }), zeit]);
+      const upd = await c.query(`UPDATE sek_schritte SET status = 'erledigt', updated_at = now() WHERE id = $1 AND status = 'offen'`, [schrittId]);
+      if (upd.rowCount !== 1) throw new AkteFehler(409, 'SCHRITT_NICHT_OFFEN', 'Schritt wurde parallel bearbeitet');
+      const alt = await c.query(`UPDATE sek_schritte SET status = 'erledigt', updated_at = now() WHERE vorgang = $1 AND status = 'pruefen' AND id < $2 RETURNING id`, [kennung, schrittId]);
+      if (alt.rowCount) await c.query(
+        `INSERT INTO sek_ereignisse (vorgang, schritt, art, kanal, akteur, text, daten, zeit) VALUES ($1,$2,'vermerk',$3,$4,$5,'{}'::jsonb,$6)`,
+        [kennung, alt.rows[0].id, kanal, s.actor, 'Ergebnis geprüft (mit Freigabe des Folgeschritts)', zeit]);
+      const vorAbschluss = v.status;
+      v.status = 'erledigt';
+      v.verweis = `Freigabe ${kanal === 'telegram' ? 'Telegram' : 'Dashboard'} ${zeit.slice(0, 10)} (direkt): ${direkt.regelText}`;
+      v.aktualisiert = zeit;
+      delete v.ruhen;
+      if (vorAbschluss === 'wartet') { delete v.warten; delete v.wartetAuf; }
+      const uebergang = await pruefeVorSchreiben(c as any, { kennung, von: vorAbschluss, nach: 'erledigt', akteur: 'owner', quelle: 'akte.freigeben:direkt', v, jetzt: zeit, inTransaktion: true });
+      if (uebergang?.abgewiesen) {
+        await c.query('ROLLBACK');
+        await uebergang.protokolliere({ nachRollback: true });
+        throw new AkteFehler(409, 'UEBERGANG_UNZULAESSIG', `Abschluss aus „${vorAbschluss}“ ist nicht zulässig: ${uebergang.pruefung.verstoesse.join('; ')}`);
+      }
+      await c.query(`UPDATE sek_vorgaenge SET status = 'erledigt', daten = $2::jsonb, updated_at = now() WHERE id = $1`, [kennung, JSON.stringify(v)]);
+      await uebergang?.protokolliere();
+      /* Wie „Erledigt“ im Dashboard (akte.ereignis): Was sonst noch offen stand, erlischt. */
+      await c.query(`UPDATE sek_schritte SET status = 'erloschen', updated_at = now() WHERE vorgang = $1 AND status = 'offen'`, [kennung]);
+      await c.query(
+        `INSERT INTO sek_ereignisse (vorgang, schritt, art, kanal, akteur, text, daten, zeit) VALUES ($1,$2,'abschluss',$3,$4,$5,$6::jsonb,$7)`,
+        [kennung, schrittId, kanal, s.actor, `Erledigt nach Ihrer Freigabe – direkt, ohne cc (${direkt.regelText}). „Wieder öffnen“ holt ihn zurück.`,
+          JSON.stringify({ direkt: true, regel: direkt.regel, von: vorAbschluss, nach: 'erledigt', pruefungen: PRUEFUNGEN }), zeit]);
+      await c.query('COMMIT');
+    } else {
+      auftragNr = `${v.kurz || v.kennung}-s${schrittId}-${token.slice(0, 8)}`;
+      const hinweise = await ownerHinweise(kennung, c);
+      await c.query(
+        `INSERT INTO sek_ereignisse (vorgang, schritt, art, kanal, akteur, text, daten, zeit) VALUES ($1,$2,'freigabe',$7,$3,$4,$5::jsonb,$6)`,
+        [kennung, schrittId, s.actor, `${ENTWURF_ARTEN.has(v.vorschlag) ? 'Antwortentwurf freigegeben' : 'Vorgeschlagenen Schritt freigegeben'}${kalender ? ' – mit Kalendereintrag (Häkchen)' : ''}${pflichtFehlt.length ? ` – trotz fehlender Pflichtdaten (${pflichtFehlt.join(', ')}), ausdrücklich bestätigt` : ''}${direkt?.regel ? ` – an cc statt direkt, es fehlt: ${direkt.fehlt.join('; ')}` : ''}`,
+          JSON.stringify({ inhalt: schritt.inhalt, inhalt_hash: schritt.inhalt_hash, pflichtFehlt, kalender, ...(direkt?.regel ? { direkt: { regel: direkt.regel, fehlt: direkt.fehlt } } : {}) }), zeit, kanal]);
+      const name = auftragDateiname(jetzt, v.kurz || v.kennung);
+      await c.query(
+        `INSERT INTO sek_ereignisse (vorgang, schritt, art, kanal, akteur, text, daten, auftrag_nr, zeit) VALUES ($1,$2,'uebergabe','system','sekretariat',$3,$4::jsonb,$5,$6)`,
+        [kennung, schrittId, `Auftrag an cc: ${name}`, JSON.stringify({ datei: name }), auftragNr, zeit]);
+      const upd = await c.query(`UPDATE sek_schritte SET status = 'uebergeben', updated_at = now() WHERE id = $1 AND status = 'offen'`, [schrittId]);
+      if (upd.rowCount !== 1) throw new AkteFehler(409, 'SCHRITT_NICHT_OFFEN', 'Schritt wurde parallel bearbeitet');
+      /* Wer den Folgeschritt freigibt, hat das vorige Ergebnis gesehen: zu prüfende Schritte davor sind damit erledigt. */
+      const alt = await c.query(`UPDATE sek_schritte SET status = 'erledigt', updated_at = now() WHERE vorgang = $1 AND status = 'pruefen' AND id < $2 RETURNING id`, [kennung, schrittId]);
+      if (alt.rowCount) await c.query(
+        `INSERT INTO sek_ereignisse (vorgang, schritt, art, kanal, akteur, text, daten, zeit) VALUES ($1,$2,'vermerk','dashboard',$3,$4,'{}'::jsonb,$5)`,
+        [kennung, alt.rows[0].id, s.actor, 'Ergebnis geprüft (mit Freigabe des Folgeschritts)', zeit]);
+      const vorFreigabe = v.status;
+      v.status = 'freigegeben';
+      v.aktualisiert = zeit;
+      /* Umbau Stufe 2 (Schreiber 8): Freigabe nur aus offen/wartet (Tabelle); sonst 409, nichts übergeben (ROLLBACK). */
+      const uebergang = await pruefeVorSchreiben(c as any, { kennung, von: vorFreigabe, nach: 'freigegeben', akteur: 'owner', quelle: 'akte.freigeben', v, jetzt: zeit, inTransaktion: true });
+      if (uebergang?.abgewiesen) {
+        await c.query('ROLLBACK');
+        await uebergang.protokolliere({ nachRollback: true });
+        throw new AkteFehler(409, 'UEBERGANG_UNZULAESSIG', `Freigabe aus „${vorFreigabe}“ ist nicht zulässig: ${uebergang.pruefung.verstoesse.join('; ')}`);
+      }
+      await c.query(`UPDATE sek_vorgaenge SET status = 'freigegeben', daten = $2::jsonb, updated_at = now() WHERE id = $1`, [kennung, JSON.stringify(v)]);
+      await uebergang?.protokolliere();
 
-    /* Datei zuletzt, atomar (tmp → .txt): Der Prompt-Eingang greift nur .txt. */
-    fs.mkdirSync(u.inboxDir, { recursive: true });
-    datei = path.join(u.inboxDir, name);
-    if (fs.existsSync(datei)) throw new AkteFehler(409, 'AUFTRAG_EXISTIERT', 'Auftragsdatei existiert schon');
-    const tmp = `${datei}.tmp`;
-    fs.writeFileSync(tmp, auftragText({ auftragNr, vorgang: v, freigegebenVon: s.actor, zeit, ownerHinweise: hinweise, vorgeschichte: frueher, kalender }), { flag: 'wx' });
-    fs.renameSync(tmp, datei);
-    await c.query('COMMIT');
+      /* Datei zuletzt, atomar (tmp → .txt): Der Prompt-Eingang greift nur .txt. */
+      fs.mkdirSync(u.inboxDir, { recursive: true });
+      datei = path.join(u.inboxDir, name);
+      if (fs.existsSync(datei)) throw new AkteFehler(409, 'AUFTRAG_EXISTIERT', 'Auftragsdatei existiert schon');
+      const tmp = `${datei}.tmp`;
+      fs.writeFileSync(tmp, auftragText({ auftragNr, vorgang: v, freigegebenVon: s.actor, zeit, ownerHinweise: hinweise, vorgeschichte: frueher, kalender }), { flag: 'wx' });
+      fs.renameSync(tmp, datei);
+      await c.query('COMMIT');
+    }
   } catch (err) {
     await c.query('ROLLBACK').catch(() => {});
     if (datei) { try { fs.unlinkSync(datei); } catch { /* nie geschrieben */ } }
     throw err;
   } finally { c.release(); }
 
+  if (direkt?.moeglich) {
+    await auditLog({ actor: s.actor, module: 'sekretariat', action: 'vorgang.freigabe', entityType: 'vorgang', entityId: kennung,
+      before: { status: f.v.status }, after: { schritt: schrittId, direkt: true, regel: direkt.regel, status: 'erledigt', pflichtFehlt, kalender }, source: kanal });
+    await schreibeAbbild(u.zustand);
+    /* Index sofort (Bedingung 4): Volltext und Status liest die Kandidatensuche ohnehin live; der Suchvektor wird hier
+       gleich nachgeführt statt beim nächsten Stundenlauf. Ein Fehler hier nimmt den Abschluss nicht zurück. */
+    const index = u.index ? await u.index(kennung).catch((e: any) => `Index nicht nachgeführt: ${String(e?.message ?? e).slice(0, 80)}`) : null;
+    return { ok: true, direkt: true, status: 'erledigt', regel: direkt.regel, text: direkt.regelText, ...(index ? { index } : {}) };
+  }
   await auditLog({ actor: s.actor, module: 'sekretariat', action: 'vorgang.freigabe', entityType: 'vorgang', entityId: kennung,
-    after: { schritt: schrittId, auftrag: auftragNr, datei: path.basename(datei!), pflichtFehlt, kalender }, source: 'dashboard' });
+    after: { schritt: schrittId, auftrag: auftragNr, datei: path.basename(datei!), pflichtFehlt, kalender, ...(direkt?.regel ? { direktFehlt: direkt.fehlt } : {}) }, source: kanal });
   await schreibeAbbild(u.zustand);
-  return { ok: true, auftrag: auftragNr, datei: path.basename(datei!) };
+  return { ok: true, auftrag: auftragNr, datei: path.basename(datei!), ...(direkt?.regel ? { direktFehlt: direkt.fehlt } : {}) };
 }
 
 export async function ablehnen(schluessel: string, schrittId: number, grund: string, s: Sitzung, u: Umgebung) {

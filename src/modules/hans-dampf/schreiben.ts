@@ -94,7 +94,11 @@ export async function vorgangFreigeben(p: P, k: Kontext) {
   const [st] = (await query(`SELECT status FROM sek_vorgaenge WHERE id = $1`, [v.id])).rows;
   const [sch] = (await query(`SELECT status FROM sek_schritte WHERE id = $1`, [schritt.id])).rows;
   if (sch?.status === 'offen') return teilstand('Schritt steht noch offen', { vorgang: st?.status, schritt: sch?.status });
+  /* Freigaben direkt (Owner 17.12.2026): Einfache Freigaben schließt das System selbst, ohne cc und ohne Report. */
+  if (r?.direkt) return { ergebnis: 'ok', vorgang: v.kurz, status: st?.status, schritt: sch?.status, direkt: true,
+    hinweis: `Direkt erledigt, ohne cc (${r.text}). Rückgängig: „Wieder öffnen“ im Dashboard oder hier mit vorgang_antrag art aufwecken.` };
   return { ergebnis: 'ok', vorgang: v.kurz, status: st?.status, schritt: sch?.status, auftrag: r?.auftrag ?? r?.auftragNr, entwurf: vs.entwurf,
+    ...(r?.direktFehlt ? { nicht_direkt_weil: r.direktFehlt } : {}),
     hinweis: 'cc übernimmt den Auftrag; das Ergebnis erscheint im Vorgang und im Report.' };
 }
 
