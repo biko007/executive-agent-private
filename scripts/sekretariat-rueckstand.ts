@@ -9,6 +9,7 @@
  *     (vorher: bun run scripts/neuheiten-stunde.ts --kontakte-rueckschau --gesendet-export <arbeitsordner>/gesendet.json)
  *   bun run scripts/sekretariat-rueckstand.ts messen    [--n 40]            Modelle auf einer Stichprobe vergleichen → messung.json
  *   bun run scripts/sekretariat-rueckstand.ts bewerten  --modell <id> [--batch] [--max-usd 60]   → urteile.json
+ *   bun run scripts/sekretariat-rueckstand.ts netzpruefen                   still + nur Datums-Netz: Stelle wörtlich belegen → netzpruefung.json
  *   bun run scripts/sekretariat-rueckstand.ts anwenden  [--probe]           Sicherheitsnetz + Schreiben (verlangt Sicherung ≤ 60 min)
  *
  * Arbeitsordner: artifacts/personal/sekretariat/rueckstand/ (persönliche Daten, nicht im Repo). Gesundheit geht nie an die
@@ -30,7 +31,7 @@ import { ladeKorrekturen, passendeKorrekturen } from '../src/modules/sekretariat
 import { nichtZugeordnet } from '../src/modules/sekretariat/nicht-zugeordnet.js';
 import { ladeOffeneEigene } from '../src/modules/sekretariat/gesendet.js';
 import { kontaktFuer } from '../src/modules/sekretariat/kontakt-lernen.js';
-import { SYSTEM, nutzerText, leseUrteil, sicherheitsnetz, schreibeUrteil, speichereBewertung, bewertungZeile, betraegeIn, type Urteil } from '../src/modules/sekretariat/rueckstand.js';
+import { SYSTEM, NETZ_SYSTEM, NUR_DATUM, netzPruefungGilt, nutzerText, leseUrteil, sicherheitsnetz, schreibeUrteil, speichereBewertung, bewertungZeile, betraegeIn, type Urteil } from '../src/modules/sekretariat/rueckstand.js';
 
 const arg = (n: string) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : undefined; };
 const env = (k: string) => (process.env[k] ?? '').trim();
@@ -317,6 +318,35 @@ async function bewerten() {
   console.log(JSON.stringify({ bewertet: r.length, fehler: r.filter((x) => x.fehler).length, kostenUsd: kosten }));
 }
 
+/* ── 3b. Netz-Prüfung: Einträge, die die KI still sieht, deren Netz-Treffer aber nur Datumsmuster sind ────────── */
+async function netzpruefen() {
+  const anfragen: any[] = lies('anfragen.json');
+  const urteile: Record<string, any> = lies('urteile.json');
+  const gelesen: Record<string, Gelesen> = Object.fromEntries((lies('gelesen.json') as Gelesen[]).map((g) => [g.kennung, g]));
+  const alt: Record<string, any> = fs.existsSync(datei('netzpruefung.json')) ? lies('netzpruefung.json') : {};
+  const liste = anfragen.filter((a) => a.nutzer && a.netz.length && a.netz.every((n: string) => NUR_DATUM.has(n))
+    && urteile[a.kennung]?.urteil?.kategorie === 'still' && !alt[a.kennung]);
+  const modell = arg('--modell') ?? 'claude-opus-5-5';
+  const ki = anthropicClient(env('ANTHROPIC_API_KEY'), modell, 2000);
+  let kosten = 0, i = 0;
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    while (i < liste.length) {
+      const a = liste[i++];
+      const g = gelesen[a.kennung];
+      const text = `${g.titel}\n${g.text}`;
+      const nutzer = `Betreff: ${g.titel}\nVon: ${g.von}\nNetz-Treffer: ${a.netz.join('; ')}\n### Text\n${text.slice(0, 9000)}`;
+      try {
+        const r = await ki([NETZ_SYSTEM], nutzer);
+        kosten += kosten1({ kennung: a.kennung, text: '', ein: r.tokensEin, aus: r.tokensAus, cacheLesen: r.cacheLesen ?? 0, cacheSchreiben: r.cacheSchreiben ?? 0 }, modell);
+        alt[a.kennung] = { antwort: r.text, beleg: netzPruefungGilt(r.text, text) };
+      } catch (x: any) { alt[a.kennung] = { fehler: String(x?.message ?? x).slice(0, 120), beleg: null }; }
+    }
+  }));
+  schreib('netzpruefung.json', alt);
+  fs.appendFileSync(datei('kosten.jsonl'), JSON.stringify({ zeit: new Date().toISOString(), schritt: 'netzpruefen', modell, n: liste.length, kostenUsd: Math.round(kosten * 100) / 100 }) + '\n');
+  console.log(JSON.stringify({ geprueft: liste.length, belegt: liste.filter((a) => alt[a.kennung]?.beleg).length, kostenUsd: Math.round(kosten * 100) / 100 }));
+}
+
 /* ── 4. Anwenden ──────────────────────────────────────────────────────────────────────────────────────────── */
 async function anwenden() {
   const probe = process.argv.includes('--probe');
@@ -324,6 +354,7 @@ async function anwenden() {
   const anfragen: any[] = lies('anfragen.json');
   const urteile: Record<string, any> = lies('urteile.json');
   const vorg = new Set((await query<{ id: string }>('SELECT id FROM sek_vorgaenge')).rows.map((r) => r.id));
+  const netzPruefung: Record<string, any> = fs.existsSync(datei('netzpruefung.json')) ? lies('netzpruefung.json') : {};
   const zeit = new Date().toISOString();
   const z: Record<string, number> = {};
   const add = (k: string) => { z[k] = (z[k] ?? 0) + 1; };
@@ -332,7 +363,7 @@ async function anwenden() {
     if (!a.nutzer) { add('gesundheit-lokal'); continue; }
     const roh = urteile[a.kennung]?.urteil as Urteil | null;
     if (!roh) { add('ohne-urteil'); continue; }
-    const { urteil, herabgestuft } = sicherheitsnetz(roh, { netz: a.netz, vorgangBekannt: (k) => vorg.has(k), lesefehler: a.lesefehler });
+    const { urteil, herabgestuft } = sicherheitsnetz(roh, { netz: a.netz, vorgangBekannt: (k) => vorg.has(k), lesefehler: a.lesefehler, netzGeprueft: netzPruefung[a.kennung]?.beleg ?? null });
     if (herabgestuft) add('herabgestuft');
     add(urteil.kategorie);
     zeilen.push({ kennung: a.kennung, titel: a.titel, von: a.von, typ: a.typ, quelle: a.quelle, datum: a.datum, netz: a.netz, ki: roh.kategorie, herabgestuft, ...urteil });
@@ -352,6 +383,7 @@ try {
   else if (schritt === 'messen') await messen();
   else if (schritt === 'bewerten') await bewerten();
   else if (schritt === 'abholen') { const r = await batchAbholen(fs.readFileSync(datei('batch-id.txt'), 'utf-8').trim()); console.log(r.length); }
+  else if (schritt === 'netzpruefen') await netzpruefen();
   else if (schritt === 'anwenden') await anwenden();
   else { console.error('Schritt: lesen | kontext | messen | bewerten | anwenden'); process.exitCode = 2; }
 } finally { await closePool(); }

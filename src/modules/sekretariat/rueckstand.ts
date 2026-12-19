@@ -113,8 +113,14 @@ export function leseUrteil(text: string): Urteil {
  * - erledigt ohne Beleg → unklar. Unlesbares Original: still nur ohne Netz-Treffer (Titel/Absender).
  * - offen ohne Dringlichkeit → 2; ein unbekannter Vorgang wird entfernt.
  */
-export function sicherheitsnetz(u: Urteil, o: { netz: string[]; vorgangBekannt: (k: string) => boolean; lesefehler: boolean }): { urteil: Urteil; herabgestuft: string | null } {
+export function sicherheitsnetz(u: Urteil, o: { netz: string[]; vorgangBekannt: (k: string) => boolean; lesefehler: boolean;
+  /** Belegte Netz-Prüfung (`netzPruefungGilt`): wörtlich zitierte Stelle, die nur ein Werbe-/Veranstaltungsdatum ist. */
+  netzGeprueft?: string | null }): { urteil: Urteil; herabgestuft: string | null } {
   const x: Urteil = { ...u };
+  /* Reine Datumsmuster mit belegter Prüfung: still erlaubt, mit der Stelle als Fundstelle (Betrag/Bank/Behörde/Vertrag nie). */
+  if (x.kategorie === 'still' && o.netz.length && o.netzGeprueft && o.netz.every((n) => NUR_DATUM.has(n))) {
+    return { urteil: { ...x, fundstelle: `Netz-Treffer geprüft: ${o.netzGeprueft}`.slice(0, 300), dringlichkeit: null, wasTun: null, neuerVorgang: null }, herabgestuft: null };
+  }
   if (x.vorgang && !o.vorgangBekannt(x.vorgang)) x.vorgang = null;
   const belegt = ['vorgang', 'zahlung', 'gesendet', 'termin'].includes(x.fundart) && !!x.fundstelle && (x.fundart !== 'vorgang' || !!x.vorgang);
   let herab: string | null = null;
@@ -126,6 +132,29 @@ export function sicherheitsnetz(u: Urteil, o: { netz: string[]; vorgangBekannt: 
   if (x.kategorie !== 'offen') { x.dringlichkeit = null; x.wasTun = x.kategorie === 'unklar' ? x.wasTun : null; x.neuerVorgang = x.kategorie === 'unklar' ? x.neuerVorgang : null; }
   void o.lesefehler;
   return { urteil: x, herabgestuft: null };
+}
+
+/** Netz-Gründe, die nur ein Datum erkennen (`element.ts` zweitesNetz) — einzig diese darf eine belegte Prüfung entkräften. */
+export const NUR_DATUM = new Set(['Frist/Datum mit Aufforderung', 'Relative Frist']);
+
+export const NETZ_SYSTEM = [
+  'Du prüfst für das Sekretariat von Jürgen Bickel einen Treffer des Sicherheitsnetzes. Das Netz hat in einem Eingang ein Datum oder eine Frist zusammen mit einer Aufforderung erkannt.',
+  'Finde die Stelle, die den Treffer am wahrscheinlichsten auslöst, und entscheide: Verlangt sie vom Owner bis zu einem Datum etwas, das er schuldet oder ohne das ihm ein Nachteil entsteht (Zahlung, Antwort, Widerspruch, Unterlagen, Kündigung, Termin, den er zugesagt hat)? Dann "pflicht".',
+  'Ist es nur ein Werbe-, Angebots-, Rabatt-, Gewinnspiel-, Webinar-, Veranstaltungs- oder Newsletterdatum, eine Lieferinfo ohne Handlung oder ein Datum in einem technischen/eigenen Dokument? Dann "werbedatum".',
+  'Kannst du es nicht sicher sagen: "unklar". Im Zweifel nie "werbedatum".',
+  'Antworte NUR mit JSON: {"art":"pflicht|werbedatum|unklar","zitat":"die auslösende Stelle WÖRTLICH aus dem Text, 5 bis 25 Wörter","begruendung":"ein Satz"}',
+].join('\n');
+
+/** Ist die Netz-Prüfung belegt? Nur „werbedatum“ mit einem Zitat, das wörtlich im gelesenen Text steht (rein). */
+export function netzPruefungGilt(antwort: string, text: string): string | null {
+  const roh = /\{[\s\S]*\}/.exec(antwort)?.[0];
+  let j: any = null;
+  try { j = roh ? JSON.parse(roh) : null; } catch { return null; }
+  const zitat = typeof j?.zitat === 'string' ? j.zitat.trim() : '';
+  if (j?.art !== 'werbedatum' || zitat.split(/\s+/).length < 3) return null;
+  const n = (t: string) => t.replace(/\s+/g, ' ').toLowerCase();
+  if (!n(text).includes(n(zitat))) return null;
+  return `„${zitat.slice(0, 160)}“ = Werbe-/Veranstaltungsdatum, keine Pflicht${j.begruendung ? ` (${String(j.begruendung).slice(0, 100)})` : ''}`;
 }
 
 const DRINGLICH: Record<number, string> = { 1: 'heute', 2: 'diese Woche', 3: 'später' };

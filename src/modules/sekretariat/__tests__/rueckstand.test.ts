@@ -1,6 +1,6 @@
 /* Rückstand-KI (Owner-Freigabe 19.12.2026 06:54): Einordnung, Sicherheitsnetz, Anzeige, Lernschleife. */
 import { describe, expect, test } from 'bun:test';
-import { leseUrteil, sicherheitsnetz, anzeigeGrund, bewertungZeile, betraegeIn, nutzerText, SYSTEM, type Urteil } from '../rueckstand.js';
+import { leseUrteil, sicherheitsnetz, netzPruefungGilt, anzeigeGrund, bewertungZeile, betraegeIn, nutzerText, SYSTEM, type Urteil } from '../rueckstand.js';
 
 const basis: Urteil = { kategorie: 'still', unterart: 'werbung', begruendung: 'Werbung', fundart: 'inhalt', fundstelle: 'Newsletter', vorgang: null, neuerVorgang: null, dringlichkeit: null, wasTun: null, frist: null };
 const bekannt = (k: string) => k === 'v-12345678';
@@ -71,5 +71,24 @@ describe('Anzeige und Lernschleife', () => {
     expect(SYSTEM).toContain('nie "still"');
     expect(nutzerText({ heute: '2026-12-19', e: { kennung: 'm-1', typ: 'mail', quelle: 'yahoo', datum: '2026-12-01', titel: 'T', von: 'a@b', text: 'x', anhaenge: [] }, bisher: 'b', netz: [], kandidaten: [], umsaetze: [], gesendet: [], kontakt: null, korrekturen: [] }))
       .toContain('### Bankumsätze');
+  });
+});
+
+describe('Netz-Prüfung (reine Datumsmuster)', () => {
+  const text = 'Black Week Deals: Gültig bis Mo, 30.11.2026 23:59 – jetzt sichern!';
+  test('Werbedatum mit wörtlichem Zitat gilt', () => {
+    expect(netzPruefungGilt('{"art":"werbedatum","zitat":"Gültig bis Mo, 30.11.2026 23:59","begruendung":"Rabattende"}', text)).toContain('Werbe-');
+  });
+  test('erfundenes Zitat, Pflicht oder unklar gilt nicht', () => {
+    expect(netzPruefungGilt('{"art":"werbedatum","zitat":"Zahlung bis 30.11.2026 fällig"}', text)).toBeNull();
+    expect(netzPruefungGilt('{"art":"pflicht","zitat":"Gültig bis Mo, 30.11.2026 23:59"}', text)).toBeNull();
+    expect(netzPruefungGilt('kaputt', text)).toBeNull();
+  });
+  test('belegte Prüfung erlaubt still nur bei reinen Datumsmustern', () => {
+    const o = { vorgangBekannt: bekannt, lesefehler: false, netzGeprueft: '„Gültig bis …“ = Werbe-/Veranstaltungsdatum' };
+    expect(sicherheitsnetz(basis, { ...o, netz: ['Frist/Datum mit Aufforderung'] }).urteil.kategorie).toBe('still');
+    expect(sicherheitsnetz(basis, { ...o, netz: ['Frist/Datum mit Aufforderung'] }).urteil.fundstelle).toStartWith('Netz-Treffer geprüft');
+    expect(sicherheitsnetz(basis, { ...o, netz: ['Frist/Datum mit Aufforderung', 'Betrag mit Rechnung/Mahnung'] }).urteil.kategorie).toBe('unklar');
+    expect(sicherheitsnetz(basis, { ...o, netz: ['Bank/Versicherung'] }).urteil.kategorie).toBe('unklar');
   });
 });
