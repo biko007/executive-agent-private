@@ -9,7 +9,8 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 - **Owner-Freigabe 19.12.2026 06:28:** „Freigegeben, bauen – Gesendete Antworten als Lernsignal (Kontakt und Art der Korrespondenz)“ (Anlass „Re: Greetings“).
 - `sekretariat/kontakt-lernen.ts`: KI-Einordnung je Empfänger gesendeter Mails aller Postfächer → Kontakt in `relevanz.json` (Art, Herkunft) und Hinweis in der Abruf-Lernschleife; Vorrang bestätigter Kontakte, Widerspruch sichtbar, Gesundheitssperre.
 - Stundenlauf nach `eigeneAntworten` (liefert jetzt `alle`), Rückschau `--kontakte-rueckschau --tage 90`.
-- **Tests:** `kontakt-lernen.test.ts` (8).
+- Nachbesserung nach der Rückschau: unsichere Einordnungen (vor allem privat/Familie) als „vermutlich …“-Kontakt ohne persönlich-Kennzeichen; eigene Gmail/Yahoo/GMX-Adressen nie Kontakt; `--alle`.
+- **Tests:** `kontakt-lernen.test.ts` (9).
 
 ## 19.12.2026 — Wiederaufnahme nach KI-Sperre, persönliche Post
 

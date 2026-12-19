@@ -861,6 +861,7 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
         if (!sperreAktiv && env('ANTHROPIC_API_KEY')) {
           try {
             await kontakteLernen({ zustand: SEK_ZUSTAND, relevanz: REGELN, mails: ea.alle, ki: anthropicClient(env('ANTHROPIC_API_KEY')), jetzt, log,
+              eigeneAdressen: imap.map((k) => k.postfach),
               eingang: async (a) => (await query<{ titel: string; datum: string }>(
                 `SELECT coalesce(daten->>'titel', '') AS titel, coalesce(daten->>'datum', '') AS datum FROM sek_elemente
                   WHERE lower(daten->>'von') = $1 ORDER BY daten->>'datum' DESC LIMIT 4`, [a])).rows });
@@ -1311,7 +1312,7 @@ function vorlaufNachPlan(jetzt: Date): string | null {
 
 /**
  * Rückschau Kontakt-Lernsignal (Owner-Freigabe 19.12.2026 06:28, Punkt 4): gesendete Mails aller Postfächer der letzten
- * `--tage` (Vorgabe 90) einmalig auswerten. `--probe` schreibt nichts. Ausgabe: JSON-Zusammenfassung auf stdout.
+ * `--tage` (Vorgabe 90) einmalig auswerten. `--probe` schreibt nichts, `--alle` übergeht den Merker. Ausgabe: JSON-Zusammenfassung auf stdout.
  */
 async function kontakteRueckschau(): Promise<number> {
   const tage = Number(argv.includes('--tage') ? argv[argv.indexOf('--tage') + 1] : 90) || 90;
@@ -1330,7 +1331,7 @@ async function kontakteRueckschau(): Promise<number> {
   const { query, closePool } = await import('../src/shared/db/index.js');
   try {
   const r = await kontakteLernen({ zustand: SEK_ZUSTAND, relevanz: REGELN, mails, ki: anthropicClient(env('ANTHROPIC_API_KEY')), log: warn,
-    schreiben: !probe, jetzt: new Date(),
+    schreiben: !probe, jetzt: new Date(), eigeneAdressen: imap.map((k) => k.postfach), alleNeu: argv.includes('--alle'),
     eingang: async (a) => (await query<{ titel: string; datum: string }>(
       `SELECT coalesce(daten->>'titel', '') AS titel, coalesce(daten->>'datum', '') AS datum FROM sek_elemente
         WHERE lower(daten->>'von') = $1 ORDER BY daten->>'datum' DESC LIMIT 4`, [a])).rows });

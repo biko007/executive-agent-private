@@ -33,7 +33,8 @@ const PERSOENLICH: KontaktArt[] = ['persoenlich', 'familie'];
 export interface GesendeteFuerLernen { postfach: string; mailId: string; betreff: string; an: string[]; zeit: string; text?: string }
 export interface Eingang { titel: string; datum: string }
 export interface Einordnung { adresse: string; name: string | null; art: KontaktArt; sicher: boolean; begruendung: string }
-export interface Kontakt { name: string; absender: string; persoenlich?: boolean; art?: KontaktArt; herkunft?: string; lernsignal?: boolean }
+/** `vermutlich`: unsichere KI-Einordnung — nur Kontext für die KI, ohne persönlich-Kennzeichen und ohne Lernhinweis. */
+export interface Kontakt { name: string; absender: string; persoenlich?: boolean; art?: KontaktArt; herkunft?: string; lernsignal?: boolean; vermutlich?: boolean }
 export interface Widerspruch { zeit: string; adresse: string; kontakt: string; bisher: string; lernsignal: string; begruendung: string }
 
 const adresseVon = (a: string) => String(/<([^>]+)>/.exec(a)?.[1] ?? a).trim().toLowerCase();
@@ -130,29 +131,37 @@ export function uebernehmen(pfad: string, einordnungen: Einordnung[], erstmals: 
   const kontakte: Kontakt[] = Array.isArray(roh.kontakte) ? roh.kontakte : [];
   const neu: Array<{ adresse: string; kontakt: Kontakt }> = [], ergaenzt: Array<{ adresse: string; kontakt: Kontakt }> = [], widerspruch: Widerspruch[] = [], unsicher: Einordnung[] = [];
   for (const e of einordnungen) {
-    /* „sonstiges“ sagt über die Post nichts aus und bleibt wie unsicher außen vor. */
-    if (!e.sicher || e.art === 'sonstiges') { unsicher.push(e); continue; }
+    /* „sonstiges“ sagt über die Post nichts aus und bleibt außen vor. Unsichere Einordnungen werden nur als
+       „vermutlich …“ vermerkt: Kontext für die KI, aber kein persönlich-Kennzeichen und kein Lernhinweis. */
+    if (e.art === 'sonstiges') { unsicher.push(e); continue; }
+    const vermutlich = !e.sicher;
+    if (vermutlich) unsicher.push(e);
     const herkunft = `aus gesendeter Antwort vom ${tag(erstmals.get(e.adresse) ?? zeit)}`;
-    const name = `${e.name ?? e.adresse} (${ART_TEXT[e.art]})`;
-    const persoenlich = PERSOENLICH.includes(e.art);
+    const name = `${e.name ?? e.adresse} (${vermutlich ? 'vermutlich ' : ''}${ART_TEXT[e.art]})`;
+    const persoenlich = !vermutlich && PERSOENLICH.includes(e.art);
     const da = kontaktFuer(e.adresse, kontakte);
     if (!da) {
-      const k: Kontakt = { name, absender: `^${regexText(e.adresse)}$`, ...(persoenlich ? { persoenlich: true } : {}), art: e.art, herkunft, lernsignal: true };
+      const k: Kontakt = { name, absender: `^${regexText(e.adresse)}$`, ...(persoenlich ? { persoenlich: true } : {}), art: e.art, herkunft, lernsignal: true,
+        ...(vermutlich ? { vermutlich: true } : {}) };
       kontakte.push(k);
       neu.push({ adresse: e.adresse, kontakt: k });
       continue;
     }
     if (da.lernsignal) {
-      /* Eigener früherer Lernstand: Art darf sich mit neuen Mails ändern (nie ein vom Owner gesetzter Kontakt). */
-      if (da.art !== e.art) {
+      /* Eigener früherer Lernstand: Art darf sich mit neuen Mails ändern, „vermutlich“ darf sicher werden — nie
+         umgekehrt (ein sicherer Lernstand wird von einer unsicheren Einordnung nicht verdrängt); nie ein Owner-Kontakt. */
+      if (vermutlich && !da.vermutlich) continue;
+      if (da.art !== e.art || !!da.vermutlich !== vermutlich) {
         Object.assign(da, { name, art: e.art, herkunft: `${da.herkunft ?? ''}; ergänzt ${tag(zeit)}`.replace(/^; /, '') });
         if (persoenlich) da.persoenlich = true; else delete da.persoenlich;
+        if (vermutlich) da.vermutlich = true; else delete da.vermutlich;
         ergaenzt.push({ adresse: e.adresse, kontakt: da });
       }
       continue;
     }
-    /* Bestehender (bestätigter) Kontakt: nur Widerspruch melden, wenn persönlich/nicht persönlich auseinandergeht. */
-    if (persoenlich !== (da.persoenlich === true)) {
+    /* Bestehender (bestätigter) Kontakt: nur Widerspruch melden, wenn eine sichere Einordnung persönlich/nicht persönlich
+       anders sieht. */
+    if (!vermutlich && persoenlich !== (da.persoenlich === true)) {
       widerspruch.push({ zeit, adresse: e.adresse, kontakt: da.name, bisher: da.persoenlich ? 'persönlich' : 'nicht persönlich',
         lernsignal: ART_TEXT[e.art], begruendung: e.begruendung });
     }
@@ -184,6 +193,8 @@ export function lernHinweis(k: Kontakt, adresse: string, zeit: string): Korrektu
 export async function kontakteLernen(d: {
   zustand: string; relevanz: string; mails: GesendeteFuerLernen[]; ki: KiClient; eingang: (adresse: string) => Promise<Eingang[]>;
   kontaktNamen?: string[]; jetzt?: Date; schreiben?: boolean; alleNeu?: boolean; log?: (m: string) => void;
+  /** Weitere eigene Adressen (Gmail, Yahoo, GMX-Konto der Eltern) — nie Kontakt. */
+  eigeneAdressen?: string[];
 }) {
   const zeit = (d.jetzt ?? new Date()).toISOString();
   const merkerDatei = path.join(d.zustand, 'kontakt-lernen-geprueft.json');
@@ -192,7 +203,7 @@ export async function kontakteLernen(d: {
   const schon = new Set(geprueft);
   const frisch = d.alleNeu ? d.mails : d.mails.filter((m) => !schon.has(m.mailId.toLowerCase()));
   const { regeln } = ladeRegeln(d.relevanz);
-  const eigenAdr = new Set(regeln.ownerAdressen.map((a) => a.toLowerCase()));
+  const eigenAdr = new Set([...regeln.ownerAdressen, ...(d.eigeneAdressen ?? [])].map((a) => a.toLowerCase()));
   const eigen = (a: string) => eigenAdr.has(a) || /@bikolino\.com$/i.test(a);
   const gruppen = empfaengerSammeln(frisch, eigen);
   /* Nur Adressen ohne bestätigten Kontakt anfragen; eigene Lernsignal-Kontakte nur, wenn neue Mails da sind (Art kann sich zeigen). */
@@ -213,7 +224,7 @@ export async function kontakteLernen(d: {
   k.gesundheit.unshift(...gesundheitLokal);
   const u = uebernehmen(d.relevanz, k.ergebnis, erstmals, zeit, { schreiben: d.schreiben });
   if (d.schreiben !== false) {
-    for (const x of [...u.neu, ...u.ergaenzt]) speichereKorrektur(d.zustand, lernHinweis(x.kontakt, x.adresse, zeit));
+    for (const x of [...u.neu, ...u.ergaenzt]) if (!x.kontakt.vermutlich) speichereKorrektur(d.zustand, lernHinweis(x.kontakt, x.adresse, zeit));
     if (u.widerspruch.length) fs.appendFileSync(path.join(d.zustand, 'kontakt-widersprueche.jsonl'), u.widerspruch.map((w) => JSON.stringify(w)).join('\n') + '\n');
     /* Merker nur für Mails, deren Empfänger beantwortet wurden (bei Sperre/Fehler kommen sie wieder). */
     if (!k.fehler.length) {

@@ -56,10 +56,12 @@ describe('rein', () => {
       { adresse: 'doris@firma.example', name: 'Doris', art: 'geschaeftlich', sicher: true, begruendung: 'passt' },
       { adresse: 'neu@x.example', name: null, art: 'dienstleister', sicher: false, begruendung: 'unklar' },
     ], new Map(), '2026-12-19T07:00:00Z');
-    expect(u.neu).toEqual([]);
+    expect(u.neu.map((x) => x.kontakt)).toEqual([{ name: 'neu@x.example (vermutlich Dienstleister)', absender: '^neu@x\\.example$', art: 'dienstleister',
+      herkunft: 'aus gesendeter Antwort vom 19.12.2026', lernsignal: true, vermutlich: true }]);
     expect(u.unsicher.length).toBe(1);
     expect(u.widerspruch).toMatchObject([{ adresse: 'klaus@web.example', bisher: 'persönlich', lernsignal: 'geschäftlich' }]);
-    expect(kontakte().length).toBe(2);
+    expect(kontakte().slice(0, 2)).toEqual([{ name: 'Doris (Buchhaltung)', absender: '^doris@firma\\.example$' },
+      { name: 'Klaus (persönlich)', absender: '^klaus@web\\.example$', persoenlich: true }]);
   });
 });
 
@@ -117,5 +119,21 @@ describe('kontakteLernen', () => {
       mails: [mail(['c@x.example'], 'Geburtstagsgrüße', '2026-12-19T06:00:00Z')], jetzt: new Date('2026-12-19T07:00:00Z') });
     expect(r.ergaenzt.length).toBe(1);
     expect(kontaktFuer('c@x.example', kontakte())).toMatchObject({ art: 'persoenlich', persoenlich: true });
+  });
+
+  test('unsicher persönlich: nur „vermutlich“, kein persönlich-Kennzeichen, kein Lernhinweis; später sicher → aufgewertet; eigene Adresse nie', async () => {
+    const r = await kontakteLernen({ zustand, relevanz, ki: attrappe({ 'freundin@web.example': { art: 'familie', sicher: false, name: 'Ines' } }).ki,
+      eingang: async () => [], mails: [mail(['freundin@web.example', 'ich@gmail.example'], 'Weihnachten')], eigeneAdressen: ['ich@gmail.example'],
+      jetzt: new Date('2026-12-19T07:00:00Z') });
+    expect(r.neu.map((x) => x.adresse)).toEqual(['freundin@web.example']);
+    expect(kontaktFuer('freundin@web.example', kontakte())).toMatchObject({ name: 'Ines (vermutlich Familie)', vermutlich: true });
+    expect(kontaktFuer('freundin@web.example', kontakte())!.persoenlich).toBeUndefined();
+    expect(ladeKorrekturen(zustand).length).toBe(0);
+    const s2 = await kontakteLernen({ zustand, relevanz, ki: attrappe({ 'freundin@web.example': { art: 'familie', name: 'Ines' } }).ki,
+      eingang: async () => [], mails: [mail(['freundin@web.example'], 'Frohes Fest, Deine Ines', '2026-12-19T06:30:00Z')], jetzt: new Date('2026-12-19T07:00:00Z') });
+    expect(s2.ergaenzt.length).toBe(1);
+    expect(kontaktFuer('freundin@web.example', kontakte())).toMatchObject({ name: 'Ines (Familie)', persoenlich: true });
+    expect(kontaktFuer('freundin@web.example', kontakte())!.vermutlich).toBeUndefined();
+    expect(ladeKorrekturen(zustand).length).toBe(1);
   });
 });
