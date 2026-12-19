@@ -101,8 +101,12 @@ export async function nichtZugeordnet(zustand: string, o: { jetzt?: Date; tage?:
   /* Gesendete Owner-Mails ohne Vorgang (gesendet.ts führt die Liste; inzwischen zugeordnete fallen heraus). */
   const eigene = ladeOffeneEigene(zustand).filter((m) => m.zeit >= seit && jetzt.getTime() - Date.parse(m.zeit) >= 3_600_000);
   if (eigene.length) {
-    const { rows: zu } = await query<{ id: string }>(`SELECT id FROM sek_elemente WHERE id = ANY($1::text[]) AND coalesce(vorgang, daten->>'vorgang', '') <> ''`, [eigene.map((m) => m.element)]);
-    const hat = new Set(zu.map((r) => r.id));
+    /* Zugeordnet oder vom Owner entschieden (unwichtig, persönlich, später bis Datum; Knöpfe seit 19.12.2026) → nicht mehr in der Liste. */
+    const { rows: zu } = await query<{ id: string; zugeordnet: boolean; oe: OwnerEntscheidung | null }>(
+      `SELECT id, coalesce(vorgang, daten->>'vorgang', '') <> '' AS zugeordnet, daten->'ownerEntscheidung' AS oe FROM sek_elemente WHERE id = ANY($1::text[])`,
+      [eigene.map((m) => m.element)]);
+    const heute = jetzt.toISOString().slice(0, 10);
+    const hat = new Set(zu.filter((r) => r.zugeordnet || entscheidungAktiv(r.oe, heute)).map((r) => r.id));
     /* Persönliche Korrespondenz (Owner 19.12.2026, „Greetings“ an Elvis): Antworten nur an Freunde/Familie sind kein Vorgang. */
     const persoenlich = persoenlicheMuster(zustand);
     for (const m of eigene) if (!hat.has(m.element) && !nurPersoenlich(m.an, persoenlich)) liste.push({ art: 'gesendet', element: m.element, zeit: m.zeit, titel: m.betreff, wo: `${m.postfach} an ${m.an.join(', ')}`, grund: 'gesendete Mail ohne erkennbaren Vorgang (kein Verlauf, kein Entwurf, keine Nummer)' });

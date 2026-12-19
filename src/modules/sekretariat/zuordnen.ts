@@ -35,6 +35,8 @@ import { vergibKurz } from './kurz.js';
 import { VORSCHLAEGE, VORSCHLAG_TEXT, type Vorschlag } from './schema.js';
 import { vorgangKennung, type ElementStand, type Vorgang } from './lauf.js';
 import { originalAnsicht } from './original.js';
+import { ladeOffeneEigene } from './gesendet.js';
+import { ladeRegeln } from '../mail-register/relevanz.js';
 
 export class ZuordnenFehler extends Error { constructor(public status: number, public code: string, msg: string) { super(msg); } }
 
@@ -45,7 +47,10 @@ export type Entscheidung =
   | { art: 'vorgang'; vorgang: string; wecken?: boolean }
   | { art: 'neu'; titel: string; objekt?: string | null; naechsterSchritt: string; vorschlag?: Vorschlag }
   | { art: 'unwichtig'; grund: string; text?: string }
-  | { art: 'spaeter'; bis: string };
+  | { art: 'spaeter'; bis: string }
+  /* Persönlich (Owner 19.12.2026 06:27, „Greetings“): Freund/Familie, kein Handlungsbedarf; still ablegen, Lernschleife:
+     Absender (eingehend) bzw. Empfänger (gesendet) werden persönlicher Kontakt in relevanz.json. */
+  | { art: 'persoenlich'; text?: string };
 
 /** Am Element vermerkt; die Liste blendet „unwichtig“ aus und „später“ bis zum Datum. */
 export interface OwnerEntscheidung {
@@ -61,7 +66,7 @@ export interface OwnerEntscheidung {
 export function entscheidungAktiv(oe: OwnerEntscheidung | null | undefined, heute: string): boolean {
   if (!oe) return false;
   if (oe.art === 'spaeter') return !!oe.bis && oe.bis > heute;
-  return oe.art === 'unwichtig';
+  return oe.art === 'unwichtig' || oe.art === 'persoenlich';
 }
 
 /** Kandidatenwert, unter dem ein Treffer als schwach gilt (Probe 17.12.2026: Zufallstreffer liegen bei 0,29–0,32). */
@@ -94,6 +99,10 @@ export function pruefeEingabe(roh: any, heute: string): Entscheidung {
     if (!grund && text.length < 3) throw new ZuordnenFehler(400, 'GRUND_FEHLT', '„Unwichtig“ braucht einen kurzen Grund');
     return { art, grund: grund || 'sonstiges', ...(text ? { text } : {}) };
   }
+  if (art === 'persoenlich') {
+    const text = String(roh.text ?? '').trim().slice(0, 300);
+    return { art, ...(text ? { text } : {}) };
+  }
   if (art === 'spaeter') {
     const bis = String(roh.bis ?? '');
     if (!DATUM.test(bis) || Number.isNaN(Date.parse(bis))) throw new ZuordnenFehler(400, 'DATUM_FEHLT', 'Datum JJJJ-MM-TT fehlt');
@@ -122,10 +131,25 @@ export function neuVorschlag(e: ElementStand): { titel: string; objekt: string |
   return { titel: e.titel.slice(0, 120), objekt: null, naechsterSchritt: 'Post sichten und nächsten Schritt festlegen.', vorschlag: 'f', ausKi: false };
 }
 
-async function ladeElement(kennung: string): Promise<ElementStand> {
+async function ladeElement(kennung: string, zustand?: string): Promise<ElementStand> {
   const { rows } = await query<{ daten: ElementStand; vorgang: string | null }>(`SELECT daten, vorgang FROM sek_elemente WHERE id = $1`, [kennung]);
-  if (!rows[0]) throw new ZuordnenFehler(404, 'ELEMENT_UNBEKANNT', 'Element unbekannt');
-  return rows[0].daten;
+  const eigen = !rows[0] && zustand ? eigeneMailElement(zustand, kennung, new Date().toISOString()) : null;
+  if (!rows[0] && !eigen) throw new ZuordnenFehler(404, 'ELEMENT_UNBEKANNT', 'Element unbekannt');
+  return rows[0]?.daten ?? eigen!;
+}
+
+/**
+ * Gesendete Owner-Mail ohne Vorgang (Owner 19.12.2026: auch dort Knöpfe). Hat sie noch kein Element in der Akte, entsteht es
+ * aus der Gesendet-Liste (gesendet.ts) — gleiche Felder wie bei der Zuordnung über den Mailverlauf, dazu die Empfänger.
+ */
+export function eigeneMailElement(zustand: string, kennung: string, zeit: string): ElementStand | null {
+  const m = ladeOffeneEigene(zustand).find((x) => x.element === kennung);
+  if (!m) return null;
+  return {
+    kennung, typ: 'mail', quelle: /yahoo/i.test(m.postfach) ? 'yahoo' : 'm365', datum: m.zeit, titel: m.betreff, von: m.postfach,
+    messageId: m.mailId, threadIds: [], status: 'abgelegt', kette: { abgelegt: zeit }, netz: [], richtung: 'gesendet',
+    begruendung: `Eigene Mail aus ${m.postfach} an ${m.an.join(', ') || '—'} — ohne erkennbaren Vorgang`, beleg: m.mailId, an: m.an,
+  } as ElementStand;
 }
 
 /**
@@ -133,7 +157,7 @@ async function ladeElement(kennung: string): Promise<ElementStand> {
  * KI-Vorschlag des Elements und die Vorbelegung für „Neuer Vorgang“. Nur lesend.
  */
 export async function zuordnungsVorschlag(kennung: string, o: { zustand: string; vektor?: Vektorisierer | null; zeitMs?: number }) {
-  const e = await ladeElement(kennung);
+  const e = await ladeElement(kennung, o.zustand);
   const familie = istFamilie(e);
   const [vr, er] = await Promise.all([
     query<{ daten: Vorgang }>(`SELECT daten FROM sek_vorgaenge`),
@@ -230,7 +254,11 @@ export function korrekturAus(e: ElementStand, ent: Entscheidung, ziel: { kennung
   const post = `Post „${e.titel.slice(0, 100)}“ von ${e.von || 'unbekannt'}`;
   let fehler: boolean;
   let befund: string;
-  if (ent.art === 'unwichtig') {
+  if (ent.art === 'persoenlich') {
+    /* Fehlerbild auch ohne KI-Urteil, wenn die Post als Prüfposition/„nicht bewertbar“ vor dem Owner lag. */
+    fehler = !!b?.relevant || (e as any).ownerVorher?.status === 'netz';
+    befund = `${post} ist persönlich (Freund/Familie) – kein Handlungsbedarf, still ablegen${ent.text ? `: ${ent.text}` : ''}${b ? ` — KI hatte ${b.relevant ? 'relevant' : 'unwichtig'}` : ''}.`;
+  } else if (ent.art === 'unwichtig') {
     fehler = !!b?.relevant;
     befund = `${post} ist für den Owner unwichtig (${ent.grund}${ent.text ? `: ${ent.text}` : ''})${b ? ` — KI hatte ${b.relevant ? 'relevant' : 'unwichtig'}` : ''}.`;
   } else {
@@ -240,7 +268,7 @@ export function korrekturAus(e: ElementStand, ent: Entscheidung, ziel: { kennung
       + `${ziel!.objekt ? ` (Objekt ${ziel!.objekt})` : ''}${b ? ` — KI hatte ${!b.relevant ? 'unwichtig' : kiZiel ? `Vorgang ${kiZiel}` : 'neuen Vorgang'}` : ''}.`;
   }
   return { zeit, quelle: 'dashboard nicht-zugeordnet', art: fehler ? 'fehler' : 'bestaetigt', bezug: [e.kennung, ...(ziel ? [ziel.kennung] : [])], befund,
-    element: e.kennung, entscheidung: ent.art === 'unwichtig' ? 'unwichtig' : ent.art === 'neu' ? 'neu' : 'vorgang',
+    element: e.kennung, entscheidung: ent.art === 'unwichtig' || ent.art === 'persoenlich' ? 'unwichtig' : ent.art === 'neu' ? 'neu' : 'vorgang',
     ...(ziel ? { sollVorgang: ziel.kennung, sollObjekt: ziel.objekt ?? null } : {}) };
 }
 
@@ -257,9 +285,12 @@ export async function elementEntscheiden(zustand: string, kennung: string, roh: 
   try {
     await c.query('BEGIN');
     const { rows: er } = await c.query(`SELECT daten, vorgang FROM sek_elemente WHERE id = $1 FOR UPDATE`, [kennung]);
-    if (!er[0]) throw new ZuordnenFehler(404, 'ELEMENT_UNBEKANNT', 'Element unbekannt');
-    e = er[0].daten as ElementStand;
-    if (er[0].vorgang || e.vorgang) throw new ZuordnenFehler(409, 'SCHON_ZUGEORDNET', `Das Element gehört schon zu ${er[0].vorgang ?? e.vorgang}`);
+    const eigen = eigeneMailElement(zustand, kennung, zeit);
+    if (!er[0] && !eigen) throw new ZuordnenFehler(404, 'ELEMENT_UNBEKANNT', 'Element unbekannt');
+    e = er[0] ? er[0].daten as ElementStand : eigen!;
+    /* Vorhandenes gesendetes Element (Vorfilter „eigene Mail“) bekommt die Empfänger aus der Gesendet-Liste. */
+    if (eigen && !(e as any).an) (e as any).an = (eigen as any).an;
+    if (er[0]?.vorgang || e.vorgang) throw new ZuordnenFehler(409, 'SCHON_ZUGEORDNET', `Das Element gehört schon zu ${er[0]?.vorgang ?? e.vorgang}`);
     const oe: OwnerEntscheidung = { art: ent.art, zeit, von: actor };
     const vorherElement = { status: e.status, begruendung: e.begruendung };
 
@@ -320,6 +351,10 @@ export async function elementEntscheiden(zustand: string, kennung: string, roh: 
       /* Still abgelegt, auffindbar: Element bleibt mit Bewertung, Netz-Treffern und Grund in der Akte. */
       Object.assign(e, { status: 'abgelegt', wartend: undefined, begruendung: `Owner: unwichtig – ${oe.grund}` });
       e.kette = { ...e.kette, abgelegt: zeit };
+    } else if (ent.art === 'persoenlich') {
+      oe.grund = `persönlich – kein Handlungsbedarf${ent.text ? `: ${ent.text}` : ''}`;
+      Object.assign(e, { status: 'abgelegt', wartend: undefined, begruendung: `Owner: ${oe.grund}` });
+      e.kette = { ...e.kette, abgelegt: zeit };
     } else {
       oe.bis = ent.bis;
     }
@@ -344,8 +379,14 @@ export async function elementEntscheiden(zustand: string, kennung: string, roh: 
     const k = korrekturAus(e, ent, ziel ? { kennung: ziel.kennung, titel: ziel.titel, objekt: ziel.objekt ?? null } : null, zeit);
     if (k) speichereKorrektur(zustand, k);
   } catch (err: any) { console.error(`[sekretariat] Lernschleife ${kennung}: ${String(err?.message ?? err).slice(0, 120)}`); }
+  /* Lernschleife „persönlich“: Absender bzw. Empfänger als persönlicher Kontakt (relevanz.json neben dem Zustand). */
+  let kontakt: string[] = [];
+  if (ent.art === 'persoenlich') {
+    try { kontakt = persoenlicheKontakteMerken(relevanzPfad(zustand), persoenlicheAdressen(e), (e as any).vonName ?? null); }
+    catch (err: any) { console.error(`[sekretariat] Kontakt persönlich ${kennung}: ${String(err?.message ?? err).slice(0, 120)}`); }
+  }
   await schreibeAbbild(zustand);
-  return { ok: true, art: ent.art, element: kennung, ...(ziel ? { vorgang: ziel.kennung, kurz: ziel.kurz ?? null, status: ziel.status } : {}), ...(hinweis ? { hinweis } : {}) };
+  return { ok: true, art: ent.art, element: kennung, ...(kontakt.length ? { kontakt } : {}), ...(ziel ? { vorgang: ziel.kennung, kurz: ziel.kurz ?? null, status: ziel.status } : {}), ...(hinweis ? { hinweis } : {}) };
 }
 
 /** „Unwichtig“ oder „später“ zurücknehmen: der Eintrag steht wieder in der Liste. Zuordnungen nimmt der Vorgang zurück, nicht dies. */
@@ -358,9 +399,9 @@ export async function entscheidungZuruecknehmen(zustand: string, kennung: string
     if (!rows[0]) throw new ZuordnenFehler(404, 'ELEMENT_UNBEKANNT', 'Element unbekannt');
     e = rows[0].daten as ElementStand;
     const oe = (e as any).ownerEntscheidung as OwnerEntscheidung | undefined;
-    if (!oe || !['unwichtig', 'spaeter'].includes(oe.art)) throw new ZuordnenFehler(409, 'NICHTS_ZURUECKZUNEHMEN', 'Keine Entscheidung „unwichtig“ oder „später“ am Element');
+    if (!oe || !['unwichtig', 'spaeter', 'persoenlich'].includes(oe.art)) throw new ZuordnenFehler(409, 'NICHTS_ZURUECKZUNEHMEN', 'Keine Entscheidung „unwichtig“ oder „später“ am Element');
     const vorher = (e as any).ownerVorher as { status: ElementStand['status']; begruendung: string } | undefined;
-    if (oe.art === 'unwichtig' && vorher) Object.assign(e, { status: vorher.status, begruendung: vorher.begruendung });
+    if ((oe.art === 'unwichtig' || oe.art === 'persoenlich') && vorher) Object.assign(e, { status: vorher.status, begruendung: vorher.begruendung });
     (e as any).ownerFrueher = [...((e as any).ownerFrueher ?? []), { ...oe, zurueck: jetzt.toISOString(), durch: actor }].slice(-10);
     delete (e as any).ownerEntscheidung;
     delete (e as any).ownerVorher;
@@ -381,7 +422,47 @@ export async function entschiedeneListe(tage = 30, jetzt = new Date()) {
   const seit = new Date(jetzt.getTime() - tage * 86_400_000).toISOString();
   const { rows } = await query<{ id: string; titel: string; von: string; datum: string; oe: OwnerEntscheidung; typ: string }>(
     `SELECT id, daten->>'titel' AS titel, daten->>'von' AS von, daten->>'datum' AS datum, daten->>'typ' AS typ, daten->'ownerEntscheidung' AS oe
-       FROM sek_elemente WHERE daten->'ownerEntscheidung'->>'art' IN ('unwichtig','spaeter') AND daten->'ownerEntscheidung'->>'zeit' >= $1
+       FROM sek_elemente WHERE daten->'ownerEntscheidung'->>'art' IN ('unwichtig','spaeter','persoenlich') AND daten->'ownerEntscheidung'->>'zeit' >= $1
       ORDER BY daten->'ownerEntscheidung'->>'zeit' DESC LIMIT 200`, [seit]);
   return { eintraege: rows.map((r) => ({ element: r.id, typ: r.typ, titel: r.titel, wo: r.von, zeit: r.datum, art: r.oe.art, grund: r.oe.grund ?? null, bis: r.oe.bis ?? null, entschieden: r.oe.zeit })) };
+}
+
+// ── Persönliche Kontakte (Owner 19.12.2026 06:27, Knopf „Persönlich“) ─────────────────────────────
+
+/** relevanz.json liegt neben dem Sekretariat-Zustand (artifacts/personal/mail-register). */
+export const relevanzPfad = (zustand: string) => path.join(zustand, '..', 'mail-register', 'relevanz.json');
+
+/** Wer ist die persönliche Gegenseite? Gesendet: die Empfänger; eingehend: der Absender. */
+export function persoenlicheAdressen(e: Pick<ElementStand, 'von'> & { richtung?: string; an?: string[] }): string[] {
+  /* Gesendet (auch ein älteres Element ohne `richtung`, dem die Gesendet-Liste die Empfänger gab): die Empfänger. */
+  const roh = e.richtung === 'gesendet' || e.an?.length ? (e.an ?? []) : [e.von ?? ''];
+  return [...new Set(roh.map((a) => String(/<([^>]+)>/.exec(a)?.[1] ?? a).trim().toLowerCase()).filter((a) => /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(a)))];
+}
+
+const regexText = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Adressen als persönliche Kontakte in relevanz.json eintragen (still, ohne Überschreiben): nie eigene Adressen, nie eine
+ * Adresse, die schon ein Kontaktmuster trifft (ein Geschäftskontakt bleibt Geschäftskontakt). Liefert die neu eingetragenen.
+ */
+export function persoenlicheKontakteMerken(pfad: string, adressen: string[], name: string | null): string[] {
+  if (!adressen.length) return [];
+  const roh = fs.existsSync(pfad) ? JSON.parse(fs.readFileSync(pfad, 'utf-8')) : { version: 1, kontakte: [] };
+  const { regeln } = ladeRegeln(pfad);
+  const eigen = new Set(regeln.ownerAdressen.map((a) => a.toLowerCase()));
+  const kontakte: Array<{ name: string; absender: string; persoenlich?: boolean }> = Array.isArray(roh.kontakte) ? roh.kontakte : [];
+  const trifft = (a: string) => kontakte.some((k) => { try { return new RegExp(k.absender, 'i').test(a); } catch { return false; } });
+  const neu: string[] = [];
+  for (const a of adressen) {
+    if (eigen.has(a) || /@bikolino\.com$/i.test(a) || trifft(a)) continue;
+    kontakte.push({ name: `${name && adressen.length === 1 ? name : a.split('@')[0]} (persönlich)`, absender: `^${regexText(a)}$`, persoenlich: true });
+    neu.push(a);
+  }
+  if (!neu.length) return [];
+  roh.kontakte = kontakte;
+  fs.mkdirSync(path.dirname(pfad), { recursive: true });
+  const tmp = `${pfad}.tmp-${process.pid}`;
+  fs.writeFileSync(tmp, JSON.stringify(roh, null, 2));
+  fs.renameSync(tmp, pfad);
+  return neu;
 }

@@ -9,7 +9,8 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 - **Anlass:** Owner 19.12.2026 06:25 (Screenshot „Nicht zugeordnet“): alle Eingänge vom 18.12. „KI 3× nicht bewertbar“, darunter ein Gruß eines Freundes und die eigene Antwort.
 - **Ursache:** Anthropic-Monatslimit 18.12. 00:07–06:07 UTC, vor dem Guthaben-Alarm (live 07:27 UTC); 17 Eingänge nach drei Fehlversuchen auf `netz`, Inhalt verworfen, kein Nachholen.
 - **Core:** `sekretariat/wiederaufnahme.ts` (`sperrFolge`, `sperrFolgenHolen`), `lauf.ts` nimmt Sperrfolgen wieder auf (Versuche 0, `kette.wiederaufnahme`), `neuheiten-stunde.ts` holt die Originale nur lesend (max. 40 je Lauf, nicht bei aktiver Sperre). `relevanz.ts` Kontakte mit `persoenlich`, `nicht-zugeordnet.ts` blendet Antworten nur an persönliche Kontakte aus.
-- **Tests:** `wiederaufnahme.test.ts` (7).
+- **Nachtrag (Owner 06:27, „bei dem oberen greetingseintrag kann man nicht mal eine rückmeldung geben“; Freigabe 17.12.2026 23:27):** Knöpfe auch an gesendeten Mails (Element entsteht bei Bedarf aus der Gesendet-Liste), neuer Knopf „Persönlich“ (still ablegen, Lernschleife, privater Kontakt in relevanz.json), zurücknehmbar.
+- **Tests:** `wiederaufnahme.test.ts` (7), `zuordnen-persoenlich-db.test.ts` (7), Dashboard `sekretariat-nz-persoenlich.test.mjs` (3), `sekretariat-nz-knoepfe.test.mjs` angepasst.
 
 ---
 
