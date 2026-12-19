@@ -377,7 +377,9 @@ export function vermerkeEntwurf(zustand: string, e: RegistrierterEntwurf): void 
 }
 const berlin = (iso: string) => new Date(iso).toLocaleString('de-DE', { timeZone: 'Europe/Berlin', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 
-export async function eigeneAntworten(d: EigeneAntwortenDeps): Promise<{ geprueft: number; zugeordnet: Zuordnung[] }> {
+export async function eigeneAntworten(d: EigeneAntwortenDeps): Promise<{ geprueft: number; zugeordnet: Zuordnung[];
+  /** Alle gelesenen gesendeten Mails (auch schon geprüfte) — Lernsignal Kontakte (kontakt-lernen.ts, 19.12.2026). */
+  alle: Array<{ postfach: string; mailId: string; betreff: string; an: string[]; zeit: string; text?: string }> }> {
   const jetzt = d.jetzt ?? new Date();
   const zeit = jetzt.toISOString();
   const seit = new Date(jetzt.getTime() - (d.tage ?? 30) * 86_400_000).toISOString();
@@ -387,8 +389,10 @@ export async function eigeneAntworten(d: EigeneAntwortenDeps): Promise<{ gepruef
   const schon = new Set(geprueft);
   const s = await ladeStand(d.zustand);
   const neu: EigeneMail[] = [];
+  const alle: Array<{ postfach: string; mailId: string; betreff: string; an: string[]; zeit: string; text?: string }> = [];
   for (const p of d.postfaecher) {
     for (const m of await d.holeGesendet(p, seit)) {
+      alle.push({ postfach: m.postfach, mailId: m.mailId, betreff: m.betreff, an: m.an, zeit: m.zeit, ...(m.text ? { text: m.text } : {}) });
       const k = kurzId(m.mailId);
       const da = s.elemente[k] as ElementStand | undefined;
       if (schon.has(k) || da?.vorgang || da?.richtung) continue;
@@ -458,5 +462,5 @@ export async function eigeneAntworten(d: EigeneAntwortenDeps): Promise<{ gepruef
   }
   fs.writeFileSync(merkerDatei, JSON.stringify(geprueft.slice(-GEPRUEFT_MAX)));
   for (const z of zugeordnet) d.log?.(`[sekretariat] eigene Mail ${z.element} → ${z.vorgang}${z.wartet ? ' (wartet auf Gegenseite)' : ''}`);
-  return { geprueft: neu.length, zugeordnet };
+  return { geprueft: neu.length, zugeordnet, alle };
 }

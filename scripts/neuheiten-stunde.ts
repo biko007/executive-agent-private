@@ -58,6 +58,7 @@ import {
 } from '../src/modules/sekretariat/index.js';
 import { fristAbgleich, type GesendeteMail } from '../src/modules/sekretariat/fristabgleich.js';
 import { eigeneAntworten } from '../src/modules/sekretariat/gesendet.js';
+import { kontakteLernen } from '../src/modules/sekretariat/kontakt-lernen.js';
 import { nichtZugeordnet, nichtZugeordnetZeile } from '../src/modules/sekretariat/nicht-zugeordnet.js';
 import { zahlungsabgleich, buchungenNachziehen } from '../src/modules/sekretariat/zahlungsabgleich.js';
 import { schlussAbgleich } from '../src/modules/sekretariat/schlussregel.js';
@@ -855,6 +856,16 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
             `SELECT DISTINCT e.vorgang, e.daten->>'betreff' AS betreff FROM sek_ereignisse e JOIN sek_schritte s ON s.id = e.schritt
               WHERE e.art = 'ergebnis' AND s.status = 'pruefen' AND coalesce(e.daten->>'betreff', '') <> ''`)).rows });
         log(`sekretariat-gesendet: ${ea.geprueft} neue eigene Mail(s) geprüft, ${ea.zugeordnet.length} zugeordnet`);
+        /* Gesendete Antworten als Lernsignal (Owner-Freigabe 19.12.2026 06:28): Empfänger + Art der Korrespondenz → Kontakte
+           und Abruf-Lernschleife. Nur neue Mails (Merker), nicht bei KI-Sperre; ein Fehler hält den Lauf nicht auf. */
+        if (!sperreAktiv && env('ANTHROPIC_API_KEY')) {
+          try {
+            await kontakteLernen({ zustand: SEK_ZUSTAND, relevanz: REGELN, mails: ea.alle, ki: anthropicClient(env('ANTHROPIC_API_KEY')), jetzt, log,
+              eingang: async (a) => (await query<{ titel: string; datum: string }>(
+                `SELECT coalesce(daten->>'titel', '') AS titel, coalesce(daten->>'datum', '') AS datum FROM sek_elemente
+                  WHERE lower(daten->>'von') = $1 ORDER BY daten->>'datum' DESC LIMIT 4`, [a])).rows });
+          } catch (e: any) { warn(`neuheiten: Kontakt-Lernsignal: ${String(e?.message ?? e).slice(0, 200)}`); }
+        }
       } catch (e: any) { warn(`neuheiten: eigene Antworten nicht zuordenbar: ${String(e?.message ?? e).slice(0, 200)}`); }
     }
 
@@ -1298,7 +1309,38 @@ function vorlaufNachPlan(jetzt: Date): string | null {
   return ladeJsonSicher<{ schluessel?: string }>(VORBRIEFING_ERLEDIGT).schluessel === schluessel ? null : schluessel;
 }
 
+/**
+ * Rückschau Kontakt-Lernsignal (Owner-Freigabe 19.12.2026 06:28, Punkt 4): gesendete Mails aller Postfächer der letzten
+ * `--tage` (Vorgabe 90) einmalig auswerten. `--probe` schreibt nichts. Ausgabe: JSON-Zusammenfassung auf stdout.
+ */
+async function kontakteRueckschau(): Promise<number> {
+  const tage = Number(argv.includes('--tage') ? argv[argv.indexOf('--tage') + 1] : 90) || 90;
+  const seit = new Date(Date.now() - tage * 86_400_000).toISOString();
+  const imap = imapKonten();
+  const mails: Array<{ postfach: string; mailId: string; betreff: string; an: string[]; zeit: string; text?: string }> = [];
+  const quellen: Record<string, number | string> = {};
+  for (const p of [OWNER, DATA, POSTFACH.rechnung, hansDampfPostfach(), ...imap.map((k) => k.postfach)].filter((x): x is string => !!x)) {
+    const k = imap.find((x) => x.postfach === p);
+    try {
+      const l = k ? await imapGesendetEigene(k, seit) : await gesendetMitGespraech(p, seit);
+      quellen[p] = l.length;
+      mails.push(...l.map((m: any) => ({ postfach: m.postfach, mailId: m.mailId, betreff: m.betreff, an: m.an, zeit: m.zeit, ...(m.text ? { text: m.text } : {}) })));
+    } catch (e: any) { quellen[p] = `nicht lesbar: ${String(e?.message ?? e).slice(0, 100)}`; }
+  }
+  const { query, closePool } = await import('../src/shared/db/index.js');
+  try {
+  const r = await kontakteLernen({ zustand: SEK_ZUSTAND, relevanz: REGELN, mails, ki: anthropicClient(env('ANTHROPIC_API_KEY')), log: warn,
+    schreiben: !probe, jetzt: new Date(),
+    eingang: async (a) => (await query<{ titel: string; datum: string }>(
+      `SELECT coalesce(daten->>'titel', '') AS titel, coalesce(daten->>'datum', '') AS datum FROM sek_elemente
+        WHERE lower(daten->>'von') = $1 ORDER BY daten->>'datum' DESC LIMIT 4`, [a])).rows });
+  log(JSON.stringify({ tage, quellen, ...r, kostenUsd: kostenUsd(r.tokensEin, r.tokensAus) }, null, 1));
+  return r.fehler.length ? 1 : 0;
+  } finally { await closePool?.(); }
+}
+
 async function main(): Promise<number> {
+  if (argv.includes('--kontakte-rueckschau')) return await kontakteRueckschau();
   let vorlaufSchluessel: string | null = null;
   if (vorbriefing && nachPlan) {
     vorlaufSchluessel = vorlaufNachPlan(new Date());

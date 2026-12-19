@@ -4,6 +4,13 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 19.12.2026 — Gesendete Antworten als Lernsignal
+
+- **Owner-Freigabe 19.12.2026 06:28:** „Freigegeben, bauen – Gesendete Antworten als Lernsignal (Kontakt und Art der Korrespondenz)“ (Anlass „Re: Greetings“).
+- `sekretariat/kontakt-lernen.ts`: KI-Einordnung je Empfänger gesendeter Mails aller Postfächer → Kontakt in `relevanz.json` (Art, Herkunft) und Hinweis in der Abruf-Lernschleife; Vorrang bestätigter Kontakte, Widerspruch sichtbar, Gesundheitssperre.
+- Stundenlauf nach `eigeneAntworten` (liefert jetzt `alle`), Rückschau `--kontakte-rueckschau --tage 90`.
+- **Tests:** `kontakt-lernen.test.ts` (8).
+
 ## 19.12.2026 — Wiederaufnahme nach KI-Sperre, persönliche Post
 
 - **Anlass:** Owner 19.12.2026 06:25 (Screenshot „Nicht zugeordnet“): alle Eingänge vom 18.12. „KI 3× nicht bewertbar“, darunter ein Gruß eines Freundes und die eigene Antwort.
