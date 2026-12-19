@@ -29,6 +29,8 @@ export interface NichtZugeordnet {
   wo: string;
   /** warum es keinen Vorgang hat (Begründung der Bewertung, Vorfilter) */
   grund: string;
+  /** Rückstand-KI (19.12.2026): echt offen — 1 heute, 2 diese Woche, 3 später; sortiert nach vorn. */
+  dringlichkeit?: 1 | 2 | 3;
 }
 
 /** Rechnungs-/Vertragsmerkmale im Titel einer Mail oder eines Dokuments. */
@@ -38,7 +40,9 @@ const KARENZ_MS = 2 * 3_600_000;
 
 type Zeile = { id: string; typ: string | null; quelle: string | null; datum: string | null; titel: string | null; von: string | null; status: string | null; begruendung: string | null; vorfilter?: string | null;
   /** Owner-Knöpfe (17.12.2026): „unwichtig“ blendet aus, „später“ bis zum Datum. */
-  oe?: OwnerEntscheidung | null };
+  oe?: OwnerEntscheidung | null;
+  /** Rückstand-KI (19.12.2026): Kategorie und Dringlichkeit der Einordnung. */
+  rk?: string | null; rd?: string | null };
 
 /** Prüfpositionen und Gesundheitspost bleiben länger sichtbar als die übrige Liste (Tage). */
 export const PRUEF_TAGE = 30;
@@ -56,7 +60,9 @@ export function auswahl(zeilen: Zeile[], jetzt: Date): NichtZugeordnet[] {
        sichtbar (bis dahin nur Dropbox-Stundenbericht, Q03/Q06/N07); ebenso unvollständig Gelesenes und Spam-Post,
        die die KI für relevant hält. */
     if (z.status === 'netz') {
-      raus.push({ art: 'pruefung', typ, element: z.id, zeit, titel: String(z.titel ?? ''), wo: String(z.von ?? z.quelle ?? ''), grund: grund || 'Netz-Treffer' });
+      const d = z.rk === 'offen' ? Number(z.rd) : NaN;
+      raus.push({ art: 'pruefung', typ, element: z.id, zeit, titel: String(z.titel ?? ''), wo: String(z.von ?? z.quelle ?? ''), grund: grund || 'Netz-Treffer',
+        ...(d === 1 || d === 2 || d === 3 ? { dringlichkeit: d as 1 | 2 | 3 } : {}) });
       continue;
     }
     /* Gesundheit (Punkt 3): lokal, nie an die KI — aber sichtbar, nur mit Metadaten. */
@@ -88,13 +94,15 @@ export async function nichtZugeordnet(zustand: string, o: { jetzt?: Date; tage?:
   const { rows } = await query<Zeile>(
     `SELECT id, daten->>'typ' AS typ, daten->>'quelle' AS quelle, daten->>'datum' AS datum, daten->>'titel' AS titel,
             daten->>'von' AS von, daten->>'status' AS status, daten->>'begruendung' AS begruendung, daten->>'vorfilter' AS vorfilter,
-            daten->'ownerEntscheidung' AS oe
+            daten->'ownerEntscheidung' AS oe, daten->'rueckstand'->>'kategorie' AS rk, daten->'rueckstand'->>'dringlichkeit' AS rd
        FROM sek_elemente
       WHERE coalesce(vorgang, '') = '' AND coalesce(daten->>'vorgang', '') = ''
         AND coalesce(daten->>'richtung', '') <> 'gesendet'
         AND (daten->>'datum' >= $1
              /* Nachprüfung bei der KI-first-Umschaltung (17.12.2026): bis zu 90 Tage alte Eingänge bleiben sichtbar, bis erledigt. */
              OR (daten ? 'kiFirstNachpruefung' AND daten->>'status' = 'netz')
+             /* Rückstand-KI (19.12.2026): echt offen/unklar Eingeordnetes bleibt sichtbar, bis erledigt. */
+             OR (daten ? 'rueckstand' AND daten->>'status' = 'netz')
              /* Owner-Knopf „Später“: nach dem Datum wieder sichtbar, gleich wie alt (aktive filtert auswahl). */
              OR daten->'ownerEntscheidung'->>'art' = 'spaeter')`, [seitPruef]);
   const liste = auswahl(rows, jetzt);
@@ -111,7 +119,8 @@ export async function nichtZugeordnet(zustand: string, o: { jetzt?: Date; tage?:
     const persoenlich = persoenlicheMuster(zustand);
     for (const m of eigene) if (!hat.has(m.element) && !nurPersoenlich(m.an, persoenlich)) liste.push({ art: 'gesendet', element: m.element, zeit: m.zeit, titel: m.betreff, wo: `${m.postfach} an ${m.an.join(', ')}`, grund: 'gesendete Mail ohne erkennbaren Vorgang (kein Verlauf, kein Entwurf, keine Nummer)' });
   }
-  return liste.sort((a, b) => b.zeit.localeCompare(a.zeit));
+  /* Echt offene Fälle (Rückstand-KI) nach Dringlichkeit vorn, danach wie bisher jüngste zuerst. */
+  return liste.sort((a, b) => (a.dringlichkeit ?? 9) - (b.dringlichkeit ?? 9) || b.zeit.localeCompare(a.zeit));
 }
 
 /** Absendermuster der persönlichen Kontakte (relevanz.json neben dem Sekretariat-Zustand, `persoenlich: true`). */

@@ -1328,6 +1328,14 @@ async function kontakteRueckschau(): Promise<number> {
       mails.push(...l.map((m: any) => ({ postfach: m.postfach, mailId: m.mailId, betreff: m.betreff, an: m.an, zeit: m.zeit, ...(m.text ? { text: m.text } : {}) })));
     } catch (e: any) { quellen[p] = `nicht lesbar: ${String(e?.message ?? e).slice(0, 100)}`; }
   }
+  /* Rückstand-KI (19.12.2026): nur die gelesenen gesendeten Mails als Datei ausgeben (Betreff, Empfänger, Zeit, Verlauf;
+     ohne Text) — rein lesend, keine KI, keine Kontakte. */
+  if (argv.includes('--gesendet-export')) {
+    const ziel = argv[argv.indexOf('--gesendet-export') + 1];
+    fs.writeFileSync(ziel, JSON.stringify(mails.map(({ text: _t, ...m }) => m)));
+    log(JSON.stringify({ tage, quellen, mails: mails.length, datei: ziel }));
+    return 0;
+  }
   const { query, closePool } = await import('../src/shared/db/index.js');
   try {
   const r = await kontakteLernen({ zustand: SEK_ZUSTAND, relevanz: REGELN, mails, ki: anthropicClient(env('ANTHROPIC_API_KEY')), log: warn,

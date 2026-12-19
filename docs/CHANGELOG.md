@@ -4,6 +4,14 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 19.12.2026 — Rückstand „zu prüfen“ von der KI abgearbeitet
+
+Owner-Freigabe 19.12.2026 06:54: „Freigegeben, bauen – Rückstand „zu prüfen“ von der KI abarbeiten, mir nur echt offene Fälle zeigen“.
+Neu `sekretariat/rueckstand.ts` (Einordnung erledigt/still/offen/unklar, Sicherheitsnetz, Schreibweg ohne Wecken, Lernschleife
+`rueckstand-bewertungen.jsonl`) und `scripts/sekretariat-rueckstand.ts` (lesen, kontext, messen, bewerten, anwenden). „Nicht zugeordnet“
+sortiert echt offene Fälle nach Dringlichkeit vorn; Dashboard zeigt 🔴 heute / 🟠 diese Woche / 🟡 später.
+Tests `rueckstand.test.ts`, `rueckstand-db.test.ts`; Dashboard `sekretariat-nz-dringlichkeit.test.mjs`.
+
 ## 19.12.2026 — Gesendete Antworten als Lernsignal
 
 - **Owner-Freigabe 19.12.2026 06:28:** „Freigegeben, bauen – Gesendete Antworten als Lernsignal (Kontakt und Art der Korrespondenz)“ (Anlass „Re: Greetings“).
