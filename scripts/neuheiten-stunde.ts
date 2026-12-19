@@ -78,6 +78,8 @@ import { firmenBenennen } from '../src/modules/sekretariat/firmennamen.js';
 import { erzeugeAbschluesse } from '../src/modules/sekretariat/abschluss.js';
 import { belegautomatik, bankvorschlaegeAutomatik, AUTO_START } from '../src/modules/sekretariat/belegautomatik.js';
 import { zuordnungsFragen, vorgaengeSeitVorlauf, VORBRIEFING_DECKEL_USD, zahlungsplaeneAktualisieren } from '../src/modules/sekretariat/index.js';
+import { sperrFolgenHolen } from '../src/modules/sekretariat/wiederaufnahme.js';
+import { ladeSperre } from '../src/shared/ki-sperre.js';
 import { pdfAnhaengeText, originalAnsicht, originalDatei, pdfText } from '../src/modules/sekretariat/original.js';
 import { stichprobeFaellig, stichprobePruefen, speichereStichprobe, istStill, STICHPROBE_TAGE } from '../src/modules/sekretariat/stichprobe.js';
 import { kostenUsd } from '../src/modules/sekretariat/ki.js';
@@ -793,7 +795,15 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
   const nachzuegler = nachlaufModus || !Object.keys(speicher.elemente).length ? []
     : dokNachzuegler((k) => bekannt(k) || !!speicher.elemente[k] || dokNeu.some((x) => x.kennung === k), jetzt);
   if (nachzuegler.length) hinweise.push(`Abgleich: ${nachzuegler.length} Dokument(e) im Register, aber nicht im Sekretariat — erneut zur Bewertung (nur Name)`);
-  const elemente = [...(mail.elemente ?? []), ...data.elemente, ...hdNeu, ...gesendetNeu, ...dokNeu, ...nachzuegler];
+  /* Wiederaufnahme nach KI-Sperre (19.12.2026, sekretariat/wiederaufnahme.ts): solange die Sperre besteht, nicht —
+     sonst scheitert dieselbe Post gleich wieder. Originale nur lesend. */
+  const sperreAktiv = (() => { const z = ladeSperre(); return !!z && !z.aufgehoben; })();
+  const wieder = probe || nachlaufModus || sperreAktiv ? { elemente: [] as Element[], fehler: [] as string[], offen: 0 }
+    : await sperrFolgenHolen(speicher.elemente as any, (st) => originalAnsicht(st as any), { max: 40 })
+      .catch((x: any) => ({ elemente: [] as Element[], fehler: [`Wiederaufnahme: ${String(x?.message ?? x).slice(0, 120)}`], offen: 0 }));
+  if (wieder.offen) hinweise.push(`Wiederaufnahme nach KI-Sperre: ${wieder.elemente.length} von ${wieder.offen} Eingängen neu geholt${wieder.fehler.length ? ` (${wieder.fehler.length} Original nicht abrufbar, nächster Lauf)` : ''}`);
+  const elemente = [...(mail.elemente ?? []), ...data.elemente, ...hdNeu, ...gesendetNeu, ...dokNeu, ...nachzuegler,
+    ...wieder.elemente.filter((w) => ![...(mail.elemente ?? []), ...data.elemente].some((x) => x.kennung === w.kennung))];
   log(`sekretariat: ${elemente.length} Neuheiten erfasst (Mail ${mail.elemente?.length ?? 0}, data@ ${data.elemente.length}, hans.dampf@ ${hdNeu.length}${vb ? `, Gesendet ${gesendetNeu.length}` : ''}, Dokumente ${elemente.length - (mail.elemente?.length ?? 0) - data.elemente.length - hdNeu.length - gesendetNeu.length})`);
 
   // 2+3 Verstehen und Verknüpfen

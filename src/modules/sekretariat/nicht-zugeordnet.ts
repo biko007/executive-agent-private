@@ -10,7 +10,9 @@
  * (dieselbe Datei liegt schon in SharePoint), Post ohne Rechnungs-/Vertragsmerkmal, Spam/Newsletter ohne Merkmal.
  * Gesundheitspost wird nie bewertet, aber als Eintrag gezeigt (Datei ist da, Owner entscheidet).
  */
+import path from 'node:path';
 import { query } from '../../shared/db/index.js';
+import { ladeRegeln } from '../mail-register/relevanz.js';
 import { ladeOffeneEigene } from './gesendet.js';
 import { entscheidungAktiv, type OwnerEntscheidung } from './zuordnen.js';
 
@@ -101,9 +103,23 @@ export async function nichtZugeordnet(zustand: string, o: { jetzt?: Date; tage?:
   if (eigene.length) {
     const { rows: zu } = await query<{ id: string }>(`SELECT id FROM sek_elemente WHERE id = ANY($1::text[]) AND coalesce(vorgang, daten->>'vorgang', '') <> ''`, [eigene.map((m) => m.element)]);
     const hat = new Set(zu.map((r) => r.id));
-    for (const m of eigene) if (!hat.has(m.element)) liste.push({ art: 'gesendet', element: m.element, zeit: m.zeit, titel: m.betreff, wo: `${m.postfach} an ${m.an.join(', ')}`, grund: 'gesendete Mail ohne erkennbaren Vorgang (kein Verlauf, kein Entwurf, keine Nummer)' });
+    /* Persönliche Korrespondenz (Owner 19.12.2026, „Greetings“ an Elvis): Antworten nur an Freunde/Familie sind kein Vorgang. */
+    const persoenlich = persoenlicheMuster(zustand);
+    for (const m of eigene) if (!hat.has(m.element) && !nurPersoenlich(m.an, persoenlich)) liste.push({ art: 'gesendet', element: m.element, zeit: m.zeit, titel: m.betreff, wo: `${m.postfach} an ${m.an.join(', ')}`, grund: 'gesendete Mail ohne erkennbaren Vorgang (kein Verlauf, kein Entwurf, keine Nummer)' });
   }
   return liste.sort((a, b) => b.zeit.localeCompare(a.zeit));
+}
+
+/** Absendermuster der persönlichen Kontakte (relevanz.json neben dem Sekretariat-Zustand, `persoenlich: true`). */
+export function persoenlicheMuster(zustand: string): RegExp[] {
+  const { regeln } = ladeRegeln(path.join(zustand, '..', 'mail-register', 'relevanz.json'));
+  return regeln.kontakte.filter((k) => k.persoenlich === true).map((k) => new RegExp(k.absender, 'i'));
+}
+
+/** Gehen alle Empfänger an persönliche Kontakte? (leer = nein: dann bleibt die Mail sichtbar) */
+export function nurPersoenlich(an: string[], muster: RegExp[]): boolean {
+  const adressen = an.map((a) => String(/<([^>]+)>/.exec(a)?.[1] ?? a).trim().toLowerCase()).filter(Boolean);
+  return muster.length > 0 && adressen.length > 0 && adressen.every((a) => muster.some((m) => m.test(a)));
 }
 
 /** Eine Zeile für Briefing und Stundenlauf: „n nicht zugeordnet (x gesendet, y Dateien, z Mails)“ oder leer. */

@@ -4,6 +4,15 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 19.12.2026 — Wiederaufnahme nach KI-Sperre, persönliche Post
+
+- **Anlass:** Owner 19.12.2026 06:25 (Screenshot „Nicht zugeordnet“): alle Eingänge vom 18.12. „KI 3× nicht bewertbar“, darunter ein Gruß eines Freundes und die eigene Antwort.
+- **Ursache:** Anthropic-Monatslimit 18.12. 00:07–06:07 UTC, vor dem Guthaben-Alarm (live 07:27 UTC); 17 Eingänge nach drei Fehlversuchen auf `netz`, Inhalt verworfen, kein Nachholen.
+- **Core:** `sekretariat/wiederaufnahme.ts` (`sperrFolge`, `sperrFolgenHolen`), `lauf.ts` nimmt Sperrfolgen wieder auf (Versuche 0, `kette.wiederaufnahme`), `neuheiten-stunde.ts` holt die Originale nur lesend (max. 40 je Lauf, nicht bei aktiver Sperre). `relevanz.ts` Kontakte mit `persoenlich`, `nicht-zugeordnet.ts` blendet Antworten nur an persönliche Kontakte aus.
+- **Tests:** `wiederaufnahme.test.ts` (7).
+
+---
+
 ## 18.12.2026 — Freigaben direkt: einfache Freigaben ohne cc
 
 - **Freigabe:** Owner 17.12.2026 19:32 „Freigegeben, bauen – Einfache Freigaben direkt ausführen, cc nur für echte Arbeitsschritte (gleiche Prüfungen, gleicher Schreibweg, gleiche Spuren, Index sofort, Probelauf 50 Fälle)“; Nachtrag 18.12.2026.

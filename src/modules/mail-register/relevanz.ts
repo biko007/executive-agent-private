@@ -48,7 +48,9 @@ export const PRIVATAUSGABEN = 'Privatausgaben';
 export interface Regelwerk {
   version: 1;
   ownerAdressen: string[];
-  kontakte: Array<{ name: string; absender: string }>;
+  /** `persoenlich`: Freund/Familie (Owner 19.12.2026) – Post ohne Bitte/Frist/Zusage/Termin ist kein Vorgang, gesendete
+      Antworten an nur solche Kontakte stehen nicht unter „Nicht zugeordnet“ (sekretariat/nicht-zugeordnet.ts). */
+  kontakte: Array<{ name: string; absender: string; persoenlich?: boolean }>;
   /** Erste passende Zeile bestimmt den Vorschlag — Reihenfolge zaehlt. */
   /**
    * `auchText`: das Stichwort zaehlt auch im Mailtext. Fuer „Bestellung" und

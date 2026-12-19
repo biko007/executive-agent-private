@@ -15,6 +15,7 @@
  *   laeufe.jsonl         Zähler je Stufe und Lauf (Statuskette)
  */
 
+import { sperrFolge } from './wiederaufnahme.js';
 import { beendeWarten } from './warten.js';
 import { istWiedervorlage, postWecktWiedervorlage } from './ruhen.js';
 import { anschaffungAusBestellung, alsAnschaffung, type Anschaffung } from './anschaffung.js';
@@ -54,7 +55,7 @@ export interface ElementStand {
   threadIds?: string[];
   status: Status;
   /** Zeitpunkte der Statuskette. */
-  kette: Partial<Record<Status, string>>;
+  kette: Partial<Record<Status, string>> & { wiederaufnahme?: string };
   vorfilter?: string;
   netz: NetzTreffer[];
   bewertung?: Bewertung;
@@ -471,6 +472,15 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
      dran; dann das Neue. Fertig Bewertetes wird nie zweimal angefasst. */
   const offen = Object.values(s.elemente).filter((x) => ['erfasst', 'wartet', 'fehler'].includes(x.status) && x.wartend)
     .map((x) => x.wartend!) as Element[];
+  /* Wiederaufnahme (19.12.2026, wiederaufnahme.ts): Post, die nur an einer KI-Sperre scheiterte (`netz`, nie bewertet),
+     kommt neu geholt wieder herein; die Fehlversuche der Sperrzeit zählen nicht. */
+  const wiederauf = new Set(neu.filter((e) => sperrFolge(s.elemente[e.kennung] as any)).map((e) => e.kennung));
+  for (const k of wiederauf) {
+    const st = s.elemente[k];
+    Object.assign(st, { status: 'fehler', versuche: 0, begruendung: 'Wiederaufnahme nach KI-Sperre' });
+    st.kette.wiederaufnahme = zeit;
+    log(`[sekretariat] ${k}: Wiederaufnahme nach KI-Sperre (${String(st.fehler).slice(0, 60)})`);
+  }
   const liste = [...offen, ...neu.filter((e) => !s.elemente[e.kennung] || ['erfasst', 'wartet', 'fehler'].includes(s.elemente[e.kennung].status))]
     .filter((e, i, a) => a.findIndex((x) => x.kennung === e.kennung) === i)
     .map((e) => ({ ...e, titel: e.titel ?? '', datum: e.datum || zeit, text: e.text ?? '' }))
