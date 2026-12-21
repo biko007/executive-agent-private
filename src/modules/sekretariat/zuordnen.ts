@@ -36,6 +36,7 @@ import { VORSCHLAEGE, VORSCHLAG_TEXT, type Vorschlag } from './schema.js';
 import { vorgangKennung, type ElementStand, type Vorgang } from './lauf.js';
 import { originalAnsicht } from './original.js';
 import { ladeOffeneEigene } from './gesendet.js';
+import { vermerkeOwnerUrteil } from './stichprobe.js';
 import { ladeRegeln } from '../mail-register/relevanz.js';
 
 export class ZuordnenFehler extends Error { constructor(public status: number, public code: string, msg: string) { super(msg); } }
@@ -465,4 +466,49 @@ export function persoenlicheKontakteMerken(pfad: string, adressen: string[], nam
   fs.writeFileSync(tmp, JSON.stringify(roh, null, 2));
   fs.renameSync(tmp, pfad);
   return neu;
+}
+
+/**
+ * Owner-Knöpfe an der Stichprobe stiller Ablagen (Owner-Screenshot 21.12.2026): „Richtig abgelegt“ bestätigt die stille Ablage,
+ * „Doch wichtig“ holt den Eintrag zurück in „Nicht zugeordnet“ (Status netz). Beides geht als Korrektur in die Lernschleife
+ * (Gesundheit nie). Rücknahme: „Doch wichtig“ → in der Liste „Unwichtig“ wählen.
+ */
+export async function stichprobeEntscheiden(zustand: string, kennung: string, roh: any, actor: string, jetzt = new Date()) {
+  const urteil = roh?.urteil === 'richtig' || roh?.urteil === 'wichtig' ? roh.urteil as 'richtig' | 'wichtig' : null;
+  if (!urteil) throw new ZuordnenFehler(400, 'URTEIL_FEHLT', 'Urteil „richtig“ oder „wichtig“ fehlt');
+  const zeit = jetzt.toISOString();
+  const c = await getClient();
+  let e: any = null;
+  let zurueck = false;
+  try {
+    await c.query('BEGIN');
+    const { rows } = await c.query(`SELECT daten, vorgang FROM sek_elemente WHERE id = $1 FOR UPDATE`, [kennung]);
+    if (!rows[0]) throw new ZuordnenFehler(404, 'ELEMENT_UNBEKANNT', 'Element unbekannt');
+    e = rows[0].daten;
+    const v = vermerkeOwnerUrteil(zustand, kennung, urteil, actor, zeit);
+    if (!v) throw new ZuordnenFehler(404, 'NICHT_IN_STICHPROBE', 'Eintrag ist nicht in der Stichprobe');
+    if (urteil === 'wichtig' && !rows[0].vorgang && !e.vorgang && e.status === 'abgelegt') {
+      e.ownerVorher = { status: e.status, begruendung: e.begruendung };
+      e.stichprobeOwner = { urteil, zeit, von: actor, woche: v.woche };
+      e.status = 'netz';
+      e.begruendung = `Owner: doch wichtig (Stichprobe ${v.woche}) – vorher still: ${String(e.ownerVorher.begruendung ?? '').slice(0, 200)}`;
+      await schreibeElementZeileIn(c as any, e);
+      zurueck = true;
+    }
+    await c.query('COMMIT');
+  } catch (err) {
+    await c.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally { c.release(); }
+  await auditLog({ actor, module: 'sekretariat', action: `stichprobe.${urteil}`, entityType: 'element', entityId: kennung,
+    before: { status: zurueck ? 'abgelegt' : e?.status ?? null }, after: { status: e?.status ?? null }, source: 'dashboard' });
+  if (!istGesundheit(e)) {
+    try {
+      speichereKorrektur(zustand, { zeit, quelle: 'dashboard stichprobe', art: urteil === 'wichtig' ? 'fehler' : 'bestaetigt', bezug: [kennung], element: kennung,
+        befund: `Post „${String(e.titel ?? '').slice(0, 100)}“ von ${e.von || 'unbekannt'} ${urteil === 'wichtig' ? 'wurde zu Unrecht still abgelegt (Owner: doch wichtig)' : 'ist zu Recht still abgelegt (Owner bestätigt)'}.`,
+        ...(urteil === 'richtig' ? { entscheidung: 'unwichtig' as const } : {}) });
+    } catch (err: any) { console.error(`[sekretariat] Lernschleife Stichprobe ${kennung}: ${String(err?.message ?? err).slice(0, 120)}`); }
+  }
+  if (zurueck) await schreibeAbbild(zustand);
+  return { ok: true, element: kennung, urteil, inListe: zurueck };
 }

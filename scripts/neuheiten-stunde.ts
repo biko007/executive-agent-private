@@ -82,7 +82,7 @@ import { zuordnungsFragen, vorgaengeSeitVorlauf, VORBRIEFING_DECKEL_USD, zahlung
 import { sperrFolgenHolen } from '../src/modules/sekretariat/wiederaufnahme.js';
 import { ladeSperre } from '../src/shared/ki-sperre.js';
 import { pdfAnhaengeText, originalAnsicht, originalDatei, pdfText } from '../src/modules/sekretariat/original.js';
-import { stichprobeFaellig, stichprobePruefen, speichereStichprobe, istStill, STICHPROBE_TAGE } from '../src/modules/sekretariat/stichprobe.js';
+import { stichprobeFaellig, stichprobePruefen, speichereStichprobe, istStill, stichprobeLesen, STICHPROBE_TAGE } from '../src/modules/sekretariat/stichprobe.js';
 import { kostenUsd } from '../src/modules/sekretariat/ki.js';
 import { leseZeitplan, tagesplan, faelligerVorlauf, ZEITPLAN_ALT_STUNDEN } from '../src/modules/briefing/index.js';
 import type { VorbriefingStand } from '../src/modules/briefing/index.js';
@@ -891,18 +891,24 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
     if (!probe && !nachlaufModus && !vb && stichprobeFaellig(SEK_ZUSTAND, jetzt)) {
       try {
         const seit = new Date(jetzt.getTime() - STICHPROBE_TAGE * 86_400_000).toISOString();
-        const { rows } = await query<any>(`SELECT id, daten->>'typ' typ, daten->>'quelle' quelle, daten->>'datum' datum, daten->>'titel' titel,
+        const { rows } = await query<any>(`SELECT id, daten, daten->>'typ' typ, daten->>'quelle' quelle, daten->>'datum' datum, daten->>'titel' titel,
             daten->>'von' von, daten->>'begruendung' begruendung, daten->>'vorfilter' vorfilter, daten->>'status' status, coalesce(vorgang, daten->>'vorgang') vorgang
           FROM sek_elemente WHERE daten->>'datum' >= $1`, [seit]);
-        const still = rows.filter((r: any) => istStill(r)).map((r: any) => ({ id: r.id, typ: r.typ ?? 'mail', quelle: r.quelle ?? '', datum: r.datum ?? '',
+        /* Gesundheitssperre vor der Auswahl (Metadaten, lokal): solche Ablagen werden nie gezogen, also nie gelesen. */
+        const gesperrt = (d: any) => !!gesundheitBefund({ typ: d?.typ, titel: String(d?.titel ?? ''), von: String(d?.von ?? ''), anhaenge: d?.anhaenge ?? [], pfad: d?.pfad ?? d?.von ?? '' } as any);
+        const staende = new Map(rows.map((r: any) => [r.id, r.daten]));
+        const still = rows.filter((r: any) => istStill(r) && !gesperrt(r.daten)).map((r: any) => ({ id: r.id, typ: r.typ ?? 'mail', quelle: r.quelle ?? '', datum: r.datum ?? '',
           titel: r.titel ?? '', von: r.von ?? '', begruendung: r.begruendung ?? '', vorfilter: r.vorfilter }));
+        /* Lesen über das vollständige Element (21.12.2026: vorher fehlte die Quelle → 33 von 35 „Quelle undefined“) und mit
+           Bilderkennung für Fotos/Bildschirmfotos; Bildleser auch im Nachlauf, sofern ein Schlüssel da ist. */
+        const leser = env('ANTHROPIC_API_KEY') ? anthropicBildLeser(env('ANTHROPIC_API_KEY')) : null;
+        const spBildText = bildText ?? (leser ? bildAbschrift(leser) : null);
+        const spBildDatei = bildDatei ?? (leser ? bildDateiText(leser) : null);
         const sp = await stichprobePruefen({ still, ki: anthropicClient(env('ANTHROPIC_API_KEY')), jetzt, log, kosten: kostenUsd,
-          lesen: async (e) => {
-            const a = await originalAnsicht(e.id);
-            if (e.typ === 'mail') return `${a.text ?? ''}\n\n${await pdfAnhaengeText({ kennung: e.id, typ: 'mail' } as any, { maxDateien: 10, seiten: 20 })}`;
-            const d = await originalDatei(e.id);
-            return /\.pdf$/i.test(d.name) ? pdfText(d.inhalt, 20) : '(Datei ohne lesbaren Text)';
-          } });
+          lesen: (e) => stichprobeLesen(e, staende.get(e.id), {
+            ansicht: (st) => originalAnsicht(st), datei: (st) => originalDatei(st), pdfText: (b) => pdfText(b, 20),
+            anhaengeText: (st) => pdfAnhaengeText(st, { maxDateien: 10, seiten: 20, ...(spBildText ? { bildText: spBildText } : {}), ...(spBildDatei ? { bildDatei: spBildDatei } : {}) }),
+            bildDatei: spBildDatei, bildText: spBildText, gesundheit: gesperrt }) });
         speichereStichprobe(SEK_ZUSTAND, sp);
       } catch (e: any) { warn(`neuheiten: Stichprobe stiller Ablagen nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }
     }

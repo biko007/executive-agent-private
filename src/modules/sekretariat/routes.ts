@@ -25,6 +25,7 @@
  *   POST /api/sekretariat/nicht-zugeordnet/<element>/entscheiden  { art: vorgang|neu|unwichtig|spaeter, … } direkt wirksam (Owner 17.12.2026 23:27)
  *   POST /api/sekretariat/nicht-zugeordnet/<element>/zuruecknehmen  „unwichtig“/„später“ zurücknehmen
  *   GET  /api/sekretariat/stichprobe                            Stichprobe stiller Ablagen mit KI-Zweitprüfung, jüngste Woche zuerst (KI-first 17.12.2026)
+ *   POST /api/sekretariat/stichprobe/<element>/urteil           { urteil: richtig|wichtig } Owner-Knopf, Lernschleife; „wichtig“ → Nicht zugeordnet (21.12.2026)
  *   POST /api/sekretariat/bewegungen/:id/zuordnen               { vorgang } oder { grund } = ohne Vorgang
  *   GET  /api/sekretariat/privatausgaben[?jahr=JJJJ]             Privatausgaben je Kategorie/Monat, Burn Rate (11.12.2026)
  *   POST /api/sekretariat/privatausgaben/regel                   { haendler, kategorie } Owner-Korrektur der Händlerregel
@@ -45,7 +46,7 @@ import { autoBuchungen, rueckgaengig, vorschlagBuchen, autoSchluesse } from './b
 import { zahlungsliste } from './zahlungslauf.js';
 import { nichtZugeordnet } from './nicht-zugeordnet.js';
 import { ladeStichproben } from './stichprobe.js';
-import { zuordnungsVorschlag, vorgangSuche, elementEntscheiden, entscheidungZuruecknehmen, entschiedeneListe } from './zuordnen.js';
+import { zuordnungsVorschlag, vorgangSuche, elementEntscheiden, entscheidungZuruecknehmen, entschiedeneListe, stichprobeEntscheiden } from './zuordnen.js';
 import { bewegungenOhneVorgang, bewegungZuordnen, vorschlagEntscheiden } from './bewegungen.js';
 import { privatausgaben, regelSetzen } from './privatausgaben.js';
 import { originalAnsicht, originalDatei } from './original.js';
@@ -197,6 +198,9 @@ export function registerSekretariatHttpRoutes(api: any) {
         if (pfad === '/api/sekretariat/aktualisieren') { json(res, 200, await aktualisieren(actor)); return true; }
         /* Owner-Knöpfe „Nicht zugeordnet“: direkt wirksam (ohne Inbox/cc), Verlauf + Audit + Lernschleife in zuordnen.ts. */
         const nze = pfad.match(/^\/api\/sekretariat\/nicht-zugeordnet\/([A-Za-z0-9_-]{3,60})\/(entscheiden|zuruecknehmen)$/);
+        /* Stichprobe stiller Ablagen: Owner-Knöpfe „Richtig abgelegt“ / „Doch wichtig“ (21.12.2026). */
+        const spu = pfad.match(/^\/api\/sekretariat\/stichprobe\/([A-Za-z0-9_-]{3,60})\/urteil$/);
+        if (spu) { json(res, 200, await stichprobeEntscheiden(u.zustand, spu[1], await leseKoerper(req), actor)); return true; }
         if (nze) {
           const r = nze[2] === 'entscheiden' ? await elementEntscheiden(u.zustand, nze[1], await leseKoerper(req), actor)
             : await entscheidungZuruecknehmen(u.zustand, nze[1], actor);

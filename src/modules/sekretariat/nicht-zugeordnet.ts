@@ -103,6 +103,8 @@ export async function nichtZugeordnet(zustand: string, o: { jetzt?: Date; tage?:
              OR (daten ? 'kiFirstNachpruefung' AND daten->>'status' = 'netz')
              /* Rückstand-KI (19.12.2026): echt offen/unklar Eingeordnetes bleibt sichtbar, bis erledigt. */
              OR (daten ? 'rueckstand' AND daten->>'status' = 'netz')
+             /* Stichprobe (21.12.2026): vom Owner „Doch wichtig“ zurückgeholt — sichtbar, bis entschieden. */
+             OR (daten ? 'stichprobeOwner' AND daten->>'status' = 'netz')
              /* Owner-Knopf „Später“: nach dem Datum wieder sichtbar, gleich wie alt (aktive filtert auswahl). */
              OR daten->'ownerEntscheidung'->>'art' = 'spaeter')`, [seitPruef]);
   const liste = auswahl(rows, jetzt);
