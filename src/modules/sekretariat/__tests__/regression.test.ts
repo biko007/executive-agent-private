@@ -143,3 +143,23 @@ describe('Ergebnisspeicher je Fall (Prüfkosten, 22.12.2026)', () => {
     expect(gespeichert(ladeErgebnisse('s1', 'm', ablage), { kennung: 'm-1', titel: 'Rechnung 2' })).toBeUndefined();
   });
 });
+
+describe('Prüfkosten Teil B (22.12.2026): Gate-Umfang und Tagesbudget', () => {
+  test('Pflichtfälle immer im Umfang, Rest als stabile Stichprobe um 30 %', async () => {
+    const { imGateUmfang } = await import('../regression.js');
+    expect(imGateUmfang({ kennung: 'm-x', soll: { relevant: false } } as any)).toBe(true);
+    const rest = Array.from({ length: 1000 }, (_, i) => ({ kennung: `m-${i}`, soll: {} } as any));
+    const a = rest.filter(imGateUmfang).map((f) => f.kennung);
+    expect(a.length).toBeGreaterThan(250);
+    expect(a.length).toBeLessThan(350);
+    expect(rest.filter(imGateUmfang).map((f) => f.kennung)).toEqual(a);
+  });
+  test('Tagesbudget 40 $: über der Grenze kein Lauf, kostenlose Läufe immer', async () => {
+    const { budgetFrei, summePruefkosten } = await import('../regression.js');
+    const l = [{ zeit: 'z', datum: '2026-12-22', usd: 34.52, art: 'regression', auftrag: 'a' }, { zeit: 'z', datum: '2026-12-21', usd: 30, art: 'regression' }];
+    expect(budgetFrei(l, '2026-12-22', 5)).toEqual({ ok: true, heute: 34.52 });
+    expect(budgetFrei(l, '2026-12-22', 6).ok).toBe(false);
+    expect(budgetFrei(l, '2026-12-22', 0).ok).toBe(true);
+    expect(summePruefkosten(l, (k) => k.auftrag === 'a')).toBe(34.52);
+  });
+});

@@ -40,7 +40,7 @@ export interface Lauf { zeit: string; stand: string; modell: string; faelle: num
   /** Pflichtfälle, deren Mail nicht mehr im Postfach liegt (seit 22.12.2026, gemeldet, nicht in pflichtSoll). */
   pflichtEntfallen?: number;
   /** Seit 22.12.2026: aus dem Ergebnisspeicher übernommen bzw. vor dem Lauf geschätzte Kosten. */
-  wiederverwendet?: number; geschaetztUsd?: number }
+  wiederverwendet?: number; geschaetztUsd?: number; umfang?: 'stichprobe' | 'voll'; imUmfang?: number }
 
 /** Hash der KI-relevanten Quelldateien (Reihenfolge fest). */
 export function kiStand(modulDir: string): string {
@@ -191,6 +191,36 @@ export function merkeErgebnis(e: FallErgebnis, ablage = REGRESSION_ABLAGE): void
 export const gespeichert = (m: Map<string, FallErgebnis>, f: Pick<Fall, 'kennung' | 'titel'>): FallErgebnis | undefined => m.get(`${f.kennung}|${fallInhalt(f)}`);
 /** Kosten je neu bewertetem Fall (Mittel der Volläufe 22.12.2026: 34,52 $ / 254). */
 export const KOSTEN_JE_FALL_USD = 0.136;
+
+/**
+ * Gate-Umfang (Owner 22.12.2026 16:12, Prüfkosten Teil B): alle Pflichtfälle (Soll-Relevanz, echte Owner-Entscheidungen) plus
+ * eine feste Stichprobe aus dem Rest (Hash der Kennung, stabil über Läufe, damit der Ergebnisspeicher greift). Den vollen Satz
+ * gibt es nur bei Modellwechsel oder mit `--voll`. Ziel: Gate-Lauf ≤ ca. 15 $.
+ */
+export const STICHPROBE_PROZENT = 30;
+export function imGateUmfang(f: Pick<Fall, 'kennung' | 'soll'>): boolean {
+  if (typeof f.soll.relevant === 'boolean') return true;
+  return parseInt(crypto.createHash('sha256').update(f.kennung).digest('hex').slice(0, 8), 16) % 100 < STICHPROBE_PROZENT;
+}
+
+/** Tagesbudget für kostenpflichtige Prüfläufe (Owner 22.12.2026 16:12): ist es erreicht, startet kein weiterer Lauf. */
+export const TAGESBUDGET_USD = 40;
+export interface Pruefkosten { zeit: string; datum: string; usd: number; art: string; auftrag?: string; geschaetzt?: boolean }
+export const berlinDatum = (d = new Date()): string => d.toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' });
+export function ladePruefkosten(ablage = REGRESSION_ABLAGE): Pruefkosten[] {
+  try { return fs.readFileSync(datei(ablage, 'pruefkosten.jsonl'), 'utf-8').split('\n').filter(Boolean).map((z) => JSON.parse(z)); } catch { return []; }
+}
+export function merkePruefkosten(k: Pruefkosten, ablage = REGRESSION_ABLAGE): void {
+  fs.mkdirSync(ablage, { recursive: true });
+  fs.appendFileSync(datei(ablage, 'pruefkosten.jsonl'), `${JSON.stringify(k)}\n`);
+}
+/** Summe eines Tages bzw. eines Auftrags (rein). */
+export const summePruefkosten = (l: Pruefkosten[], f: (k: Pruefkosten) => boolean): number => Math.round(l.filter(f).reduce((a, k) => a + k.usd, 0) * 100) / 100;
+/** Darf ein Lauf mit dieser Schätzung heute noch starten? (rein) */
+export function budgetFrei(l: Pruefkosten[], datum: string, schaetzung: number, budget = TAGESBUDGET_USD): { ok: boolean; heute: number } {
+  const heute = summePruefkosten(l, (k) => k.datum === datum);
+  return { ok: schaetzung <= 0 || heute + schaetzung <= budget, heute };
+}
 
 /** Pflichtfälle aus dem Stand bilden (rein); Soll-Vorgang = heutiger Vorgang des Elements, falls nicht vorgegeben. */
 export function pflichtFaelle(s: { vorgaenge: StandV[]; elemente: Record<string, (StandE & { vorgang?: string | null }) | undefined> }, zeit: string): Fall[] {
