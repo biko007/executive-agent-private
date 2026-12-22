@@ -1,6 +1,6 @@
 /**
  * sekretariat/aktualisieren — Knopf „Aktualisieren“ im Reiter Sekretariat (Owner 03.12.2026):
- * startet den Stundenlauf (neuheiten-stunde.service) sofort, statt bis :07 zu warten.
+ * startet den Stundenlauf (neuheiten-stunde.service) sofort, statt bis zum Stundenlauf um :01 zu warten.
  *
  * Derselbe Lauf wie stündlich — alle Postfächer (juergen.bickel@, data@, hans.dampf@,
  * rechnung@, Yahoo, Gmail) und Ablagen (SharePoint, OneDrive, Dropbox), nur lesend.

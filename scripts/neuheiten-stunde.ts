@@ -8,7 +8,7 @@
  * Alles nur lesend: kein Lesevermerk, kein Verschieben, kein Loeschen, keine
  * Ablage. Vorschlaege warten auf „Freigabe Mail|Dok <Kennung> <a–f>".
  *
- * Aufruf durch `neuheiten-stunde.timer` (stuendlich, Minute 7).
+ * Aufruf durch `neuheiten-stunde.timer` (stuendlich, Minute 1 Europe/Berlin; bis 22.12.2026 Minute 7).
  *
  *   bun run scripts/neuheiten-stunde.ts                     Stundenlauf, beide Teile
  *   bun run scripts/neuheiten-stunde.ts --probe             zeigen, nichts schreiben, nichts melden

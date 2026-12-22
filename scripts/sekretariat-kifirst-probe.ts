@@ -147,8 +147,8 @@ async function main() {
   }
   const gelesen: Element[] = new Array(kandidaten.length);
   let fertig = 0;
-  /* Yahoo getrennt mit höchstens zwei Zugriffen und Pause in Minute 4–12 jeder Stunde (Stundenlauf :07), übrige Quellen mit drei. */
-  const stundenlaufFenster = () => { const m = new Date().getUTCMinutes(); return m >= 4 && m <= 12; };
+  /* Yahoo getrennt mit höchstens zwei Zugriffen und Pause in Minute 0–6 jeder Stunde (Stundenlauf :01, bis 22.12.2026 :07 mit Pause 4–12), übrige Quellen mit drei. */
+  const stundenlaufFenster = () => { const m = new Date().getUTCMinutes(); return m <= 6; };
   const warteschlange = async (idx: number[], breite: number, yahoo: boolean) => {
     let k = 0;
     await Promise.all(Array.from({ length: breite }, async () => {
