@@ -29,7 +29,7 @@ import { ladeRegeln } from '../src/modules/mail-register/relevanz.js';
 import { regelnMitEigenenAdressen } from '../src/modules/neuheiten/mail-lauf.js';
 import { query, closePool } from '../src/shared/db/index.js';
 import {
-  REGRESSION_ABLAGE, ladeFaelle, speichereFaelle, ausModelltest, faelleAusKorrekturen, faelleAusOwnerEntscheidungen, pflichtFaelle, nurOwnerFaelle, ORIGINAL_WEG, ladeErgebnisse, merkeErgebnis, gespeichert, fallInhalt, KOSTEN_JE_FALL_USD, imGateUmfang, STICHPROBE_PROZENT, TAGESBUDGET_USD, ladePruefkosten, merkePruefkosten, budgetFrei, berlinDatum, summePruefkosten, pruefeAntwort, kiStand, haengeLauf, gate, ladeLaeufe,
+  REGRESSION_ABLAGE, ladeFaelle, speichereFaelle, ausModelltest, faelleAusKorrekturen, faelleAusOwnerEntscheidungen, pflichtFaelle, nurOwnerFaelle, ORIGINAL_WEG, ladeErgebnisse, merkeErgebnis, gespeichert, fallInhalt, KOSTEN_JE_FALL_USD, imGateUmfang, STICHPROBE_PROZENT, ladePruefkosten, merkePruefkosten, berlinDatum, summePruefkosten, pruefeAntwort, kiStand, haengeLauf, gate, ladeLaeufe,
   type Fall, type Herkunft,
 } from '../src/modules/sekretariat/regression.js';
 
@@ -37,7 +37,8 @@ const arg = (n: string) => { const i = process.argv.indexOf(n); return i > 0 ? p
 const env = (k: string) => process.env[k] ?? '';
 const PERSONAL = path.join(os.homedir(), '.openclaw/workspace/artifacts/personal');
 const Z = path.join(PERSONAL, 'sekretariat');
-const MAX_USD = Number(arg('--max-usd') ?? 15);   // Ziel Gate-Lauf ≤ ca. 15 $ (Owner 22.12.2026)
+/* Deckel je Lauf nur gegen Endlosschleifen (Owner 22.12.2026 18:02); ein Gate-Lauf kostet ca. 14 $, ein Volllauf ca. 35 $. */
+const MAX_USD = Number(arg('--max-usd') ?? 100);
 const MODELL = arg('--modell') ?? SEK_MODELL;
 
 async function nachziehen(s: any): Promise<Fall[]> {
@@ -108,15 +109,6 @@ async function main() {
   const offen = faelle.filter((f) => !gespeichert(speicher, f)).length;
   const geschaetztUsd = Math.round(offen * KOSTEN_JE_FALL_USD * 100) / 100;
   console.error(`Prüfkosten geschätzt: ${offen} Fälle neu × ${KOSTEN_JE_FALL_USD} $ ≈ ${geschaetztUsd} $ (${faelle.length - offen} aus dem Ergebnisspeicher)`);
-  if (geschaetztUsd > MAX_USD) { console.error(`Schätzung über --max-usd ${MAX_USD} $ – kein Lauf`); return; }
-  const budget = budgetFrei(ladePruefkosten(), berlinDatum(), geschaetztUsd);
-  if (!budget.ok) {
-    const grund = `Tagesbudget Prüfläufe ${TAGESBUDGET_USD} $ erreicht (heute ${budget.heute} $, Schätzung ${geschaetztUsd} $) – kein Lauf heute; Ausrollen wartet`;
-    console.error(grund);
-    console.log(JSON.stringify({ gate: { ok: false, grund }, geschaetztUsd, heute: budget.heute }));
-    process.exitCode = 4;
-    return;
-  }
   const abweichungen: string[] = [];
   let n = 0;
   async function eine(f: Fall) {
@@ -183,7 +175,7 @@ async function main() {
     'aktion: keine', `tests: ${g.ok ? 'ok' : 'fehler'}`, 'rote_zone: nein', 'dauer_min: 6', '---',
     '# Sekretariat-Regressionslauf', '', `AUTO · Fälle in \`${REGRESSION_ABLAGE}\``, '', `Gate: ${g.grund}`, '',
     '## Abweichungen', '', ...(abweichungen.length ? abweichungen.map((x) => `- ${x}`) : ['- keine']), '',
-    `Prüfkosten: dieser Lauf ${lauf.kostenUsd} $ (geschätzt ${geschaetztUsd} $), heute gesamt ${summePruefkosten(ladePruefkosten(), (k) => k.datum === berlinDatum())} $ von ${TAGESBUDGET_USD} $${AUFTRAG ? `, Auftrag ${AUFTRAG}: ${summePruefkosten(ladePruefkosten(), (k) => k.auftrag === AUFTRAG)} $` : ''}`, '',
+    `Prüfkosten: dieser Lauf ${lauf.kostenUsd} $ (geschätzt ${geschaetztUsd} $), heute gesamt ${summePruefkosten(ladePruefkosten(), (k) => k.datum === berlinDatum())} $${AUFTRAG ? `, Auftrag ${AUFTRAG}: ${summePruefkosten(ladePruefkosten(), (k) => k.auftrag === AUFTRAG)} $` : ''}`, '',
     ...(entfallen.length ? ['## Pflichtfälle entfallen (Mail nicht mehr im Postfach)', '', ...entfallen.map((x) => `- ${x}`), ''] : []),
     'Push: entfällt (kein Code)', 'Rote Zone berührt: nein', 'Rückweg: entfällt (nur lesend; Laufzeile in laeufe.jsonl)', '',
   ].join('\n'));

@@ -154,15 +154,13 @@ describe('Prüfkosten Teil B (22.12.2026): Gate-Umfang und Tagesbudget', () => {
     expect(a.length).toBeLessThan(300);
     expect(rest.filter(imGateUmfang).map((f) => f.kennung)).toEqual(a);
   });
-  test('Tagesbudget 40 $: über der Grenze kein Lauf, kostenlose Läufe immer', async () => {
-    const { budgetFrei, summePruefkosten } = await import('../regression.js');
+  test('Prüfkosten: Ausweis je Tag und Auftrag, keine Sperre (Tagesbudget entfernt 22.12.2026 18:02)', async () => {
+    const m = await import('../regression.js');
     const l = [{ zeit: 'z', datum: '2026-12-22', usd: 34.52, art: 'regression', auftrag: 'a' }, { zeit: 'z', datum: '2026-12-21', usd: 30, art: 'regression' }];
-    expect(budgetFrei(l, '2026-12-22', 5)).toEqual({ ok: true, heute: 34.52 });
-    expect(budgetFrei(l, '2026-12-22', 6).ok).toBe(false);
-    /* Kleinlauf unter 2 $ startet auch über dem Budget (Owner 22.12.2026 18:00). */
-    expect(budgetFrei([...l, { datum: '2026-12-22', usd: 10 } as any], '2026-12-22', 1.99).ok).toBe(true);
-    expect(budgetFrei([...l, { datum: '2026-12-22', usd: 10 } as any], '2026-12-22', 2).ok).toBe(false);
-    expect(budgetFrei(l, '2026-12-22', 0).ok).toBe(true);
-    expect(summePruefkosten(l, (k) => k.auftrag === 'a')).toBe(34.52);
+    expect(m.summePruefkosten(l, (k) => k.auftrag === 'a')).toBe(34.52);
+    expect(m.summePruefkosten(l, (k) => k.datum === '2026-12-22')).toBe(34.52);
+    expect((m as any).budgetFrei).toBeUndefined();
+    expect((m as any).TAGESBUDGET_USD).toBeUndefined();
   });
+
 });

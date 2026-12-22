@@ -203,8 +203,7 @@ export function imGateUmfang(f: Pick<Fall, 'kennung' | 'soll'>): boolean {
   return parseInt(crypto.createHash('sha256').update(f.kennung).digest('hex').slice(0, 8), 16) % 100 < STICHPROBE_PROZENT;
 }
 
-/** Tagesbudget für kostenpflichtige Prüfläufe (Owner 22.12.2026 16:12): ist es erreicht, startet kein weiterer Lauf. */
-export const TAGESBUDGET_USD = 40;
+/** Prüfkosten je Lauf, für Ausweis je Lauf, Tag und Auftrag; keine Sperre (Tagesbudget entfernt, Owner 22.12.2026 18:02). */
 export interface Pruefkosten { zeit: string; datum: string; usd: number; art: string; auftrag?: string; geschaetzt?: boolean }
 export const berlinDatum = (d = new Date()): string => d.toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' });
 export function ladePruefkosten(ablage = REGRESSION_ABLAGE): Pruefkosten[] {
@@ -216,14 +215,6 @@ export function merkePruefkosten(k: Pruefkosten, ablage = REGRESSION_ABLAGE): vo
 }
 /** Summe eines Tages bzw. eines Auftrags (rein). */
 export const summePruefkosten = (l: Pruefkosten[], f: (k: Pruefkosten) => boolean): number => Math.round(l.filter(f).reduce((a, k) => a + k.usd, 0) * 100) / 100;
-/** Darf ein Lauf mit dieser Schätzung heute noch starten? (rein) */
-/** Kleine Läufe (Schätzung unter 2 $, meist aus dem Ergebnisspeicher) starten auch über dem Tagesbudget (Owner 22.12.2026 18:00). */
-export const KLEINLAUF_USD = 2;
-
-export function budgetFrei(l: Pruefkosten[], datum: string, schaetzung: number, budget = TAGESBUDGET_USD): { ok: boolean; heute: number } {
-  const heute = summePruefkosten(l, (k) => k.datum === datum);
-  return { ok: schaetzung < KLEINLAUF_USD || heute + schaetzung <= budget, heute };
-}
 
 /** Pflichtfälle aus dem Stand bilden (rein); Soll-Vorgang = heutiger Vorgang des Elements, falls nicht vorgegeben. */
 export function pflichtFaelle(s: { vorgaenge: StandV[]; elemente: Record<string, (StandE & { vorgang?: string | null }) | undefined> }, zeit: string): Fall[] {
