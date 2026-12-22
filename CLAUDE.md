@@ -374,7 +374,7 @@ Kurzreferenz. Langfassung je Feature: `docs/ARCHITECTURE.md` §17 (bis 13.12.202
 | **/memory list/drop** | Owner-Memory Pflege (assertBoundOwner, `memdrop_` Callback) |
 | **Mail-Eingangskanal** (alt) | `juergen.bickel+bikosoc@bikolino.com`, Timer `mail-eingang` 5 min; data@ ist bevorzugt. Details ARCHITECTURE 9b, §17.1 |
 | **Sammelstelle data@** | `data@bikolino.com` = einzige Owner-Adresse für Weiterleitungen; Ablage `transfer/mail-inbox/`, Betreff `Auftrag:` → Inbox. Timer `mail-register` 5 min. Details ARCHITECTURE 9c, §17.1 |
-| **Neuheiten stündlich** (Mails + Dokumente) | `scripts/neuheiten-stunde.ts`, Timer :01 (Europe/Berlin, seit 22.12.2026; vorher :07); alle Postfächer und Ablagen nur lesend, Vorschlag a–f, nie ausgeführt; stumm außer „⚠️ Dringend“ (Telegram-Diät); Vorlauf-Suche vor jedem Briefing. Details SYSTEMHANDBUCH 4.2, ARCHITECTURE 9e, §17.1 |
+| **Neuheiten stündlich** (Mails + Dokumente) | `scripts/neuheiten-stunde.ts`, Timer :01 (Europe/Berlin, seit 22.12.2026; vorher :07); alle Postfächer und Ablagen nur lesend, Vorschlag a–f, nie ausgeführt; stumm außer „⚠️ Dringend heute“ (Telegram-Diät, seit 22.12.2026 nur Frist heute mit Rechts-/Mahn-/Sicherheitsfolge); Vorlauf-Suche vor jedem Briefing. Details SYSTEMHANDBUCH 4.2, ARCHITECTURE 9e, §17.1 |
 | **Neuheiten-Sekretariat** | KI-Bewertung je Neuheit → Vorgang mit Kurzbezeichnung, Freigabe `Freigabe Vorgang <Kurz>` (`scripts/sekretariat-freigabe.ts`); Akte in Postgres, schreiben nur über `sekretariat/speicher.ts`, Korrektur `scripts/sekretariat-korrektur.ts`. Details SYSTEMHANDBUCH 4.2/4.2a, ARCHITECTURE 9f/9i, §17.1 |
 | **Reise-Import** | `/Austausch/reisen/<kennung>.json` → `artifacts/personal/travel/`, Timer 10 min, Kalendertermine mit Marker; `scripts/reise-kalender.ts`. Details ARCHITECTURE 9d, §17.1 |
 | **Report-Ablage** | täglich 03:00: Reports > 7 Tage → `ALTE REPORTS/`, nie löschen. Details ARCHITECTURE 9g, §17.1 |
@@ -383,7 +383,7 @@ Kurzreferenz. Langfassung je Feature: `docs/ARCHITECTURE.md` §17 (bis 13.12.202
 | **Banking-Wochencheck** | Mo 13:45, `scripts/banking-wochencheck.ts`, rein lesend → `report-banking-wochencheck-<YYYYMMDD>.md`. Details SYSTEMHANDBUCH 4.4, §17.1 |
 | **Morgen-/Abendbriefing** | 07:00/21:00 Ortszeit; Telegram nur Kurzfassung (`briefing/kurz.ts`), Vollfassung Dashboard; nur per Telegram, keine Mail; Probe `curl 'http://127.0.0.1:18789/api/internal/briefing-probe?art=morgen|abend'`. Details SYSTEMHANDBUCH 4.3, §17.1 |
 
-**Telegram-Diät (Owner 29.11.2026):** Zielwert ≤ 4 Nachrichten/Tag; Dringend je Vorgang einmal (Frist ≤ 3 Tage oder ≥ 5.000 € mit Frist). Details SYSTEMHANDBUCH 4.3, ARCHITECTURE §17.2.
+**Telegram-Diät (Owner 29.11.2026, Dringend neu 22.12.2026):** Zielwert ≤ 4 Nachrichten/Tag; Dringend je Vorgang einmal und nur „Für Sie“ mit Frist heute, die ein Owner-Handlungstermin mit Rechts-, Mahn-/Sperr- oder Sicherheitsfolge ist und nicht schon im Briefing stand (`sekretariat/dringend.ts`). Details SYSTEMHANDBUCH 4.3, ARCHITECTURE §17.2.
 
 **Banking nach Kontoinhaber (Owner 29.11.2026):** Inhaber nie aus der Bezeichnung raten; Abweichung zur Bank wird gemeldet, nicht überschrieben; cc setzt den Inhaber nur nach Freigabewort „Freigabe Inhaber …XXXX …“ über `renameAccount` (PATCH-Weg). Details ARCHITECTURE §17.3.
 

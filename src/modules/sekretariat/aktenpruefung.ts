@@ -13,6 +13,9 @@
  *   titel    — KI (stärkeres Modell) liest alle Belege des Vorgangs: Beschreibt der Titel die Sache des
  *              ganzen Vorgangs (falsch / zu eng)? Nur bei Vorgängen mit neuen Belegen seit der letzten Prüfung.
  *   fremd    — dieselbe KI: Belege, die sachlich nicht in den Vorgang gehören (nur gemeldet, nie verschoben).
+ *   frist    — „Frist laut Akte“ ist kein Owner-Handlungstermin (fristart.ts, Owner 22.12.2026 13:13 „Zuviel Alarm“):
+ *              Termin eines Dritten (Wartungsbeginn einer Firma, Anreise/Abreise, Zahlungseingang eines Kunden) oder ein
+ *              Nachfass-Datum eines abgelaufenen Wartens, das ein neues Warten überholt hat. Selbst korrigiert.
  *
  * Selbst korrigiert werden der Titel (nur bei gleichem Objektkürzel; alter Titel steht im Vermerk) und ein
  * überholter nächster Schritt (über `neuerSchritt`, wie die Rückkanäle). Alles andere ist ein Befund: Vermerk am Vorgang (je Befund einmal) und Liste im Report.
@@ -26,8 +29,10 @@ import { gesundheitImText } from './element.js';
 import { anwenden, neuerSchritt, schrittNachBuchungOhneKi, tatsachenVon } from './zahlungsabgleich.js';
 import type { Vorgang } from './lauf.js';
 import { bewegungenOhneVorgang } from './bewegungen.js';
+import { ownerDaten, vorgangsFrist, type ElementStand } from './lauf.js';
+import { fristArt } from './fristart.js';
 
-export type Regel = 'doppel' | 'objekt' | 'schritt' | 'liegt' | 'titel' | 'fremd' | 'zahlung' | 'familie';
+export type Regel = 'doppel' | 'objekt' | 'schritt' | 'liegt' | 'titel' | 'fremd' | 'zahlung' | 'familie' | 'frist';
 export interface Befund { vorgang: string; kurz: string | null; titel: string; regel: Regel; text: string; korrigiert: boolean }
 
 /** Was die Prüfung von einem Beleg braucht. */
@@ -189,6 +194,38 @@ export function titelAnnehmbar(alt: string, neu: unknown): string | null {
   return t;
 }
 
+/**
+ * frist: Ist die gespeicherte Frist kein Owner-Handlungstermin? Rein. Liefert die Korrektur oder null.
+ *  - Nachfass-Fristen („… ist nicht eingetroffen“) vor einem neuen, späteren Wartetermin sind überholt → erledigt.
+ *  - Die Frist wird neu aus den Owner-Terminen bestimmt (lauf.ts vorgangsFrist filtert Termine Dritter); die alte
+ *    wird nur ersetzt, wenn sie selbst kein Owner-Termin mehr ist. Das Datum bleibt im Beleg und steht im Vermerk.
+ */
+export function fristOhneHandlung(v: Vorgang, bewertungen: Array<ElementStand | undefined>, zeit: string):
+  { frist: string | null; fristAbgelaufen: string | null; ueberholt: number[]; text: string } | null {
+  const fristen = (Array.isArray(v.fristen) ? v.fristen : []) as Array<{ termin?: string; was?: string; erledigt?: string }>;
+  const wartTermin = v.status === 'wartet' ? (v as any).warten?.termin as string | undefined : undefined;
+  const ueberholt = fristen.map((f, i) => (!f.erledigt && wartTermin && fristArt(f.was) === 'nachfassen' && String(f.termin ?? '') < wartTermin ? i : -1)).filter((i) => i >= 0);
+  const offen = fristen.filter((f, i) => !f.erledigt && !ueberholt.includes(i)) as Vorgang['fristen'];
+  const neu = vorgangsFrist(bewertungen, zeit, offen);
+  const ownerTage = new Set<string>([
+    ...bewertungen.flatMap((st) => ownerDaten(st)),
+    ...(offen ?? []).map((f: any) => String(f.termin ?? '').slice(0, 10)),
+  ].filter((x): x is string => !!x));
+  const alt = v.frist ?? null;
+  /* Nur korrigieren, wenn das alte Datum nachweislich ein Termin eines Dritten oder ein überholtes Nachfass-Datum ist.
+     Eine Frist ohne Fundstelle (z. B. vom Owner direkt gesetzt) bleibt unangetastet. */
+  const dritte = bewertungen.flatMap((st) => st?.bewertung?.fakten?.fristen ?? []).filter((f) => f.datum === alt && fristArt(f.was) !== 'owner');
+  const ueberholtAlt = ueberholt.some((i) => String(fristen[i].termin ?? '') === alt);
+  const fristFalsch = !!alt && !ownerTage.has(alt) && (dritte.length > 0 || ueberholtAlt);
+  if (!fristFalsch && !ueberholt.length) return null;
+  const grund = dritte.length ? `Termin eines Dritten: „${String(dritte[0].was).slice(0, 120)}“` : 'Nachfass-Datum eines abgelaufenen Wartens, überholt durch neues Warten';
+  const teile = [
+    fristFalsch ? `Frist ${alt} ist kein Owner-Handlungstermin (${grund}); Frist jetzt ${neu.frist ?? (neu.fristAbgelaufen ? `abgelaufen ${neu.fristAbgelaufen}` : 'keine')}.` : '',
+    ueberholt.length ? `${ueberholt.length} Nachfass-Frist(en) erledigt: neues Warten bis ${wartTermin}.` : '',
+  ].filter(Boolean);
+  return { frist: fristFalsch ? neu.frist : alt, fristAbgelaufen: fristFalsch ? neu.fristAbgelaufen : (v.fristAbgelaufen ?? null), ueberholt, text: teile.join(' ') };
+}
+
 export interface PruefOptionen {
   zustand: string; jetzt?: Date; log?: (s: string) => void;
   /** KI für die Titelprüfung (stärkeres Modell); ohne KI nur die festen Regeln. */
@@ -210,7 +247,9 @@ export async function aktenpruefung(o: PruefOptionen): Promise<{ geprueft: numbe
   const { rows: el } = await query<{ vorgang: string; d: any }>(
     `SELECT daten->>'vorgang' vorgang, daten d FROM sek_elemente WHERE daten->>'vorgang' = ANY($1)`, [vorgaenge.map((v) => v.kennung)]);
   const belege = new Map<string, BelegKurz[]>();
+  const bewertungen = new Map<string, ElementStand[]>();
   for (const { vorgang, d } of el) {
+    (bewertungen.get(vorgang) ?? bewertungen.set(vorgang, []).get(vorgang)!).push(d as ElementStand);
     const f = d?.bewertung?.fakten ?? {};
     (belege.get(vorgang) ?? belege.set(vorgang, []).get(vorgang)!).push({
       kennung: d.kennung, typ: d.typ ?? 'datei', titel: String(d.titel ?? ''), von: String(d.von ?? ''), datum: String(d.datum ?? ''),
@@ -245,12 +284,28 @@ export async function aktenpruefung(o: PruefOptionen): Promise<{ geprueft: numbe
   const { rows: ob } = await query<{ titel: string }>(`SELECT titel FROM sek_bezuege WHERE art = 'objekt' AND status = 'aktiv'`);
   const objekte = ob.map((r) => r.titel);
 
+  let korrigiertFrist = 0;
   const befunde: Befund[] = [...doppelte(vorgaenge, belege), ...doppelteGegenErledigt(vorgaenge, erledigt, belege, vertraegeVon)];
   for (const v of vorgaenge) {
     const ob = objektWiderspruch(v, objektBezuege.get(v.kennung) ?? [], objekte); if (ob) befunde.push(ob);
     befunde.push(...schrittWiderspruch(v));
     const lb = liegtBrach(v, heute); if (lb) befunde.push(lb);
     const fa = familieOhneMandant(v); if (fa) befunde.push(fa);
+  }
+
+  /* frist: Fristen ohne Owner-Handlung selbst korrigieren (Owner 22.12.2026 13:13). */
+  for (const v of vorgaenge) {
+    const k = fristOhneHandlung(v, bewertungen.get(v.kennung) ?? [], zeit);
+    if (!k) continue;
+    if (!o.trocken) {
+      await aendereVorgang(o.zustand, v.kennung, (x: any) => {
+        x.frist = k.frist; x.fristAbgelaufen = k.fristAbgelaufen;
+        for (const i of k.ueberholt) if (x.fristen?.[i]) x.fristen[i].erledigt = zeit;
+        x.aktualisiert = zeit;
+      }, { abbild: false, akteur: 'aktenpruefung', quelle: 'aktenpruefung.frist' });
+      korrigiertFrist++;
+    }
+    befunde.push({ vorgang: v.kennung, kurz: v.kurz ?? null, titel: v.titel, regel: 'frist', korrigiert: !o.trocken, text: k.text });
   }
 
   /* Rückwärtsprüfung (Owner 13.12.2026, Baustein 4): von den Bankumsätzen aus. Eine Bewegung ohne Vorgang, deren
@@ -268,7 +323,7 @@ export async function aktenpruefung(o: PruefOptionen): Promise<{ geprueft: numbe
     }
   } catch (e: any) { log(`[aktenpruefung] Rückwärtsprüfung: ${String(e?.message ?? e).slice(0, 160)}`); }
 
-  let korrigiert = 0, kosten = 0;
+  let korrigiert = korrigiertFrist, kosten = 0;
   if (o.ki) {
     for (const v of vorgaenge) {
       const bl = belege.get(v.kennung) ?? [];
@@ -342,7 +397,7 @@ export function pruefReport(r: { geprueft: number; befunde: Befund[]; korrigiert
   if (!r.befunde.length) return null;
   const NAMEN: Record<Regel, string> = { doppel: 'Mögliche Doppelvorgänge', objekt: 'Objekt im Titel ≠ Objektfeld',
     schritt: 'Nächster Schritt widerspricht Tatsachen', liegt: 'Liegengeblieben', titel: 'Titel', fremd: 'Beleg im falschen Vorgang', zahlung: 'Bankumsatz ohne Vorgang (Rückwärtsprüfung)',
-    familie: 'Familien-Vorgang ohne Mandant „familie“' };
+    familie: 'Familien-Vorgang ohne Mandant „familie“', frist: 'Frist ohne Owner-Handlung (korrigiert)' };
   const zeilen: string[] = [];
   for (const regel of Object.keys(NAMEN) as Regel[]) {
     const l = r.befunde.filter((b) => b.regel === regel);
@@ -354,7 +409,7 @@ export function pruefReport(r: { geprueft: number; befunde: Befund[]; korrigiert
     `titel: Aktenprüfung ${heute.split('-').reverse().join('.')}`,
     `status: ${offen.length ? 'hinweis' : 'ok'}`,
     `aufgabe: Tägliche Prüfung aller offenen Vorgänge auf Doppel, Widersprüche und falsche Titel`,
-    `ergebnis: ${JSON.stringify([`${r.geprueft} Vorgänge geprüft`, `${r.korrigiert} Titel selbst korrigiert`, `${offen.length} Befund(e) zur Durchsicht`])}`,
+    `ergebnis: ${JSON.stringify([`${r.geprueft} Vorgänge geprüft`, `${r.korrigiert} selbst korrigiert (Titel, Schritt, Frist)`, `${offen.length} Befund(e) zur Durchsicht`])}`,
     `aktion: ${offen.length ? '"Befunde in der Liste durchsehen; je Vorgang steht ein Vermerk in der Akte"' : 'keine'}`,
     'tests: n/a', 'rote_zone: nein', 'dauer_min: 1',
     '---',

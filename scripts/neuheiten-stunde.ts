@@ -23,7 +23,8 @@
 import { lastschriftenWarten } from '../src/modules/sekretariat/warten.js';
 import { anschaffungenWarten } from '../src/modules/sekretariat/anschaffung.js';
 import { ohneAusgang, ausgangAbschnitt, AUSGANG_MARKE } from '../src/modules/sekretariat/altbestand.js';
-import { termineFaelligPruefen, terminDringend, type TerminMerker } from '../src/modules/sekretariat/termine.js';
+import { termineFaelligPruefen } from '../src/modules/sekretariat/termine.js';
+import { dringendHeute, dringendHeuteStand, type DringendHeuteMerker } from '../src/modules/sekretariat/dringend.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -49,8 +50,8 @@ import { kurzId } from '../src/modules/mail-register/relevanz.js';
 import { hansDampfPostfach } from '../src/modules/absender/index.js';
 import { hansDampfEingang } from '../src/modules/absender/eingang.js';
 import {
-  anthropicClient, ladeKontext, mieterErsetzer, ohneZugangsdaten, ladeKorrekturen, korrekturZeilen, verarbeite, ladeSpeicher, stundenReportSekretariat, dringendAuswahl, dringendGrundstand, betraegeVon,
-  vorgangsZeilen, vorgangsTabelle, einzelTabelle, type Element, type LaufErgebnis, type Vorgang, type DringendMerker, type ElementStand,
+  anthropicClient, ladeKontext, mieterErsetzer, ohneZugangsdaten, ladeKorrekturen, korrekturZeilen, verarbeite, ladeSpeicher, stundenReportSekretariat, betraegeVon,
+  vorgangsZeilen, vorgangsTabelle, einzelTabelle, type Element, type LaufErgebnis, type Vorgang, type ElementStand,
   /* Eigener Name: `freigabeZeilen` aus neuheiten/bericht (Regel-Lauf) und aus
      sekretariat/bericht (Vorgänge) waren beide unter demselben Namen
      importiert — welcher galt, hing vom Lader ab (Befund 07.11.2026). */
@@ -400,12 +401,11 @@ async function lauf(): Promise<number> {
 // ── Sekretariat (Spec Neuheiten-Sekretariat v1, Stufe 1 des Baus) ─────────
 
 const SEK_ZUSTAND = path.join(PERSONAL, 'sekretariat');
-/** Dringend-Merker je Vorgang (Telegram-Diät 29.11.2026). */
-const DRINGEND_MERKER = path.join(SEK_ZUSTAND, 'dringend-gemeldet.json');
+/* Alte Merker dringend-gemeldet.json und termin-dringend-gemeldet.json (bis 22.12.2026) werden nicht mehr geschrieben. */
 /** Dringend-Zeilen, deren Zustellung scheiterte — gehen im nächsten Lauf mit. */
 const DRINGEND_AUSSTEHEND = path.join(SEK_ZUSTAND, 'dringend-ausstehend.json');
-/** Umbau Stufe 5: Merker der Terminüberwachung (`<kennung>#<termin>#bald|ueberfaellig`). */
-const TERMIN_MERKER = path.join(SEK_ZUSTAND, 'termin-dringend-gemeldet.json');
+/** Merker der neuen Dringend-Regel (22.12.2026): Kennung → Zeit der Meldung, je Vorgang einmal. */
+const DRINGEND_HEUTE_MERKER = path.join(SEK_ZUSTAND, 'dringend-heute-gemeldet.json');
 const SEK_EINSTELLUNGEN = path.join(SEK_ZUSTAND, 'einstellungen.json');
 const sekNachlauf = argv.includes('--sekretariat-nachlauf');
 /** Nur den Nachlauf-Report aus dem Speicher neu schreiben — ohne Erfassen, ohne KI. */
@@ -1113,23 +1113,23 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
      Ausnahme: Frist ≤ 2 Tage ab Erfassung oder Betrag ≥ 1.000 €. Netz-Treffer
      ohne Vorgang nie; der iCloud-Hinweis nur noch im Morgenbriefing. */
   /* Die Vorlauf-Suche meldet nicht: 15 Minuten später zeigt das Briefing dieselben Vorgänge. */
-  /* Telegram-Diät 29.11.2026: je Vorgang genau einmal (Merker DRINGEND_MERKER), erneut nur
-     bei näherer Frist. Ohne Merkdatei gilt alles vor diesem Lauf Entstandene als gemeldet. */
-  const merkerAlt = fs.existsSync(DRINGEND_MERKER)
-    ? ladeJsonSicher<DringendMerker>(DRINGEND_MERKER) as DringendMerker
-    : dringendGrundstand(stand.vorgaenge, new Date(beginn));
-  const auswahl = vb ? { zeilen: [] as string[], merker: merkerAlt, gemeldet: [] as string[] }
-    : dringendAuswahl({ ergebnis, elemente: stand.elemente, jetzt, merker: merkerAlt });
-  /* Nicht zugestellte Meldungen des Vorlaufs kommen im nächsten Lauf wieder mit (Review 29.11.2026):
-     dringendAuswahl sieht nur die Vorgänge DIESES Laufs. */
+  /* NEU 22.12.2026 (Owner 13:13 „Zuviel Alarm. Warum?“): Dringend nur noch aus der Sekretariat-Liste wie Briefing und
+     Dashboard, und nur bei Frist HEUTE mit Rechts-, Mahn-/Sperr- oder Sicherheitsfolge, nicht schon im Briefing, je
+     Vorgang einmal (sekretariat/dringend.ts). Die alten Auslöser — Betrag ≥ 5.000 € mit Frist (bericht.ts
+     dringendAuswahl) und jede Frist ≤ 3 Tage/überfällig aus der Terminliste (termine.ts terminDringend) — melden
+     nicht mehr; ihre Merkdateien bleiben unverändert liegen (Rückweg). */
   const ausstehend = vb ? [] : (ladeJsonSicher<{ zeilen?: string[] }>(DRINGEND_AUSSTEHEND).zeilen ?? []);
-  /* Umbau Stufe 5: Fristen aus der EINEN Terminliste über alle offenen/wartenden Vorgänge — auch überfällige und
-     KI-Fristen von Vorgängen, die dieser Lauf nicht berührt hat. Je Vorgang/Termin/Phase genau einmal. */
-  const terminMerkerAlt = ladeJsonSicher<TerminMerker>(TERMIN_MERKER) as TerminMerker;
-  const td = vb ? { zeilen: [] as string[], merker: terminMerkerAlt, gemeldet: [] as string[] }
-    : terminDringend({ vorgaenge: stand.vorgaenge, jetzt, merker: terminMerkerAlt,
-      schonGemeldet: (k, t) => auswahl.merker[k]?.frist === t });
-  const dringend = [...new Set([...ausstehend, ...auswahl.zeilen.map(ohneMieter), ...td.zeilen.map(ohneMieter)])];
+  const heuteMerkerAlt = ladeJsonSicher<DringendHeuteMerker>(DRINGEND_HEUTE_MERKER) as DringendHeuteMerker;
+  let dh = { zeilen: [] as string[], merker: heuteMerkerAlt, gemeldet: [] as string[] };
+  if (!vb) {
+    const { query, closePool } = await import('../src/shared/db/index.js');
+    try {
+      const st = await dringendHeuteStand((q, p) => query(q, p as any[]), jetzt);
+      dh = dringendHeute({ ...st, jetzt, merker: heuteMerkerAlt });
+    } catch (e: any) { hinweise.push(`Dringend-Prüfung nicht möglich: ${String(e?.message ?? e).slice(0, 160)}`); }
+    finally { await closePool(); }
+  }
+  const dringend = [...new Set([...ausstehend, ...dh.zeilen.map(ohneMieter)])];
   let zugestellt = !dringend.length;
   if (dringend.length) {
     await fetch('http://127.0.0.1:18789/api/internal/notify', {
@@ -1143,8 +1143,7 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
   /* Merker immer fortschreiben (die Auswahl gilt als gemeldet); scheitert die Zustellung, bleiben die
      Zeilen in DRINGEND_AUSSTEHEND und gehen im nächsten Lauf mit. */
   if (!probe && !vb) {
-    schreibeJsonAtomar(DRINGEND_MERKER, auswahl.merker);
-    schreibeJsonAtomar(TERMIN_MERKER, td.merker);
+    schreibeJsonAtomar(DRINGEND_HEUTE_MERKER, dh.merker);
     if (zugestellt) { if (ausstehend.length) schreibeJsonAtomar(DRINGEND_AUSSTEHEND, { zeilen: [] }); }
     else schreibeJsonAtomar(DRINGEND_AUSSTEHEND, { zeilen: dringend, seit: new Date().toISOString() });
   }

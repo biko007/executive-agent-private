@@ -15,6 +15,7 @@
  *   laeufe.jsonl         Zähler je Stufe und Lauf (Statuskette)
  */
 
+import { istOwnerFrist } from './fristart.js';
 import { sperrFolge } from './wiederaufnahme.js';
 import { beendeWarten } from './warten.js';
 import { istWiedervorlage, postWecktWiedervorlage } from './ruhen.js';
@@ -374,6 +375,20 @@ function vorgangPerGeschwister(e: Element, alle: ElementStand[], ids: Set<string
 }
 
 /**
+ * Owner-Handlungstermine eines Elements: Fristen mit Owner-Handlung (fristart.ts) und `bis` — `bis` aber nicht, wenn
+ * die KI dort nur das Datum eines Dritten übernommen hat (gleiches Datum wie ein Termin eines Dritten und keine
+ * Owner-Frist an dem Tag; Befund 22.12.2026: MG24 WMZ „Beginn Überprüfung … durch Fa. Maurer“, N24 Zahlungseingang).
+ */
+export function ownerDaten(st: ElementStand | undefined): string[] {
+  if (!st?.bewertung) return [];
+  const fr = st.bewertung.fakten?.fristen ?? [];
+  const owner = fr.filter((f) => istOwnerFrist(f.was)).map((f) => f.datum);
+  const dritte = new Set(fr.filter((f) => !istOwnerFrist(f.was)).map((f) => f.datum));
+  const bis = st.bewertung.bis;
+  return [...(bis && !(dritte.has(bis) && !owner.includes(bis)) ? [bis] : []), ...owner].filter(Boolean) as string[];
+}
+
+/**
  * Vorgangsfrist aus allen Elementen: die nächste Frist ab heute. Eine Frist
  * aus einem Dokument, die schon vorbei ist, ist keine Vorgangsfrist — sie wird
  * als „abgelaufen – prüfen" geführt (Chat-Review 27.10.2026: 31.12.2024,
@@ -384,7 +399,9 @@ export function vorgangsFrist(elemente: Array<ElementStand | undefined>, jetztIs
   const heute = jetztIso.slice(0, 10);
   /* Offene Owner-/cc-Fristen zählen mit: ein neues Element darf sie nicht verdrängen (v-02785f44, 10.11.2026). */
   const offen = (Array.isArray(eigene) ? eigene : []).filter((f) => f && !f.erledigt).map((f) => f.termin?.slice(0, 10));
-  const alle = [...elemente.flatMap((st) => st?.bewertung ? [st.bewertung.bis, ...st.bewertung.fakten.fristen.map((f) => f.datum)] : []), ...offen]
+  /* Nur Owner-Handlungstermine (fristart.ts, Owner 22.12.2026 13:13 „Zuviel Alarm“): Anreise/Abreise, Arbeitsbeginn einer
+     Firma oder der Zahlungseingang eines Kunden sind Daten in der Akte, keine Frist. */
+  const alle = [...elemente.flatMap((st) => ownerDaten(st)), ...offen]
     .filter((x): x is string => !!x).sort();
   const kuenftig = alle.filter((d) => d >= heute);
   return { frist: kuenftig[0] ?? null, fristAbgelaufen: kuenftig.length ? null : alle[alle.length - 1] ?? null };
