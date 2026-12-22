@@ -21,8 +21,9 @@ function setze(schluessel: string, eingabe1: string, eingabe2 = eingabe1, vorher
     env: { ...process.env, OPENCLAW_ENV_DATEI: env, SECRET_SETZEN_OHNE_DIENSTE: '1' },
     encoding: 'utf-8',
   });
-  /* Gelesen wie gmx-einrichten.sh: set -a; source. */
-  const gelesen = spawnSync('bash', ['-c', `set -a; . "$1"; set +a; printf '%s' "\${${schluessel}-__FEHLT__}"`, '_', env], { encoding: 'utf-8' }).stdout;
+  /* Gelesen wie gmx-einrichten.sh: set -a; source. Nur mit PATH, ohne geerbte Umgebung: Lief der Test in einer Shell
+     mit geladener echter env-Datei, las er sonst den echten Wert und gab ihn in der Fehlermeldung aus (22.12.2026). */
+  const gelesen = spawnSync('bash', ['-c', `set -a; . "$1"; set +a; printf '%s' "\${${schluessel}-__FEHLT__}"`, '_', env], { encoding: 'utf-8', env: { PATH: process.env.PATH ?? '/usr/bin:/bin' } }).stdout;
   const inhalt = fs.readFileSync(env, 'utf-8');
   fs.rmSync(dir, { recursive: true, force: true });
   return { code: r.status, aus: r.stdout + r.stderr, gelesen, inhalt };
