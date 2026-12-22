@@ -24,7 +24,7 @@ import dns from 'node:dns/promises';
 import net from 'node:net';
 
 export type AbmeldeVariante = 'a' | 'b' | 'c' | 'd';
-export type AbmeldeErgebnis = 'abgemeldet' | 'nur-mail' | 'formular' | 'nicht-moeglich' | 'fehlgeschlagen' | 'fremdes-postfach' | 'offen';
+export type AbmeldeErgebnis = 'abgemeldet' | 'mail-gesendet' | 'nur-mail' | 'formular' | 'nicht-moeglich' | 'fehlgeschlagen' | 'fremdes-postfach' | 'offen';
 
 export interface SpamEintrag {
   adresse: string;
@@ -38,6 +38,8 @@ export interface SpamEintrag {
   abmeldung: { ergebnis: AbmeldeErgebnis; variante: AbmeldeVariante | null; zeit: string; code?: number; hinweis?: string };
   /** Verschieben in den Spam-Ordner: ja | schon im Spam | fremdes Postfach | nicht möglich: <Grund> */
   verschoben: string;
+  /** Abmelde-Mail (Owner 22.12.2026 16:59): Zeit, Zieladresse, Absendepostfach. */
+  abmeldeMail?: { zeit: string; an: string; postfach: string };
   /** Post nach der Abmeldung (für „ignoriert Abmeldung“). */
   spaetePost?: { anzahl: number; letzte: string };
 }
@@ -71,15 +73,17 @@ export function spamTreffer(liste: SpamEintrag[], von: string | null | undefined
   return a ? liste.find((x) => x.adresse === a) ?? null : null;
 }
 
+const abgemeldet = (x: SpamEintrag) => x.abmeldung.ergebnis === 'abgemeldet' || x.abmeldung.ergebnis === 'mail-gesendet';
+
 /** Post eines Absenders nach der Abmeldung vermerken (rein; verändert den Eintrag). */
 export function merkeSpaetePost(x: SpamEintrag, datum: string): void {
-  if (x.abmeldung.ergebnis !== 'abgemeldet' || !datum || datum <= x.abmeldung.zeit) return;
+  if (!abgemeldet(x) || !datum || datum <= x.abmeldung.zeit) return;
   x.spaetePost = { anzahl: (x.spaetePost?.anzahl ?? 0) + 1, letzte: !x.spaetePost || datum > x.spaetePost.letzte ? datum : x.spaetePost.letzte };
 }
 
 /** „ignoriert Abmeldung“: abgemeldet und danach Post, die mehr als 14 Tage nach der Abmeldung kam (rein). */
 export function ignoriertAbmeldung(x: SpamEintrag): boolean {
-  if (x.abmeldung.ergebnis !== 'abgemeldet' || !x.spaetePost) return false;
+  if (!abgemeldet(x) || !x.spaetePost) return false;
   return Date.parse(x.spaetePost.letzte) - Date.parse(x.abmeldung.zeit) > IGNORIERT_NACH_TAGEN * 86_400_000;
 }
 
@@ -95,9 +99,12 @@ export function abmeldeWeg(kopf: { listUnsubscribe?: string | null; listUnsubscr
   if (!teile.length && roh.trim()) teile.push(...roh.split(',').map((s) => s.trim()).filter(Boolean));
   const https = teile.find((t) => /^https:\/\//i.test(t));
   const mailto = teile.find((t) => /^mailto:/i.test(t));
-  if (https && /list-unsubscribe\s*=\s*one-click/i.test(String(kopf.listUnsubscribePost ?? ''))) return { variante: 'a', url: https };
-  if (https) return { variante: 'b', url: https };
-  if (mailto) return { variante: 'c', mailto };
+  /* Reihenfolge (Owner 22.12.2026 16:59): Ein-Klick per HTTPS, sonst mailto, sonst HTTPS ohne Ein-Klick. Die übrigen Wege
+     stehen mit im Ergebnis — schlägt der erste fehl, versucht spamAusfuehren den nächsten. */
+  const neben = { ...(https ? { url: https } : {}), ...(mailto ? { mailto } : {}) };
+  if (https && /list-unsubscribe\s*=\s*one-click/i.test(String(kopf.listUnsubscribePost ?? ''))) return { variante: 'a', ...neben };
+  if (mailto) return { variante: 'c', ...neben };
+  if (https) return { variante: 'b', ...neben };
   return { variante: 'd' };
 }
 
@@ -188,6 +195,7 @@ export async function abmelden(weg: AbmeldeWeg, o: { abruf?: typeof fetch; nachs
 export function spamSatz(x: Pick<SpamEintrag, 'abmeldung' | 'eigenesPostfach'>): string {
   if (!x.eigenesPostfach) return 'Fremdes Postfach – Absender nur in bikosoc ausgeblendet';
   if (x.abmeldung.ergebnis === 'abgemeldet') return 'Abgemeldet und gesperrt';
+  if (x.abmeldung.ergebnis === 'mail-gesendet') return 'Abgemeldet (Abmelde-Mail gesendet) und gesperrt';
   if (x.abmeldung.ergebnis === 'nur-mail') return 'Abmeldung nur per Mail möglich – Absender gesperrt';
   return 'Abmeldung nicht möglich – Absender gesperrt';
 }

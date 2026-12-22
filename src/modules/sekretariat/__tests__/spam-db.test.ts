@@ -92,8 +92,47 @@ describe('spamAusfuehren (eigenes Postfach, Test-Doppel)', () => {
       kopf: async () => ({ listUnsubscribe: '<https://shop.example/u>', listUnsubscribePost: 'List-Unsubscribe=One-Click' }),
       abmelden: async (w) => { expect(w.variante).toBe('a'); return { ergebnis: 'abgemeldet', code: 200 }; },
       ordner: async (_e, richtung) => { expect(richtung).toBe('hin'); return 'ja'; },
+      abmeldeMail: async () => { throw new Error('Variante a gelang – keine Mail'); },
     });
     expect(r.satz).toBe('Abgemeldet und gesperrt');
     expect(r.eintrag).toMatchObject({ verschoben: 'ja', eigenesPostfach: true, abmeldung: { ergebnis: 'abgemeldet', variante: 'a', code: 200 } });
+  });
+});
+
+describe('Abmelde-Mail (Test-Doppel, kein echter Versand)', () => {
+  const kopf = async () => ({ listUnsubscribe: '<mailto:leave@list.example.org?subject=stop>', listUnsubscribePost: null, an: ['jbickel@yahoo.example'] });
+  test('nur nach Owner-Klick, nur von der Empfängeradresse, höchstens eine je Absender', async () => {
+    process.env.YAHOO_USER = 'jbickel@yahoo.example';
+    const am = await import('../abmelde-mail.js');
+    const sp = await import('../speicher.js');
+    await sp.schreibeAlles(db as any, { vorgaenge: [], elemente: {
+      'm-0000ff10': { typ: 'mail', quelle: 'yahoo', netz: [], kette: {}, kennung: 'm-0000ff10', datum: '2026-12-21T08:00:00Z', titel: 'News', von: 'news@list.example.org', status: 'netz', begruendung: 'x', beleg: 'x' },
+    } } as any);
+    const gesendet: any[] = [];
+    const versand = async (pf: any, n: any) => { gesendet.push({ pf, n }); };
+    /* ohne Owner-Entscheidung „spam“ an der Mail: nichts */
+    expect((await am.sendeAbmeldeMail(zustand, 'm-0000ff10', 'dashboard:biko', { kopf, versand })).grund).toContain('keine Owner-Entscheidung');
+    await zu.elementEntscheiden(zustand, 'm-0000ff10', { art: 'spam' }, 'dashboard:biko', jetzt).catch(() => null);
+    /* nicht aus dem Dashboard: nichts */
+    expect((await am.sendeAbmeldeMail(zustand, 'm-0000ff10', 'hans-dampf', { kopf, versand })).gesendet).toBe(false);
+    /* Newsletter ging an eine andere Adresse: nichts */
+    expect((await am.sendeAbmeldeMail(zustand, 'm-0000ff10', 'dashboard:biko', { kopf: async () => ({ ...(await kopf()), an: ['jemand@anders.example'] }), versand })).grund).toContain('ging nicht an');
+    const r = await am.sendeAbmeldeMail(zustand, 'm-0000ff10', 'dashboard:biko', { kopf, versand, jetzt });
+    expect(r).toEqual({ gesendet: true, an: 'leave@list.example.org', postfach: 'jbickel@yahoo.example' });
+    expect(gesendet).toEqual([{ pf: { quelle: 'yahoo', adresse: 'jbickel@yahoo.example' }, n: { an: 'leave@list.example.org', betreff: 'stop', text: '' } }]);
+    expect((await am.sendeAbmeldeMail(zustand, 'm-0000ff10', 'dashboard:biko', { kopf, versand, jetzt })).grund).toContain('schon eine Abmelde-Mail');
+    expect(gesendet).toHaveLength(1);
+    expect(am.ladeAbmeldeMails(zustand)[0]).toMatchObject({ absender: 'news@list.example.org', an: 'leave@list.example.org', postfach: 'jbickel@yahoo.example' });
+  });
+  test('Tagesgrenze 100', async () => {
+    const am = await import('../abmelde-mail.js');
+    const datei = path.join(zustand, 'abmelde-mails.jsonl');
+    fs.appendFileSync(datei, Array.from({ length: 100 }, (_, i) => JSON.stringify({ zeit: '2026-12-22T10:00:00Z', datum: '2026-12-22', absender: `x${i}@a.example`, an: 'u@a.example', postfach: 'p', element: 'm', von: 'dashboard:biko' })).join('\n') + '\n');
+    const sp = await import('../speicher.js');
+    await sp.schreibeAlles(db as any, { vorgaenge: [], elemente: {
+      'm-0000ff11': { typ: 'mail', quelle: 'yahoo', netz: [], kette: {}, kennung: 'm-0000ff11', datum: '2026-12-21T08:00:00Z', titel: 'News2', von: 'neu@list2.example.org', status: 'abgelegt', begruendung: 'x', beleg: 'x', ownerEntscheidung: { art: 'spam', zeit: 'x', von: 'dashboard:biko' } },
+    } } as any);
+    const r = await am.sendeAbmeldeMail(zustand, 'm-0000ff11', 'dashboard:biko', { kopf, versand: async () => { throw new Error('darf nicht senden'); }, jetzt });
+    expect(r.grund).toContain('Tagesgrenze');
   });
 });

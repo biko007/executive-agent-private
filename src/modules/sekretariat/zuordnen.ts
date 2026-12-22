@@ -38,7 +38,8 @@ import { originalAnsicht } from './original.js';
 import { ladeOffeneEigene } from './gesendet.js';
 import { vermerkeOwnerUrteil } from './stichprobe.js';
 import { ladeRegeln } from '../mail-register/relevanz.js';
-import { absenderAdresse, istEigenesPostfach, ladeSpam, speichereSpam, abmeldeWeg, abmelden, spamSatz, type SpamEintrag } from './spam.js';
+import { absenderAdresse, istEigenesPostfach, ladeSpam, speichereSpam, abmeldeWeg, abmelden, spamSatz, type SpamEintrag, type AbmeldeVariante } from './spam.js';
+import { sendeAbmeldeMail, type AbmeldeMailErgebnis } from './abmelde-mail.js';
 import { abmeldeKopf } from './original.js';
 import { spamOrdner } from './spam-postfach.js';
 
@@ -548,15 +549,21 @@ const SPAM_ZEIT_MS = 40_000;
 const mitFrist = <T>(p: Promise<T>, ersatz: T, ms = SPAM_ZEIT_MS): Promise<T> =>
   Promise.race([p.catch(() => ersatz), new Promise<T>((r) => setTimeout(() => r(ersatz), ms))]);
 
-/** Abmelden (eigene Postfächer), Spam-Liste schreiben, Mail in den Spam-Ordner. Wirft nicht. */
+/**
+ * Abmelden (eigene Postfächer), Spam-Liste schreiben, Mail in den Spam-Ordner. Wirft nicht.
+ * Wege der Reihe nach (Owner 22.12.2026 16:59): a) Ein-Klick-HTTPS, c) Abmelde-Mail an die mailto-Adresse (abmelde-mail.ts,
+ * einzige Sendefunktion), b) HTTPS ohne Ein-Klick; der erste Erfolg zählt. Danach in jedem Fall Sperre.
+ */
 export async function spamAusfuehren(zustand: string, e: ElementStand, adresse: string, actor: string, zeit: string,
-  o: { kopf?: typeof abmeldeKopf; abmelden?: typeof abmelden; ordner?: typeof spamOrdner } = {}): Promise<{ satz: string; eintrag: SpamEintrag }> {
+  o: { kopf?: typeof abmeldeKopf; abmelden?: typeof abmelden; ordner?: typeof spamOrdner; abmeldeMail?: typeof sendeAbmeldeMail } = {}): Promise<{ satz: string; eintrag: SpamEintrag }> {
   const eigen = istEigenesPostfach(e.quelle);
   let abmeldung: SpamEintrag['abmeldung'] = { ergebnis: 'fremdes-postfach', variante: null, zeit };
   let verschoben = 'fremdes Postfach';
+  let abmeldeMail: SpamEintrag['abmeldeMail'];
   if (eigen) {
+    const kopfHolen = o.kopf ?? abmeldeKopf;
     const [kopf, ordner] = await Promise.all([
-      mitFrist((o.kopf ?? abmeldeKopf)(e).then((k) => ({ k, fehler: null as string | null })), { k: null, fehler: 'Zeitüberschreitung' } as any)
+      mitFrist(kopfHolen(e).then((k) => ({ k, fehler: null as string | null })), { k: null, fehler: 'Zeitüberschreitung' } as any)
         .catch((x: any) => ({ k: null, fehler: String(x?.message ?? x).slice(0, 80) })),
       mitFrist((o.ordner ?? spamOrdner)(e, 'hin'), 'nicht möglich: Zeitüberschreitung'),
     ]);
@@ -564,15 +571,37 @@ export async function spamAusfuehren(zustand: string, e: ElementStand, adresse: 
     if (!kopf.k) abmeldung = { ergebnis: 'nicht-moeglich', variante: null, zeit, hinweis: `Kopf nicht lesbar: ${kopf.fehler ?? 'unbekannt'}` };
     else {
       const weg = abmeldeWeg(kopf.k);
-      const a = await mitFrist((o.abmelden ?? abmelden)(weg), { ergebnis: 'fehlgeschlagen' as const, hinweis: 'Zeitüberschreitung' });
-      abmeldung = { ergebnis: a.ergebnis, variante: weg.variante, zeit: new Date().toISOString(), ...(a.code ? { code: a.code } : {}), ...(a.hinweis ? { hinweis: a.hinweis } : {}) };
+      const versuche: AbmeldeVariante[] = weg.variante === 'd' ? [] : [
+        ...(weg.variante === 'a' ? ['a' as const] : []), ...(weg.mailto ? ['c' as const] : []), ...(weg.url ? ['b' as const] : [])];
+      abmeldung = { ergebnis: 'nicht-moeglich', variante: 'd', zeit, hinweis: 'kein Abmelde-Kopf' };
+      const gruende: string[] = [];
+      for (const v of versuche) {
+        if (v === 'c') {
+          const m: AbmeldeMailErgebnis = await mitFrist((o.abmeldeMail ?? sendeAbmeldeMail)(zustand, e.kennung, actor, { kopf: async () => kopf.k! }),
+            { gesendet: false, grund: 'Zeitüberschreitung' }).catch((x: any) => ({ gesendet: false, grund: String(x?.message ?? x).slice(0, 80) }));
+          if (m.gesendet) {
+            abmeldeMail = { zeit: new Date().toISOString(), an: m.an!, postfach: m.postfach! };
+            abmeldung = { ergebnis: 'mail-gesendet', variante: 'c', zeit: abmeldeMail.zeit, hinweis: `Abmelde-Mail an ${m.an} aus ${m.postfach}` };
+            break;
+          }
+          gruende.push(`Mail: ${m.grund}`);
+          abmeldung = { ergebnis: 'nur-mail', variante: 'c', zeit, hinweis: gruende.join('; ') };
+          continue;
+        }
+        const a = await mitFrist((o.abmelden ?? abmelden)({ variante: v, url: weg.url }), { ergebnis: 'fehlgeschlagen' as const, hinweis: 'Zeitüberschreitung' });
+        abmeldung = { ergebnis: a.ergebnis, variante: v, zeit: new Date().toISOString(), ...(a.code ? { code: a.code } : {}),
+          ...(a.hinweis || gruende.length ? { hinweis: [...gruende, a.hinweis].filter(Boolean).join('; ') } : {}) };
+        if (a.ergebnis === 'abgemeldet') break;
+        gruende.push(`${v === 'a' ? 'Ein-Klick' : 'HTTPS'}: ${a.hinweis ?? a.ergebnis}`);
+      }
     }
   }
-  const eintrag: SpamEintrag = { adresse, seit: zeit, von: actor, element: e.kennung, quelle: e.quelle, titel: e.titel.slice(0, 140), eigenesPostfach: eigen, abmeldung, verschoben };
+  const eintrag: SpamEintrag = { adresse, seit: zeit, von: actor, element: e.kennung, quelle: e.quelle, titel: e.titel.slice(0, 140), eigenesPostfach: eigen, abmeldung, verschoben,
+    ...(abmeldeMail ? { abmeldeMail } : {}) };
   const liste = ladeSpam(zustand).filter((x) => x.adresse !== adresse);
   speichereSpam(zustand, [eintrag, ...liste]);
   await auditLog({ actor, module: 'sekretariat', action: 'spam.sperren', entityType: 'absender', entityId: adresse,
-    after: { abmeldung: abmeldung.ergebnis, variante: abmeldung.variante, code: abmeldung.code ?? null, verschoben }, source: 'dashboard' }).catch(() => {});
+    after: { abmeldung: abmeldung.ergebnis, variante: abmeldung.variante, code: abmeldung.code ?? null, verschoben, abmeldeMail: abmeldeMail ?? null }, source: 'dashboard' }).catch(() => {});
   return { satz: spamSatz(eintrag), eintrag };
 }
 

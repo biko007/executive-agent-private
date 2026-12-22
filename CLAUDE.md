@@ -28,7 +28,8 @@ Dieser Abschnitt legt nur die Lesereihenfolge fest.
 ## §1 Präzedenzblock
 
 **Einzige harte Grenzen (Owner 22.12.2026 15:04, Regelwerk entrümpelt):**
-1. Mails nie selbst senden – nur Entwürfe, der Owner sendet.
+1. Mails nie selbst senden – nur Entwürfe, der Owner sendet. Ausnahme: automatisch erzeugte Abmelde-Mails nach Owner-Klick auf Spam (Owner 22.12.2026 16:59; einzige Sendefunktion
+   `sekretariat/abmelde-mail.ts`, Empfänger nur die mailto-Adresse aus dem Kopf, eine je Absender, höchstens 100 je Tag).
 2. Kein Geld bewegen (Zahlung, Überweisung, Trading-Order).
 3. Kein endgültiges Löschen wesentlicher Daten (Verschieben/Papierkorb erlaubt; vor Datenänderungen Sicherung).
 4. Rote Zone technisch (Migrationen, Secrets, Hooks, destruktive Befehle) nur mit `/arm`.
@@ -330,13 +331,16 @@ Kurzreferenz. Langfassung je Feature: `docs/ARCHITECTURE.md` §17 (bis 13.12.202
 
 **Bereich Familie (Owner 29.11.2026):** Familienkonten in `banking_accounts` bleiben `archived` mit `account_type = 'familie'` — **niemals** `active`, **niemals** Familienumsätze in `banking_transactions`; nicht in Burn, Liquidität, Privatausgaben, Monatsabschluss. Modul `src/modules/familie`. Details ARCHITECTURE §17.4.
 
-**Mailversand — nur Entwürfe, ohne Ausnahme:**
+**Mailversand — nur Entwürfe** (Ausnahme: automatisch erzeugte Abmelde-Mails nach Owner-Klick auf Spam, Owner 22.12.2026 16:59)**:**
 Es gilt die Regel vom 19.10.2026: cc und Agenten legen Mails nur als Entwurf an
 und senden nie. Die Ausnahme für das Abendbriefing (Owner-Freigabe 26.10.2026,
 Option A) ist **am 27.10.2026 zurückgenommen** (Owner-Vorgabe: Abendbriefing
 nur per Telegram). `src/modules/briefing/mail.ts` ist entfernt; der Test
 `briefing.test.ts` hält fest, dass das Briefing-Modul und der Taktgeber keinen
 Mailversand enthalten. Ein neuer Versandweg braucht eine neue Owner-Freigabe.
+Einzige erteilte Ausnahme: Abmelde-Mail an die mailto-Adresse des List-Unsubscribe-Kopfs, nur auf Owner-Klick „Spam“,
+nur aus dem eigenen Postfach, an das der Newsletter ging (`sekretariat/abmelde-mail.ts`; statischer Test: keine andere
+Sendefunktion im Sekretariat).
 
 **Sekretariat: jeder nächste Schritt braucht seinen Rückkanal (Owner 09.12.2026):**
 Ziel des Sekretariats: Ein Vorgang zeigt immer, was **jetzt noch** zu tun ist. Darum ist jede Quelle, die

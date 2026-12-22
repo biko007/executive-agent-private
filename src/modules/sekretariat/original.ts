@@ -469,7 +469,12 @@ export async function pdfAnhaengeText(e: ElementStand, o: { maxDateien?: number;
 // ── Spam (Owner 22.12.2026 16:56/16:57): Abmelde-Kopf lesen und Mail suchen, nur lesend ──────────────────────────────
 /* Das Verschieben in den Spam-Ordner liegt in spam-postfach.ts — diese Datei bleibt nur lesend (statischer Test). */
 
-export interface AbmeldeKopf { listUnsubscribe: string | null; listUnsubscribePost: string | null }
+export interface AbmeldeKopf { listUnsubscribe: string | null; listUnsubscribePost: string | null;
+  /** Adressen, an die die Mail ging (To, Cc, Delivered-To, X-Original-To) — für die Abmelde-Mail „von der Adresse, an die der Newsletter ging“. */
+  an?: string[] }
+
+const adressenAus = (...werte: Array<string | null | undefined>): string[] =>
+  [...new Set(werte.flatMap((w) => String(w ?? '').match(/[^\s<>",;:]+@[^\s<>",;]+\.[a-z]{2,}/gi) ?? []).map((a) => a.toLowerCase()))];
 
 /** List-Unsubscribe-Kopfzeilen einer Mail (Graph bzw. IMAP, nur lesend). */
 export async function abmeldeKopf(e: ElementStand): Promise<AbmeldeKopf> {
@@ -478,7 +483,8 @@ export async function abmeldeKopf(e: ElementStand): Promise<AbmeldeKopf> {
     const id = await graphMailId(postfach, String(e.messageId ?? ''));
     const j = await graphJson(`${GRAPH}/users/${encodeURIComponent(postfach)}/messages/${encodeURIComponent(id)}?$select=internetMessageHeaders`);
     const h = (n: string) => (j?.internetMessageHeaders ?? []).find((x: any) => String(x?.name).toLowerCase() === n)?.value ?? null;
-    return { listUnsubscribe: h('list-unsubscribe'), listUnsubscribePost: h('list-unsubscribe-post') };
+    return { listUnsubscribe: h('list-unsubscribe'), listUnsubscribePost: h('list-unsubscribe-post'),
+      an: adressenAus(h('to'), h('cc'), h('delivered-to'), h('x-original-to')) };
   }
   if (!['yahoo', 'gmail', 'gmx'].includes(e.quelle)) throw new OriginalFehler(400, 'KEINE_MAIL', 'Keine Mailquelle');
   return mitImap(e.quelle, async (c) => {
@@ -489,7 +495,8 @@ export async function abmeldeKopf(e: ElementStand): Promise<AbmeldeKopf> {
       const m = await c.fetchOne(ort.uid, { headers: true }, { uid: true });
       const roh = Buffer.isBuffer((m as any)?.headers) ? (m as any).headers.toString('utf-8') : String((m as any)?.headers ?? '');
       const k = kopfAusRoh(roh);
-      return { listUnsubscribe: k['list-unsubscribe'] ?? null, listUnsubscribePost: k['list-unsubscribe-post'] ?? null };
+      return { listUnsubscribe: k['list-unsubscribe'] ?? null, listUnsubscribePost: k['list-unsubscribe-post'] ?? null,
+        an: adressenAus(k['to'], k['cc'], k['delivered-to'], k['x-original-to']) };
     } finally { sperre.release(); }
   });
 }

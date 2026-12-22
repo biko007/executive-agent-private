@@ -37,10 +37,13 @@ function doppel(antworten: Array<{ status: number; headers?: Record<string, stri
 
 describe('Abmelde-Kopf: Varianten a–d', () => {
   test('a: HTTPS mit One-Click, b: nur HTTPS, c: nur mailto, d: kein Kopf', () => {
-    expect(abmeldeWeg(BEISPIEL.a)).toEqual({ variante: 'a', url: 'https://news.example.com/u/abc123' });
+    expect(abmeldeWeg(BEISPIEL.a)).toEqual({ variante: 'a', url: 'https://news.example.com/u/abc123', mailto: 'mailto:unsub@news.example.com' });
     expect(abmeldeWeg(BEISPIEL.b)).toEqual({ variante: 'b', url: 'https://shop.example.com/abmelden?id=42' });
     expect(abmeldeWeg(BEISPIEL.c).variante).toBe('c');
     expect(abmeldeWeg(BEISPIEL.d)).toEqual({ variante: 'd' });
+  });
+  test('Reihenfolge 16:59: mailto vor HTTPS ohne Ein-Klick', () => {
+    expect(abmeldeWeg({ listUnsubscribe: '<https://x.example.com/u>, <mailto:u@x.example.com>' })).toEqual({ variante: 'c', url: 'https://x.example.com/u', mailto: 'mailto:u@x.example.com' });
   });
   test('nur http (unverschlüsselt) gilt nicht als Web-Abmeldung', () => {
     expect(abmeldeWeg({ listUnsubscribe: '<http://x.example.com/u>', listUnsubscribePost: 'List-Unsubscribe=One-Click' }).variante).toBe('d');
@@ -200,5 +203,26 @@ describe('statisch: Spam-Postfach nur verschieben', () => {
     expect(t).toMatch(/messageMove/);
     const s = fs.readFileSync(path.join(import.meta.dir, '..', 'spam.ts'), 'utf-8');
     expect(s).not.toMatch(/mailto:.*fetch|sendMail|\/sendMail/);
+  });
+});
+
+describe('Abmelde-Mail: Nachricht nur aus dem mailto-Kopf', () => {
+  test('Adresse, Betreff, Text aus den Parametern; sonst „unsubscribe“ und leer; keine Kopfzeilen-Einschleusung', async () => {
+    const { mailtoNachricht } = await import('../abmelde-mail.js');
+    expect(mailtoNachricht('mailto:leave-123@list.example.org?subject=unsubscribe%20me&body=bye')).toEqual({ an: 'leave-123@list.example.org', betreff: 'unsubscribe me', text: 'bye' });
+    expect(mailtoNachricht('mailto:u@x.example.com')).toEqual({ an: 'u@x.example.com', betreff: 'unsubscribe', text: '' });
+    expect(mailtoNachricht('mailto:a@x.example.com,b@y.example.com?cc=c@z.example.com')!.an).toBe('a@x.example.com');
+    expect(mailtoNachricht('mailto:u@x.example.com?subject=a%0D%0ABcc:%20opfer@z.example.com')!.betreff).not.toMatch(/[\r\n]/);
+    expect(mailtoNachricht('mailto:keine-adresse')).toBeNull();
+  });
+  test('statisch: genau eine Sendefunktion, nur in abmelde-mail.ts; Empfänger nur aus dem Kopf', () => {
+    const dir = path.join(import.meta.dir, '..');
+    for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.ts') && x !== 'abmelde-mail.ts')) {
+      const t = fs.readFileSync(path.join(dir, f), 'utf-8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+      expect(`${f}: ${/sendMail|\/send\b|createTransport/.test(t)}`).toBe(`${f}: false`);
+    }
+    const a = fs.readFileSync(path.join(dir, 'abmelde-mail.ts'), 'utf-8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+    expect(a).toMatch(/export async function sendeAbmeldeMail\(zustand: string, kennung: string, actor: string,/);
+    expect(a).not.toMatch(/\bcc:|\bbcc:|attachments|signatur/i);
   });
 });
