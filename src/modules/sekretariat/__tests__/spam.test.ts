@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   abmeldeWeg, abmelden, sichereAdresse, oeffentlicheIp, verlangtEingabe, absenderAdresse, spamTreffer, merkeSpaetePost,
-  ignoriertAbmeldung, spamSatz, speichereSpam, ladeSpam, spamListeAnsicht, istEigenesPostfach, type SpamEintrag,
+  ignoriertAbmeldung, spamSatz, speichereSpam, ladeSpam, spamListeAnsicht, istEigenesPostfach, type SpamEintrag, werbungStill, umfangVon,
 } from '../spam.js';
 import { verarbeite, type Element, type KiClient } from '../index.js';
 import { STANDARD_REGELN } from '../../mail-register/relevanz.js';
@@ -117,8 +117,22 @@ describe('Spam-Liste', () => {
   test('Absenderadresse aus „Name <adresse>“, Treffer unabhängig von Groß-/Kleinschreibung', () => {
     expect(absenderAdresse('Alkè <News@Alke.example>')).toBe('news@alke.example');
     expect(absenderAdresse('/Scans')).toBeNull();
-    expect(spamTreffer([eintrag()], 'NEWS@alke.example')?.adresse).toBe('news@alke.example');
-    expect(spamTreffer([eintrag()], 'info@alke.example')).toBeNull();
+    const massen = { 'list-unsubscribe': '<https://alke.example/u>' };
+    expect(spamTreffer([eintrag()], 'NEWS@alke.example', massen)?.adresse).toBe('news@alke.example');
+    expect(spamTreffer([eintrag()], 'info@alke.example', massen)).toBeNull();
+  });
+  test('Umfang 18:00: „nur Werbung“ sperrt nur Massenversand; „ganz“ alles; Bestand eingeordnet', () => {
+    const massen = { 'list-unsubscribe': '<https://alke.example/u>' };
+    /* Bestellbestätigung desselben Absenders ohne Abmelde-Kopf läuft durch. */
+    expect(spamTreffer([eintrag()], 'news@alke.example', {})).toBeNull();
+    expect(spamTreffer([eintrag()], 'news@alke.example', massen)).not.toBeNull();
+    expect(spamTreffer([eintrag({ umfang: 'ganz' })], 'news@alke.example', {})).not.toBeNull();
+    /* Bestand ohne Feld: Abmelde-Weg bekannt → nur Werbung; „kein Abmelde-Kopf“ → ganz; unbekannt → nur Werbung. */
+    expect(umfangVon(eintrag())).toBe('werbung');
+    expect(umfangVon(eintrag({ abmeldung: { ergebnis: 'nicht-moeglich', variante: 'd', zeit: '', hinweis: 'kein Abmelde-Kopf' } }))).toBe('ganz');
+    expect(umfangVon(eintrag({ abmeldung: { ergebnis: 'fremdes-postfach', variante: null, zeit: '' } }))).toBe('werbung');
+    expect(spamSatz(eintrag({ umfang: 'ganz' }))).toContain('Absender ganz gesperrt – auch Bestätigungen und Rechnungen von dieser Adresse');
+    expect(spamSatz(eintrag())).toContain('nur Werbung gesperrt');
   });
   test('ignoriert Abmeldung erst bei Post mehr als 14 Tage nach der Abmeldung', () => {
     const x = eintrag();
@@ -132,8 +146,8 @@ describe('Spam-Liste', () => {
     expect(ignoriertAbmeldung(nicht)).toBe(false);
   });
   test('Rückmeldung in einem Satz; fremdes Postfach (Eltern-GMX) nur ausgeblendet', () => {
-    expect(spamSatz(eintrag())).toBe('Abgemeldet und gesperrt');
-    expect(spamSatz(eintrag({ abmeldung: { ergebnis: 'formular', variante: 'b', zeit: '' } }))).toBe('Abmeldung nicht möglich – Absender gesperrt');
+    expect(spamSatz(eintrag())).toMatch(/^Abgemeldet; nur Werbung gesperrt/);
+    expect(spamSatz(eintrag({ abmeldung: { ergebnis: 'formular', variante: 'b', zeit: '' } }))).toMatch(/^Abmeldung nicht möglich; /);
     expect(spamSatz(eintrag({ abmeldung: { ergebnis: 'nur-mail', variante: 'c', zeit: '' } }))).toContain('nur per Mail');
     expect(istEigenesPostfach('gmx')).toBe(false);
     expect(istEigenesPostfach('yahoo')).toBe(true);
@@ -154,7 +168,8 @@ describe('Stundenlauf: gesperrter Absender', () => {
   const kontext = { objekte: [], kontakte: [], fristen: [], vorgaben: [] };
   const mail = (kennung: string, von: string, datum = '2026-12-23T08:00:00Z'): Element => ({
     typ: 'mail', kennung, quelle: 'yahoo', datum, titel: 'Adventskalender bis 24.12.2026 – Rechnung sparen', von, vonName: 'Alkè',
-    text: 'Nur bis 24.12.2026: bitten wir Sie, jetzt zu bestellen. Rechnung folgt.', messageId: `<${kennung}@x>`, threadIds: [], ordner: 'INBOX', kopf: {},
+    text: 'Nur bis 24.12.2026: bitten wir Sie, jetzt zu bestellen. Rechnung folgt.', messageId: `<${kennung}@x>`, threadIds: [], ordner: 'INBOX',
+    kopf: { 'list-unsubscribe': '<https://alke.example/u>' },
   } as Element);
   test('ohne KI und ohne Netz still als Spam abgelegt; nie in „Nicht zugeordnet“; späte Post vermerkt', async () => {
     const z = fs.mkdtempSync(path.join(os.tmpdir(), 'sek-spam-'));
@@ -172,6 +187,15 @@ describe('Stundenlauf: gesperrter Absender', () => {
     expect(ladeSpam(z)[0].spaetePost?.anzahl).toBe(1);
     expect(ignoriertAbmeldung(ladeSpam(z)[0])).toBe(true);
     expect(auswahl([{ id: 'm-s1', typ: 'mail', quelle: 'yahoo', datum: '2026-12-23T08:00:00Z', titel: el.titel, von: el.von, status: 'abgelegt', begruendung: el.begruendung, vorfilter: 'Spam' }], new Date('2026-12-23T12:00:00Z'))).toEqual([]);
+  });
+  test('NEGATIV (18:00): Bestellbestätigung desselben Absenders ohne Abmelde-Kopf geht zur KI', async () => {
+    const z = fs.mkdtempSync(path.join(os.tmpdir(), 'sek-spam-'));
+    speichereSpam(z, [eintrag()]);
+    let aufrufe = 0;
+    const ki: KiClient = async () => { aufrufe++; return { text: JSON.stringify({ relevant: true, begruendung: 'Bestellung', objekt: null, vorgang: { bestehend: null, titel: 'Bestellung Alkè' }, art: 'auftragsbestaetigung', fakten: { betraege: [], nummern: [], fristen: [], zaehlerstaende: [] }, erwartet: null, bis: null, vorschlag: 'a', naechsterSchritt: '' }), tokensEin: 1, tokensAus: 1 }; };
+    await verarbeite([{ ...mail('m-s3', 'news@alke.example'), titel: 'Ihre Bestellung 4711', kopf: {} } as Element], { zustand: z, regeln: STANDARD_REGELN, dokRegeln: STANDARD_DOK_REGELN, ki, kontext, deckelProStunde: null, jetzt: new Date('2026-12-23T09:00:00Z') });
+    expect(aufrufe).toBeGreaterThan(0);
+    expect(JSON.parse(fs.readFileSync(path.join(z, 'elemente.json'), 'utf-8'))['m-s3'].vorfilter).toBeUndefined();
   });
   test('NEGATIV: anderer Absender geht wie bisher zur KI', async () => {
     const z = fs.mkdtempSync(path.join(os.tmpdir(), 'sek-spam-'));
@@ -224,5 +248,36 @@ describe('Abmelde-Mail: Nachricht nur aus dem mailto-Kopf', () => {
     const a = fs.readFileSync(path.join(dir, 'abmelde-mail.ts'), 'utf-8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
     expect(a).toMatch(/export async function sendeAbmeldeMail\(zustand: string, kennung: string, actor: string,/);
     expect(a).not.toMatch(/\bcc:|\bbcc:|attachments|signatur/i);
+  });
+});
+
+describe('Zweites Netz schweigt bei eindeutiger Werbung (Owner 22.12.2026 18:00)', () => {
+  const massen = { 'list-unsubscribe': '<https://shop.example/u>' };
+  const netz = (...g: string[]) => g.map((grund) => ({ grund }));
+  test('nur alle drei Bedingungen zusammen; Bank, Behörde, Betrag bleiben', () => {
+    expect(werbungStill({ relevant: false, kopf: massen, unvollstaendig: null, netz: netz('Frist/Datum mit Aufforderung', 'Beleg-Merkmal') })).toBe(true);
+    expect(werbungStill({ relevant: false, kopf: massen, unvollstaendig: null, netz: netz('Relative Frist') })).toBe(true);
+    expect(werbungStill({ relevant: true, kopf: massen, unvollstaendig: null, netz: netz('Relative Frist') })).toBe(false);
+    expect(werbungStill({ relevant: false, kopf: {}, unvollstaendig: null, netz: netz('Relative Frist') })).toBe(false);
+    expect(werbungStill({ relevant: false, kopf: massen, unvollstaendig: 'Anhang nicht gelesen: a.pdf', netz: netz('Relative Frist') })).toBe(false);
+    for (const g of ['Bank/Versicherung', 'Behördenabsender', 'Behördenbezug', 'Betrag mit Rechnung/Mahnung', 'Vertrag/Kündigung']) {
+      expect(werbungStill({ relevant: false, kopf: massen, unvollstaendig: null, netz: netz('Frist/Datum mit Aufforderung', g) })).toBe(false);
+    }
+  });
+  test('Stundenlauf: Werbung mit Abmelde-Kopf still abgelegt, ohne Kopf Prüfposition', async () => {
+    const kontext = { objekte: [], kontakte: [], fristen: [], vorgaben: [] };
+    const ki: KiClient = async () => ({ text: JSON.stringify({ relevant: false, begruendung: 'Werbe-Newsletter', objekt: null, vorgang: null, art: 'information', fakten: { betraege: [], nummern: [], fristen: [], zaehlerstaende: [] }, erwartet: null, bis: null, vorschlag: 'f', naechsterSchritt: '' }), tokensEin: 1, tokensAus: 1 });
+    const m = (kennung: string, kopf: Record<string, string>): Element => ({ typ: 'mail', kennung, quelle: 'yahoo', datum: '2026-12-22T08:00:00Z',
+      titel: 'Adventsaktion', von: 'news@shop.example', vonName: 'Shop', text: 'Nur bis 24.12.2026: bitten wir Sie, jetzt zu bestellen.',
+      messageId: `<${kennung}@x>`, threadIds: [], ordner: 'INBOX', kopf } as Element);
+    const z = fs.mkdtempSync(path.join(os.tmpdir(), 'sek-werbung-'));
+    const r = await verarbeite([m('m-w1', massen), m('m-w2', {})], { zustand: z, regeln: STANDARD_REGELN, dokRegeln: STANDARD_DOK_REGELN, ki, kontext, deckelProStunde: null, jetzt: new Date('2026-12-22T09:00:00Z') });
+    const el = JSON.parse(fs.readFileSync(path.join(z, 'elemente.json'), 'utf-8'));
+    expect(el['m-w1'].fehler ?? '').toBe('');
+    expect(el['m-w1'].status).toBe('abgelegt');
+    expect(el['m-w1'].begruendung).toContain('Netz schweigt');
+    expect(el['m-w1'].netz.map((n: any) => n.grund)).toContain('Frist/Datum mit Aufforderung');
+    expect(el['m-w2'].status).toBe('netz');
+    expect(r.zaehler.netzEinzeln).toBe(1);
   });
 });

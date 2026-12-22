@@ -40,6 +40,12 @@ export interface SpamEintrag {
   verschoben: string;
   /** Abmelde-Mail (Owner 22.12.2026 16:59): Zeit, Zieladresse, Absendepostfach. */
   abmeldeMail?: { zeit: string; an: string; postfach: string };
+  /**
+   * Umfang der Sperre (Owner 22.12.2026 18:00): „werbung“ = nur Mails mit Abmelde-Kopf (Massenversand) dieses Absenders;
+   * Bestellbestätigung, Rechnung, Versandmeldung ohne Abmelde-Kopf laufen normal durch KI und Netz. „ganz“ = alle Post
+   * des Absenders (Klick auf eine Mail ohne Abmelde-Kopf). Fehlt das Feld (Einträge vor 18:00), gilt `umfangVon`.
+   */
+  umfang?: SpamUmfang;
   /** Post nach der Abmeldung (für „ignoriert Abmeldung“). */
   spaetePost?: { anzahl: number; letzte: string };
 }
@@ -68,9 +74,20 @@ export function speichereSpam(zustand: string, eintraege: SpamEintrag[]): void {
 }
 
 /** Steht der Absender auf der Spam-Liste? (rein) */
-export function spamTreffer(liste: SpamEintrag[], von: string | null | undefined): SpamEintrag | null {
+export type SpamUmfang = 'werbung' | 'ganz';
+
+/** Umfang eines Eintrags; ältere Einträge: Abmelde-Weg a–c bekannt → nur Werbung, „kein Abmelde-Kopf“ → ganz, sonst nur Werbung. */
+export function umfangVon(x: Pick<SpamEintrag, 'umfang' | 'abmeldung'>): SpamUmfang {
+  if (x.umfang) return x.umfang;
+  return x.abmeldung.variante === 'd' && /kein Abmelde-Kopf/i.test(x.abmeldung.hinweis ?? '') ? 'ganz' : 'werbung';
+}
+
+/** Treffer der Sperre für eine eingehende Mail: „ganz“ immer, „werbung“ nur bei Massenversand (Abmelde-Kopf). */
+export function spamTreffer(liste: SpamEintrag[], von: string | null | undefined, kopf?: Record<string, string> | null): SpamEintrag | null {
   const a = absenderAdresse(von);
-  return a ? liste.find((x) => x.adresse === a) ?? null : null;
+  const x = a ? liste.find((y) => y.adresse === a) ?? null : null;
+  if (!x) return null;
+  return umfangVon(x) === 'ganz' || istMassenversand(kopf) ? x : null;
 }
 
 const abgemeldet = (x: SpamEintrag) => x.abmeldung.ergebnis === 'abgemeldet' || x.abmeldung.ergebnis === 'mail-gesendet';
@@ -192,17 +209,38 @@ export async function abmelden(weg: AbmeldeWeg, o: { abruf?: typeof fetch; nachs
 }
 
 /** Rückmeldung am Ort in einem Satz (Owner-Vorgabe 16:57). */
-export function spamSatz(x: Pick<SpamEintrag, 'abmeldung' | 'eigenesPostfach'>): string {
-  if (!x.eigenesPostfach) return 'Fremdes Postfach – Absender nur in bikosoc ausgeblendet';
-  if (x.abmeldung.ergebnis === 'abgemeldet') return 'Abgemeldet und gesperrt';
-  if (x.abmeldung.ergebnis === 'mail-gesendet') return 'Abgemeldet (Abmelde-Mail gesendet) und gesperrt';
-  if (x.abmeldung.ergebnis === 'nur-mail') return 'Abmeldung nur per Mail möglich – Absender gesperrt';
-  return 'Abmeldung nicht möglich – Absender gesperrt';
+export function spamSatz(x: Pick<SpamEintrag, 'abmeldung' | 'eigenesPostfach' | 'umfang'>): string {
+  const umfang = umfangVon(x) === 'ganz'
+    ? 'Absender ganz gesperrt – auch Bestätigungen und Rechnungen von dieser Adresse'
+    : 'nur Werbung gesperrt – Bestätigungen und Rechnungen dieses Absenders kommen weiter durch';
+  if (!x.eigenesPostfach) return `Fremdes Postfach – nur in bikosoc ausgeblendet; ${umfang}`;
+  if (x.abmeldung.ergebnis === 'abgemeldet') return `Abgemeldet; ${umfang}`;
+  if (x.abmeldung.ergebnis === 'mail-gesendet') return `Abgemeldet (Abmelde-Mail gesendet); ${umfang}`;
+  if (x.abmeldung.ergebnis === 'nur-mail') return `Abmeldung nur per Mail möglich; ${umfang}`;
+  return `Abmeldung nicht möglich; ${umfang}`;
 }
 
 /** Ansicht für den Dashboard-Kasten „Spam“: jüngste Sperre zuerst, mit Kennzeichen „ignoriert Abmeldung“. */
 export function spamListeAnsicht(zustand: string) {
   const eintraege = ladeSpam(zustand).sort((a, b) => b.seit.localeCompare(a.seit))
-    .map((x) => ({ ...x, ignoriert: ignoriertAbmeldung(x), nurMail: x.abmeldung.ergebnis === 'nur-mail' }));
+    .map((x) => ({ ...x, umfang: umfangVon(x), ignoriert: ignoriertAbmeldung(x), nurMail: x.abmeldung.ergebnis === 'nur-mail' }));
   return { anzahl: eintraege.length, eintraege };
+}
+
+/* ── Netz schweigt bei eindeutiger Werbung (Owner-Entscheidung 22.12.2026 18:00) ─────────────────────────────────────── */
+
+/** Netz-Regeln, die bei Massenversand ohne Handlungsbedarf schweigen; Bank/Versicherung, Behörde, Betrag bleiben. */
+export const NETZ_WERBUNG_STUMM = new Set(['Frist/Datum mit Aufforderung', 'Relative Frist', 'Beleg-Merkmal']);
+
+/** Massenversand = Mail trägt einen Abmelde-Kopf (List-Unsubscribe). */
+export function istMassenversand(kopf: Record<string, string> | null | undefined): boolean {
+  return !!String(kopf?.['list-unsubscribe'] ?? '').trim();
+}
+
+/**
+ * Still ablegen statt Prüfposition (rein): KI unwichtig, Abmelde-Kopf, vollständig gelesen, und jeder Netz-Treffer
+ * gehört zu den drei stummen Regeln.
+ */
+export function werbungStill(o: { relevant: boolean; kopf?: Record<string, string> | null; unvollstaendig: string | null; netz: Array<{ grund: string }> }): boolean {
+  return !o.relevant && !o.unvollstaendig && istMassenversand(o.kopf) && o.netz.length > 0 && o.netz.every((n) => NETZ_WERBUNG_STUMM.has(n.grund));
 }

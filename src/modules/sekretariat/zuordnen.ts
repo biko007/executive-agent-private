@@ -38,9 +38,9 @@ import { originalAnsicht } from './original.js';
 import { ladeOffeneEigene } from './gesendet.js';
 import { vermerkeOwnerUrteil } from './stichprobe.js';
 import { ladeRegeln } from '../mail-register/relevanz.js';
-import { absenderAdresse, istEigenesPostfach, ladeSpam, speichereSpam, abmeldeWeg, abmelden, spamSatz, type SpamEintrag, type AbmeldeVariante } from './spam.js';
+import { absenderAdresse, istEigenesPostfach, ladeSpam, speichereSpam, abmeldeWeg, abmelden, spamSatz, umfangVon, istMassenversand, type SpamEintrag, type AbmeldeVariante, type SpamUmfang } from './spam.js';
 import { sendeAbmeldeMail, type AbmeldeMailErgebnis } from './abmelde-mail.js';
-import { abmeldeKopf } from './original.js';
+import { abmeldeKopf, type AbmeldeKopf } from './original.js';
 import { spamOrdner } from './spam-postfach.js';
 
 export class ZuordnenFehler extends Error { constructor(public status: number, public code: string, msg: string) { super(msg); } }
@@ -283,9 +283,13 @@ export function korrekturAus(e: ElementStand, ent: Entscheidung, ziel: { kennung
 /**
  * Owner-Entscheidung zu einem Eintrag der Liste „Nicht zugeordnet“ ausführen. Eine Transaktion; Verlauf, Audit, Lernschleife.
  */
-export async function elementEntscheiden(zustand: string, kennung: string, roh: unknown, actor: string, jetzt = new Date()) {
+export async function elementEntscheiden(zustand: string, kennung: string, roh: unknown, actor: string, jetzt = new Date(),
+  deps: { kopf?: (e: ElementStand) => Promise<AbmeldeKopf> } = {}) {
   const zeit = jetzt.toISOString();
   const ent = pruefeEingabe(roh, zeit.slice(0, 10));
+  /* Spam (Owner 22.12.2026 18:00): vor der Transaktion nur lesend den Abmelde-Kopf der geklickten Mail und weiterer offener
+     Post desselben Absenders holen. Mit Kopf → nur Werbung sperren; ohne → ganz. Unlesbar → nur Werbung (Belege schützen). */
+  const spamVorab = ent.art === 'spam' ? await spamKoepfeHolen(kennung, deps.kopf ?? abmeldeKopf) : null;
   const c = await getClient();
   let e: ElementStand;
   let ziel: Vorgang | null = null;
@@ -365,7 +369,8 @@ export async function elementEntscheiden(zustand: string, kennung: string, roh: 
       adresse = absenderAdresse(e.von);
       if (e.typ !== 'mail' || (e as any).richtung === 'gesendet' || !adresse) throw new ZuordnenFehler(400, 'KEIN_ABSENDER', '„Spam“ gilt nur für eingehende Mail mit Absenderadresse');
       oe.grund = adresse;
-      Object.assign(e, { status: 'abgelegt', wartend: undefined, begruendung: `Owner: Spam – Absender ${adresse} gesperrt` });
+      const umfang = spamVorab!.umfang;
+      Object.assign(e, { status: 'abgelegt', wartend: undefined, begruendung: `Owner: Spam – Absender ${adresse} gesperrt (${umfang === 'ganz' ? 'ganz' : 'nur Werbung'})` });
       e.kette = { ...e.kette, abgelegt: zeit };
       /* Weitere offene Post desselben Absenders ohne Vorgang verschwindet mit (sonst klickt der Owner jede einzeln). */
       const { rows: mit } = await c.query(`SELECT daten FROM sek_elemente WHERE id <> $1 AND coalesce(vorgang, '') = '' AND daten->>'von' ILIKE $2
@@ -373,6 +378,8 @@ export async function elementEntscheiden(zustand: string, kennung: string, roh: 
       for (const r of mit) {
         const x = r.daten as any;
         if (absenderAdresse(x.von) !== adresse || x.vorgang) continue;
+        /* Nur Werbung gesperrt: nur Post mit nachweislich gelesenem Abmelde-Kopf verschwindet mit. */
+        if (umfang === 'werbung' && !spamVorab!.massen.has(x.kennung)) continue;
         x.ownerVorher = { status: x.status, begruendung: x.begruendung };
         Object.assign(x, { status: 'abgelegt', vorfilter: 'Spam', spamVon: kennung, begruendung: `Spam: Absender ${adresse} gesperrt (Owner)` });
         x.kette = { ...x.kette, abgelegt: zeit };
@@ -414,7 +421,10 @@ export async function elementEntscheiden(zustand: string, kennung: string, roh: 
   }
   /* Spam: nach dem Festschreiben Abmeldung und Spam-Ordner (Netz, Postfach) — der Eintrag ist schon erledigt. */
   let spam: { satz: string; eintrag: SpamEintrag } | null = null;
-  if (ent.art === 'spam' && adresse) spam = await spamAusfuehren(zustand, e, adresse, actor, zeit);
+  if (ent.art === 'spam' && adresse) {
+    const k = spamVorab!.kopf;
+    spam = await spamAusfuehren(zustand, e, adresse, actor, zeit, { umfang: spamVorab!.umfang, ...(k ? { kopf: async () => k } : deps.kopf ? { kopf: deps.kopf } : {}) });
+  }
   await schreibeAbbild(zustand);
   return { ok: true, art: ent.art, element: kennung, ...(spam ? { satz: spam.satz, abmeldung: spam.eintrag.abmeldung, verschoben: spam.eintrag.verschoben, mitAbgelegt: mitElemente.length, mitElemente } : {}), ...(kontakt.length ? { kontakt } : {}), ...(ziel ? { vorgang: ziel.kennung, kurz: ziel.kurz ?? null, status: ziel.status } : {}), ...(hinweis ? { hinweis } : {}) };
 }
@@ -554,8 +564,25 @@ const mitFrist = <T>(p: Promise<T>, ersatz: T, ms = SPAM_ZEIT_MS): Promise<T> =>
  * Wege der Reihe nach (Owner 22.12.2026 16:59): a) Ein-Klick-HTTPS, c) Abmelde-Mail an die mailto-Adresse (abmelde-mail.ts,
  * einzige Sendefunktion), b) HTTPS ohne Ein-Klick; der erste Erfolg zählt. Danach in jedem Fall Sperre.
  */
+/** Köpfe vor der Spam-Entscheidung lesen (nur lesend, mit Frist): geklickte Mail und bis zu 25 offene Mails desselben Absenders. */
+async function spamKoepfeHolen(kennung: string, holen: (e: ElementStand) => Promise<AbmeldeKopf>): Promise<{ umfang: SpamUmfang; kopf: AbmeldeKopf | null; massen: Set<string> }> {
+  const { rows } = await query<{ daten: ElementStand }>('SELECT daten FROM sek_elemente WHERE id = $1', [kennung]);
+  const e = rows[0]?.daten as any;
+  const adresse = e ? absenderAdresse(e.von) : null;
+  if (!e || e.typ !== 'mail' || !adresse) return { umfang: 'werbung', kopf: null, massen: new Set() };
+  const lies = (x: ElementStand) => mitFrist(holen(x).catch(() => null), null as AbmeldeKopf | null);
+  const { rows: mit } = await query<{ daten: ElementStand }>(`SELECT daten FROM sek_elemente WHERE id <> $1 AND coalesce(vorgang, '') = '' AND daten->>'von' ILIKE $2
+      AND daten->>'status' IN ('netz','wartet','erfasst','fehler') AND daten->>'typ' = 'mail' LIMIT 25`, [kennung, `%${adresse.replace(/[%_\\]/g, (x) => `\\${x}`)}%`]);
+  const andere = mit.map((r) => r.daten).filter((x: any) => absenderAdresse(x.von) === adresse);
+  const [kopf, ...koepfe] = await Promise.all([lies(e), ...andere.map(lies)]);
+  const massen = new Set(andere.filter((_, i) => istMassenversand(koepfe[i] ? { 'list-unsubscribe': koepfe[i]!.listUnsubscribe ?? '' } : null)).map((x) => x.kennung));
+  /* Kopf gelesen und ohne Abmelde-Kopf → ganz; mit Abmelde-Kopf oder unlesbar → nur Werbung. */
+  const umfang: SpamUmfang = kopf && !String(kopf.listUnsubscribe ?? '').trim() ? 'ganz' : 'werbung';
+  return { umfang, kopf, massen };
+}
+
 export async function spamAusfuehren(zustand: string, e: ElementStand, adresse: string, actor: string, zeit: string,
-  o: { kopf?: typeof abmeldeKopf; abmelden?: typeof abmelden; ordner?: typeof spamOrdner; abmeldeMail?: typeof sendeAbmeldeMail } = {}): Promise<{ satz: string; eintrag: SpamEintrag }> {
+  o: { kopf?: typeof abmeldeKopf; abmelden?: typeof abmelden; ordner?: typeof spamOrdner; abmeldeMail?: typeof sendeAbmeldeMail; umfang?: SpamUmfang } = {}): Promise<{ satz: string; eintrag: SpamEintrag }> {
   const eigen = istEigenesPostfach(e.quelle);
   let abmeldung: SpamEintrag['abmeldung'] = { ergebnis: 'fremdes-postfach', variante: null, zeit };
   let verschoben = 'fremdes Postfach';
@@ -596,12 +623,15 @@ export async function spamAusfuehren(zustand: string, e: ElementStand, adresse: 
       }
     }
   }
+  const frueher = ladeSpam(zustand).find((x) => x.adresse === adresse);
+  /* Einmal „ganz“ bleibt ganz (der Owner hat schon Post ohne Abmelde-Kopf als Spam markiert). */
+  const umfang: SpamUmfang = frueher && umfangVon(frueher) === 'ganz' ? 'ganz' : o.umfang ?? 'werbung';
   const eintrag: SpamEintrag = { adresse, seit: zeit, von: actor, element: e.kennung, quelle: e.quelle, titel: e.titel.slice(0, 140), eigenesPostfach: eigen, abmeldung, verschoben,
-    ...(abmeldeMail ? { abmeldeMail } : {}) };
+    umfang, ...(abmeldeMail ? { abmeldeMail } : {}) };
   const liste = ladeSpam(zustand).filter((x) => x.adresse !== adresse);
   speichereSpam(zustand, [eintrag, ...liste]);
   await auditLog({ actor, module: 'sekretariat', action: 'spam.sperren', entityType: 'absender', entityId: adresse,
-    after: { abmeldung: abmeldung.ergebnis, variante: abmeldung.variante, code: abmeldung.code ?? null, verschoben, abmeldeMail: abmeldeMail ?? null }, source: 'dashboard' }).catch(() => {});
+    after: { umfang, abmeldung: abmeldung.ergebnis, variante: abmeldung.variante, code: abmeldung.code ?? null, verschoben, abmeldeMail: abmeldeMail ?? null }, source: 'dashboard' }).catch(() => {});
   return { satz: spamSatz(eintrag), eintrag };
 }
 

@@ -159,6 +159,9 @@ describe('Prüfkosten Teil B (22.12.2026): Gate-Umfang und Tagesbudget', () => {
     const l = [{ zeit: 'z', datum: '2026-12-22', usd: 34.52, art: 'regression', auftrag: 'a' }, { zeit: 'z', datum: '2026-12-21', usd: 30, art: 'regression' }];
     expect(budgetFrei(l, '2026-12-22', 5)).toEqual({ ok: true, heute: 34.52 });
     expect(budgetFrei(l, '2026-12-22', 6).ok).toBe(false);
+    /* Kleinlauf unter 2 $ startet auch über dem Budget (Owner 22.12.2026 18:00). */
+    expect(budgetFrei([...l, { datum: '2026-12-22', usd: 10 } as any], '2026-12-22', 1.99).ok).toBe(true);
+    expect(budgetFrei([...l, { datum: '2026-12-22', usd: 10 } as any], '2026-12-22', 2).ok).toBe(false);
     expect(budgetFrei(l, '2026-12-22', 0).ok).toBe(true);
     expect(summePruefkosten(l, (k) => k.auftrag === 'a')).toBe(34.52);
   });

@@ -287,9 +287,12 @@ export function erstelleImapQuelle(z: ImapZugangsdaten): LeseQuelle {
         if (!uids || !uids.length) return raus;
         for await (const m of c.fetch(uids, {
           uid: true, envelope: true, internalDate: true, bodyStructure: true,
-          headers: KOPF_FELDER,
+          /* Ganzer Kopf statt HEADER.FIELDS: Yahoo liefert bei Feldauswahl kein List-Unsubscribe (Probe 22.12.2026:
+             0 statt 15 von 20 Mails). Behalten werden nur die KOPF_FELDER. */
+          headers: true,
         }, { uid: true })) {
-          const kopf = kopfAusRoh(m.headers?.toString('utf-8') ?? '');
+          const voll = kopfAusRoh(m.headers?.toString('utf-8') ?? '');
+          const kopf = Object.fromEntries(KOPF_FELDER.filter((f) => voll[f] != null).map((f) => [f, voll[f]]));
           const datum = m.internalDate ?? m.envelope?.date;
           const iso = datum ? new Date(datum).toISOString() : new Date().toISOString();
           /* IMAP-SINCE rechnet in ganzen Tagen; genauer schneidet hier. */

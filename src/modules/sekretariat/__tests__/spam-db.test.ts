@@ -53,8 +53,11 @@ afterAll(async () => { await db?.closePool?.(); await cleanup?.(); fs.rmSync(wur
 describe('Knopf „Spam“', () => {
   test('ein Klick: Eintrag und weitere Post desselben Absenders verschwinden, Absender auf der Liste, fremdes Postfach nur ausgeblendet', async () => {
     expect(await liste()).toEqual(expect.arrayContaining(['m-0000ff01', 'm-0000ff02', 'm-0000ff03']));
-    const r: any = await zu.elementEntscheiden(zustand, 'm-0000ff01', { art: 'spam' }, 'dashboard:biko', jetzt);
-    expect(r).toMatchObject({ ok: true, art: 'spam', satz: 'Fremdes Postfach – Absender nur in bikosoc ausgeblendet', mitElemente: ['m-0000ff02'], verschoben: 'fremdes Postfach' });
+    const r: any = await zu.elementEntscheiden(zustand, 'm-0000ff01', { art: 'spam' }, 'dashboard:biko', jetzt,
+      { kopf: async () => ({ listUnsubscribe: '<https://werbung.example/u>', listUnsubscribePost: null }) });
+    expect(r).toMatchObject({ ok: true, art: 'spam', mitElemente: ['m-0000ff02'], verschoben: 'fremdes Postfach' });
+    expect(r.satz).toContain('Fremdes Postfach – nur in bikosoc ausgeblendet; nur Werbung gesperrt');
+    expect(spam.ladeSpam(zustand)[0].umfang).toBe('werbung');
     expect(r.abmeldung.ergebnis).toBe('fremdes-postfach');
     expect((await e('m-0000ff01')).status).toBe('abgelegt');
     expect((await e('m-0000ff02')).daten.vorfilter).toBe('Spam');
@@ -94,7 +97,7 @@ describe('spamAusfuehren (eigenes Postfach, Test-Doppel)', () => {
       ordner: async (_e, richtung) => { expect(richtung).toBe('hin'); return 'ja'; },
       abmeldeMail: async () => { throw new Error('Variante a gelang – keine Mail'); },
     });
-    expect(r.satz).toBe('Abgemeldet und gesperrt');
+    expect(r.satz).toMatch(/^Abgemeldet; nur Werbung gesperrt/);
     expect(r.eintrag).toMatchObject({ verschoben: 'ja', eigenesPostfach: true, abmeldung: { ergebnis: 'abgemeldet', variante: 'a', code: 200 } });
   });
 });
@@ -134,5 +137,29 @@ describe('Abmelde-Mail (Test-Doppel, kein echter Versand)', () => {
     } } as any);
     const r = await am.sendeAbmeldeMail(zustand, 'm-0000ff11', 'dashboard:biko', { kopf, versand: async () => { throw new Error('darf nicht senden'); }, jetzt });
     expect(r.grund).toContain('Tagesgrenze');
+  });
+});
+
+describe('Spam-Umfang (Owner 22.12.2026 18:00, Test-Doppel)', () => {
+  test('nur Werbung: Post desselben Absenders ohne Abmelde-Kopf bleibt; ganz: alles verschwindet', async () => {
+    const sp = await import('../speicher.js');
+    const b = { typ: 'mail', quelle: 'gmx', netz: [], kette: {}, status: 'netz', begruendung: 'x', beleg: 'x' };
+    await sp.schreibeAlles(db as any, { vorgaenge: [], elemente: {
+      'm-0000ff20': { ...b, kennung: 'm-0000ff20', datum: '2026-12-21T08:00:00Z', titel: 'Sale', von: 'shop@haendler.example' },
+      'm-0000ff21': { ...b, kennung: 'm-0000ff21', datum: '2026-12-21T09:00:00Z', titel: 'Ihre Bestellung 4711', von: 'shop@haendler.example' },
+      'm-0000ff22': { ...b, kennung: 'm-0000ff22', datum: '2026-12-21T08:00:00Z', titel: 'Gewinn!', von: 'x@spam.example' },
+      'm-0000ff23': { ...b, kennung: 'm-0000ff23', datum: '2026-12-21T09:00:00Z', titel: 'Rechnung', von: 'x@spam.example' },
+    } } as any);
+    const kopf = async (x: any) => ({ listUnsubscribe: ['m-0000ff20'].includes(x.kennung) ? '<https://haendler.example/u>' : null, listUnsubscribePost: null });
+    const r1: any = await zu.elementEntscheiden(zustand, 'm-0000ff20', { art: 'spam' }, 'dashboard:biko', jetzt, { kopf });
+    expect(r1.mitElemente).toEqual([]);
+    expect((await e('m-0000ff21')).status).toBe('netz');
+    expect(r1.satz).toContain('nur Werbung gesperrt');
+    const r2: any = await zu.elementEntscheiden(zustand, 'm-0000ff22', { art: 'spam' }, 'dashboard:biko', jetzt, { kopf });
+    expect(r2.mitElemente).toEqual(['m-0000ff23']);
+    expect(r2.satz).toContain('Absender ganz gesperrt – auch Bestätigungen und Rechnungen von dieser Adresse');
+    const l = spam.ladeSpam(zustand);
+    expect(l.find((x: any) => x.adresse === 'shop@haendler.example')?.umfang).toBe('werbung');
+    expect(l.find((x: any) => x.adresse === 'x@spam.example')?.umfang).toBe('ganz');
   });
 });

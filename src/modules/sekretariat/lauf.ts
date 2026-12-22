@@ -15,7 +15,7 @@
  *   laeufe.jsonl         Zähler je Stufe und Lauf (Statuskette)
  */
 
-import { ladeSpam, speichereSpam, spamTreffer, merkeSpaetePost } from './spam.js';
+import { ladeSpam, speichereSpam, spamTreffer, merkeSpaetePost, werbungStill } from './spam.js';
 import { istOwnerFrist } from './fristart.js';
 import { sperrFolge } from './wiederaufnahme.js';
 import { beendeWarten } from './warten.js';
@@ -554,7 +554,7 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
 
     /* Spam-Liste (Owner 22.12.2026 16:56): Post eines gesperrten Absenders still als Spam ablegen — ohne KI, ohne zweites
        Netz, ohne Meldung. `wartend` bleibt, damit „Kein Spam“ sie in die normale Bewertung zurückholen kann. */
-    const spam = e.typ === 'mail' && (e as any).richtung !== 'gesendet' ? spamTreffer(spamListe, e.von) : null;
+    const spam = e.typ === 'mail' && (e as any).richtung !== 'gesendet' ? spamTreffer(spamListe, e.von, e.kopf) : null;
     if (spam) {
       Object.assign(st, { status: 'abgelegt', vorfilter: 'Spam', begruendung: `Spam: Absender ${spam.adresse} gesperrt (Owner)` });
       st.kette.abgelegt = zeit;
@@ -731,6 +731,18 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
       st.kette.abgelegt = zeit;
       z.abgelegtKi++;
       haenge(d, 'nichtRelevant', { zeit, kennung: e.kennung, titel: e.titel, von: e.von, grund: `KI: ${b.begruendung}`, beleg: st.beleg });
+      await sichere(d, s);
+      continue;
+    }
+    /* Eindeutige Werbung (Owner 22.12.2026 18:00): Massenversand ohne Handlungsbedarf, vollständig gelesen, Netz nur wegen
+       Datum/Frist/Beleg-Merkmal → still ablegen; die Stichprobe stiller Ablagen erfasst sie weiter. */
+    if (e.typ === 'mail' && werbungStill({ relevant: b.relevant, kopf: e.kopf, unvollstaendig, netz: st.netz })) {
+      Object.assign(st, { status: 'abgelegt', wartend: undefined,
+        begruendung: `Werbung (Massenversand, Netz schweigt: ${st.netz.map((n) => n.grund).join(', ')}) — KI: ${b.begruendung}` });
+      st.kette.abgelegt = zeit;
+      z.abgelegtKi++;
+      haenge(d, 'nichtRelevant', { zeit, kennung: e.kennung, titel: e.titel, von: e.von, grund: `KI: ${b.begruendung}`,
+        netz: st.netz.map((n) => n.grund), werbungStill: true, beleg: st.beleg });
       await sichere(d, s);
       continue;
     }
