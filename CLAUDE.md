@@ -148,7 +148,7 @@ Code `src/modules/prompt-inbox/herkunft.ts`.
 ---
 
 **Owner-Korrekturen werden Regressionsfälle (Owner 10.12.2026, Punkt 7):** Wer Prompt, Schema, Kontext, Nummern oder
-Korrekturlogik des Sekretariats ändert, lässt vor dem Deploy `bun run scripts/sekretariat-regression.ts --auftrag <kennung>` laufen (Pflichtfälle + 25-%-Stichprobe, gespeicherte Ergebnisse werden übernommen, ca. 14 $ bei neuem KI-Stand; voller Satz bei Modellwechsel oder `--voll`; kein Tagesbudget (entfernt 22.12.2026 18:02), Deckel je Lauf 100 $ nur gegen Endlosschleifen; Prüfkosten je Lauf, Tag und Auftrag in den Report); sonst ist `regression-gate.test.ts` und damit deploy.sh rot. Schwelle nie senken, um grün zu werden (C8).
+Korrekturlogik des Sekretariats ändert, lässt vor dem Deploy `bun run scripts/sekretariat-regression.ts --auftrag <kennung>` laufen (nur Pflichtfälle, gespeicherte Ergebnisse werden übernommen, ca. 7 $ bei neuem KI-Stand; der Rest läuft täglich mit 25 Fällen im Timer `regression-hintergrund`, hält kein Ausrollen auf; voller Satz bei Modellwechsel oder `--voll`; kein Tagesbudget (entfernt 22.12.2026 18:02), Deckel je Lauf 100 $ nur gegen Endlosschleifen; Prüfkosten je Lauf, Tag und Auftrag in den Report); sonst ist `regression-gate.test.ts` und damit deploy.sh rot. Schwelle nie senken, um grün zu werden (C8).
 
 **Timer laufen aus dem ausgerollten Stand (Owner 10.12.2026, Punkt 6):** Elf Timer starten über `scripts/aus-deploy.sh`
 aus LAST_GOOD (eigener Arbeitsbaum `~/.openclaw/deployed/executive-agent`). Änderungen in der Arbeitskopie wirken dort erst nach

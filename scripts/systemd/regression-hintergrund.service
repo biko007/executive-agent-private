@@ -1,0 +1,13 @@
+[Unit]
+Description=bikosoc Hintergrundprüfung der Sekretariat-Regressionsfälle (25 je Tag, zählt nicht fürs Gate)
+Documentation=file:///home/biko/.openclaw/workspace/.openclaw/extensions/executive-agent/docs/SYSTEMHANDBUCH.md
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/.openclaw/workspace/.openclaw/extensions/executive-agent
+EnvironmentFile=-%h/.config/openclaw/env
+# Punkt 6 (Owner 10.12.2026): nur der zuletzt grün ausgerollte Stand, nie die Arbeitskopie (scripts/aus-deploy.sh)
+ExecStart=/bin/bash %h/.openclaw/workspace/.openclaw/extensions/executive-agent/scripts/aus-deploy.sh /home/biko/.bun/bin/bun scripts/sekretariat-regression.ts --hintergrund
+# 25 Fälle mit vier parallelen KI-Aufrufen dauern wenige Minuten.
+TimeoutStartSec=3600
+Nice=10

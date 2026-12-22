@@ -144,16 +144,23 @@ describe('Ergebnisspeicher je Fall (Prüfkosten, 22.12.2026)', () => {
   });
 });
 
-describe('Prüfkosten Teil B (22.12.2026): Gate-Umfang und Tagesbudget', () => {
-  test('Pflichtfälle immer im Umfang, Rest als stabile Stichprobe um 25 %', async () => {
-    const { imGateUmfang } = await import('../regression.js');
+describe('Prüfkosten (22.12.2026): Gate-Umfang und Kostenausweis', () => {
+  test('Gate nur Pflichtfälle (18:08); Rest im Hintergrund, 25 je Tag, stabil, ohne Doppel', async () => {
+    const { imGateUmfang, hintergrundAuswahl, HINTERGRUND_JE_TAG, fallInhalt } = await import('../regression.js');
     expect(imGateUmfang({ kennung: 'm-x', soll: { relevant: false } } as any)).toBe(true);
-    const rest = Array.from({ length: 1000 }, (_, i) => ({ kennung: `m-${i}`, soll: {} } as any));
-    const a = rest.filter(imGateUmfang).map((f) => f.kennung);
-    expect(a.length).toBeGreaterThan(200);
-    expect(a.length).toBeLessThan(300);
-    expect(rest.filter(imGateUmfang).map((f) => f.kennung)).toEqual(a);
+    expect(imGateUmfang({ kennung: 'm-y', soll: {} } as any)).toBe(false);
+    const faelle = [{ kennung: 'm-p', titel: 'P', soll: { relevant: true } }, ...Array.from({ length: 60 }, (_, i) => ({ kennung: `m-${i}`, titel: `T${i}`, soll: {} }))] as any[];
+    const a = hintergrundAuswahl(faelle, new Map());
+    expect(HINTERGRUND_JE_TAG).toBe(25);
+    expect(a).toHaveLength(25);
+    expect(a.some((f) => f.kennung === 'm-p')).toBe(false);
+    expect(hintergrundAuswahl(faelle, new Map()).map((f) => f.kennung)).toEqual(a.map((f) => f.kennung));
+    const speicher = new Map(a.map((f) => [`${f.kennung}|${fallInhalt(f)}`, {} as any]));
+    const b = hintergrundAuswahl(faelle, speicher);
+    expect(b.filter((f) => a.some((x) => x.kennung === f.kennung))).toEqual([]);
+    expect(hintergrundAuswahl(faelle, speicher, 1000)).toHaveLength(35);
   });
+
   test('Prüfkosten: Ausweis je Tag und Auftrag, keine Sperre (Tagesbudget entfernt 22.12.2026 18:02)', async () => {
     const m = await import('../regression.js');
     const l = [{ zeit: 'z', datum: '2026-12-22', usd: 34.52, art: 'regression', auftrag: 'a' }, { zeit: 'z', datum: '2026-12-21', usd: 30, art: 'regression' }];

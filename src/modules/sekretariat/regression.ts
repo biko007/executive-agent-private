@@ -40,7 +40,7 @@ export interface Lauf { zeit: string; stand: string; modell: string; faelle: num
   /** Pflichtfälle, deren Mail nicht mehr im Postfach liegt (seit 22.12.2026, gemeldet, nicht in pflichtSoll). */
   pflichtEntfallen?: number;
   /** Seit 22.12.2026: aus dem Ergebnisspeicher übernommen bzw. vor dem Lauf geschätzte Kosten. */
-  wiederverwendet?: number; geschaetztUsd?: number; umfang?: 'stichprobe' | 'voll'; imUmfang?: number }
+  wiederverwendet?: number; geschaetztUsd?: number; umfang?: 'stichprobe' | 'voll' | 'pflicht' | 'hintergrund'; imUmfang?: number }
 
 /** Hash der KI-relevanten Quelldateien (Reihenfolge fest). */
 export function kiStand(modulDir: string): string {
@@ -193,14 +193,20 @@ export const gespeichert = (m: Map<string, FallErgebnis>, f: Pick<Fall, 'kennung
 export const KOSTEN_JE_FALL_USD = 0.136;
 
 /**
- * Gate-Umfang (Owner 22.12.2026 16:12, Prüfkosten Teil B): alle Pflichtfälle (Soll-Relevanz, echte Owner-Entscheidungen) plus
- * eine feste Stichprobe aus dem Rest (Hash der Kennung, stabil über Läufe, damit der Ergebnisspeicher greift). Den vollen Satz
- * gibt es nur bei Modellwechsel oder mit `--voll`. Ziel: Gate-Lauf ≤ ca. 15 $.
+ * Gate-Umfang (Owner 22.12.2026 18:08): nur die Pflichtfälle (Soll-Relevanz aus Owner-Entscheidungen). Den vollen Satz gibt es
+ * bei Modellwechsel oder mit `--voll`. Der Rest läuft im Betrieb mit (`hintergrundAuswahl`, Timer regression-hintergrund).
  */
-export const STICHPROBE_PROZENT = 25;
 export function imGateUmfang(f: Pick<Fall, 'kennung' | 'soll'>): boolean {
-  if (typeof f.soll.relevant === 'boolean') return true;
-  return parseInt(crypto.createHash('sha256').update(f.kennung).digest('hex').slice(0, 8), 16) % 100 < STICHPROBE_PROZENT;
+  return typeof f.soll.relevant === 'boolean';
+}
+
+/** Hintergrundprüfung (Owner 22.12.2026 18:08): je Tag so viele übrige Fälle ohne Ergebnis für den aktuellen KI-Stand. */
+export const HINTERGRUND_JE_TAG = 25;
+
+/** Übrige Fälle (nicht Pflicht) ohne gespeichertes Ergebnis, in fester Reihenfolge (Hash der Kennung), höchstens n (rein). */
+export function hintergrundAuswahl(faelle: Fall[], speicher: Map<string, FallErgebnis>, n = HINTERGRUND_JE_TAG): Fall[] {
+  const h = (k: string) => crypto.createHash('sha256').update(k).digest('hex');
+  return faelle.filter((f) => !imGateUmfang(f) && !gespeichert(speicher, f)).sort((a, b) => h(a.kennung).localeCompare(h(b.kennung))).slice(0, n);
 }
 
 /** Prüfkosten je Lauf, für Ausweis je Lauf, Tag und Auftrag; keine Sperre (Tagesbudget entfernt, Owner 22.12.2026 18:02). */

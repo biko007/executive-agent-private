@@ -29,7 +29,7 @@ import { ladeRegeln } from '../src/modules/mail-register/relevanz.js';
 import { regelnMitEigenenAdressen } from '../src/modules/neuheiten/mail-lauf.js';
 import { query, closePool } from '../src/shared/db/index.js';
 import {
-  REGRESSION_ABLAGE, ladeFaelle, speichereFaelle, ausModelltest, faelleAusKorrekturen, faelleAusOwnerEntscheidungen, pflichtFaelle, nurOwnerFaelle, ORIGINAL_WEG, ladeErgebnisse, merkeErgebnis, gespeichert, fallInhalt, KOSTEN_JE_FALL_USD, imGateUmfang, STICHPROBE_PROZENT, ladePruefkosten, merkePruefkosten, berlinDatum, summePruefkosten, pruefeAntwort, kiStand, haengeLauf, gate, ladeLaeufe,
+  REGRESSION_ABLAGE, ladeFaelle, speichereFaelle, ausModelltest, faelleAusKorrekturen, faelleAusOwnerEntscheidungen, pflichtFaelle, nurOwnerFaelle, ORIGINAL_WEG, ladeErgebnisse, merkeErgebnis, gespeichert, fallInhalt, KOSTEN_JE_FALL_USD, imGateUmfang, hintergrundAuswahl, HINTERGRUND_JE_TAG, ladePruefkosten, merkePruefkosten, berlinDatum, summePruefkosten, pruefeAntwort, kiStand, haengeLauf, gate, ladeLaeufe,
   type Fall, type Herkunft,
 } from '../src/modules/sekretariat/regression.js';
 
@@ -37,7 +37,7 @@ const arg = (n: string) => { const i = process.argv.indexOf(n); return i > 0 ? p
 const env = (k: string) => process.env[k] ?? '';
 const PERSONAL = path.join(os.homedir(), '.openclaw/workspace/artifacts/personal');
 const Z = path.join(PERSONAL, 'sekretariat');
-/* Deckel je Lauf nur gegen Endlosschleifen (Owner 22.12.2026 18:02); ein Gate-Lauf kostet ca. 14 $, ein Volllauf ca. 35 $. */
+/* Deckel je Lauf nur gegen Endlosschleifen (Owner 22.12.2026 18:02); ein Gate-Lauf kostet ca. 7 $, ein Volllauf ca. 35 $. */
 const MAX_USD = Number(arg('--max-usd') ?? 100);
 const MODELL = arg('--modell') ?? SEK_MODELL;
 
@@ -84,10 +84,17 @@ async function main() {
   const s = await ladeStand(Z);
   const alleFaelle = await nachziehen(s);
   if (process.argv.includes('--nachziehen')) return;
-  /* Gate-Umfang (Prüfkosten Teil B): Pflichtfälle + feste Stichprobe; voll nur mit --voll oder bei anderem Modell. */
-  const voll = process.argv.includes('--voll') || MODELL !== SEK_MODELL;
-  const faelle = voll ? alleFaelle : alleFaelle.filter(imGateUmfang);
+  /* Gate-Umfang (Owner 22.12.2026 18:08): nur Pflichtfälle; voll mit --voll oder bei anderem Modell.
+     `--hintergrund` (Timer regression-hintergrund, täglich): 25 übrige Fälle ohne Ergebnis für den KI-Stand; zählt nicht
+     fürs Gate, hält kein Ausrollen auf, Report nur bei Abweichungen. */
+  const hintergrund = process.argv.includes('--hintergrund');
+  const voll = !hintergrund && (process.argv.includes('--voll') || MODELL !== SEK_MODELL);
+  const stand = kiStand(path.join(import.meta.dir, '../src/modules/sekretariat'));
+  const speicher = process.argv.includes('--alle-neu') ? new Map() : ladeErgebnisse(stand, MODELL);
+  const faelle = hintergrund ? hintergrundAuswahl(alleFaelle, speicher, Number(arg('--anzahl') ?? HINTERGRUND_JE_TAG))
+    : voll ? alleFaelle : alleFaelle.filter(imGateUmfang);
   const AUFTRAG = arg('--auftrag');
+  if (hintergrund && !faelle.length) { console.error(`Hintergrund: alle übrigen Fälle für KI-Stand ${stand} geprüft`); return; }
 
   const regeln = regelnMitEigenenAdressen(ladeRegeln(path.join(PERSONAL, 'mail-register/relevanz.json')).regeln, env);
   const basis = await ladeKontext((q: string, p: any) => query(q, p as any[]), regeln, []);
@@ -98,13 +105,11 @@ async function main() {
   const korrekturen = ladeKorrekturen(Z);
   const vektorSpeicher = new VektorSpeicher(vektorDatei(Z));
   const objekte = ((basis as any).objekte ?? []).map((o: any) => o.kuerzel);
-  const stand = kiStand(path.join(import.meta.dir, '../src/modules/sekretariat'));
 
   let kosten = 0, objektOk = 0, vorgangOk = 0, bewertet = 0, fehler = 0, relevanzFaelle = 0, relevanzOk = 0;
   const entfallen: string[] = [];   // Pflichtfälle, deren Mail nicht mehr im Postfach liegt
   /* Prüfkosten (Owner 22.12.2026 16:12): Ergebnisse desselben KI-Stands weiterverwenden, nur der Rest geht an die KI.
      `--alle-neu` erzwingt einen Volllauf (Modellwechsel, ausdrücklicher Auftrag). */
-  const speicher = process.argv.includes('--alle-neu') ? new Map() : ladeErgebnisse(stand, MODELL);
   let wiederverwendet = 0;
   const offen = faelle.filter((f) => !gespeichert(speicher, f)).length;
   const geschaetztUsd = Math.round(offen * KOSTEN_JE_FALL_USD * 100) / 100;
@@ -160,18 +165,25 @@ async function main() {
     }
   }));
   const lauf = { zeit: new Date().toISOString(), stand, modell: MODELL, faelle: faelle.length, bewertet, objektOk, vorgangOk, kostenUsd: Math.round(kosten * 100) / 100, fehler, relevanzFaelle, relevanzOk,
-    pflichtSoll: faelle.filter((f) => typeof f.soll.relevant === 'boolean').length - entfallen.length, pflichtEntfallen: entfallen.length, wiederverwendet, geschaetztUsd, umfang: (voll ? 'voll' : 'stichprobe') as 'voll' | 'stichprobe', imUmfang: faelle.length };
-  if (kosten > 0) merkePruefkosten({ zeit: lauf.zeit, datum: berlinDatum(), usd: lauf.kostenUsd, art: 'regression', auftrag: AUFTRAG });
+    pflichtSoll: faelle.filter((f) => typeof f.soll.relevant === 'boolean').length - entfallen.length, pflichtEntfallen: entfallen.length, wiederverwendet, geschaetztUsd, umfang: (hintergrund ? 'hintergrund' : voll ? 'voll' : 'pflicht') as 'voll' | 'pflicht' | 'hintergrund', imUmfang: faelle.length };
+  if (kosten > 0) merkePruefkosten({ zeit: lauf.zeit, datum: berlinDatum(), usd: lauf.kostenUsd, art: hintergrund ? 'hintergrund' : 'regression', auftrag: AUFTRAG });
   /* Abgebrochener Lauf zählt nicht als Lauf für das Gate. */
-  if (n >= faelle.length && kosten <= MAX_USD) haengeLauf(lauf);
+  if (!hintergrund && n >= faelle.length && kosten <= MAX_USD) haengeLauf(lauf);
   const g = gate(ladeLaeufe(), stand, MODELL);
+  const offenDanach = hintergrundAuswahl(alleFaelle, ladeErgebnisse(stand, MODELL), Number.MAX_SAFE_INTEGER).length;
+  if (hintergrund) {
+    console.error(`Hintergrund: ${faelle.length} Fälle, ${abweichungen.length} Abweichungen, ${lauf.kostenUsd} $, noch offen ${offenDanach}`);
+    if (!abweichungen.length) { console.log(JSON.stringify({ ...lauf, offenDanach })); return; }
+  }
   const name = `report-sekretariat-regression-${MODELL === SEK_MODELL ? '' : 'vergleich-'}${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '').replace(/^(\d{8})(\d{4})$/, '$1-$2')}.md`;
   /* `--ablage`: Report nur in die Regressionsablage (z. B. Modellvergleich innerhalb eines Auftrags, der selbst berichtet). */
   const ziel = process.argv.includes('--ablage') ? REGRESSION_ABLAGE : path.join(os.homedir(), 'bikosoc-spec');
   fs.writeFileSync(path.join(ziel, name), [
-    '---', `titel: Sekretariat-Regressionslauf ${g.ok ? 'bestanden' : 'NICHT bestanden'}`, `status: ${g.ok ? 'ok' : 'fehler'}`,
-    'aufgabe: Regressionslauf über Owner-Korrekturen und 61-Mail-Satz (Punkt 7)',
-    `ergebnis: [ "Objekt ${objektOk}/${bewertet}, Vorgang ${vorgangOk}/${bewertet}, Pflicht-Relevanz ${relevanzOk}/${relevanzFaelle}", "${faelle.length}/${alleFaelle.length} Fälle (${voll ? 'voll' : `Pflicht + ${STICHPROBE_PROZENT} % Stichprobe`}, ${wiederverwendet} aus dem Ergebnisspeicher), ${fehler} nicht prüfbar, ${lauf.kostenUsd} $ (geschätzt ${geschaetztUsd} $)", "KI-Stand ${stand}, Modell ${MODELL}" ]`,
+    '---', hintergrund ? `titel: Hintergrundprüfung: ${abweichungen.length} Abweichungen` : `titel: Sekretariat-Regressionslauf ${g.ok ? 'bestanden' : 'NICHT bestanden'}`,
+    `status: ${hintergrund ? 'hinweis' : g.ok ? 'ok' : 'fehler'}`,
+    hintergrund ? `aufgabe: Hintergrundprüfung übriger Regressionsfälle (${faelle.length} heute, noch ${offenDanach} offen), zählt nicht fürs Gate`
+      : 'aufgabe: Regressionslauf über die Pflichtfälle aus Owner-Entscheidungen (Punkt 7)',
+    `ergebnis: [ "Objekt ${objektOk}/${bewertet}, Vorgang ${vorgangOk}/${bewertet}, Pflicht-Relevanz ${relevanzOk}/${relevanzFaelle}", "${faelle.length}/${alleFaelle.length} Fälle (${hintergrund ? 'Hintergrund' : voll ? 'voll' : 'nur Pflichtfälle'}, ${wiederverwendet} aus dem Ergebnisspeicher), ${fehler} nicht prüfbar, ${lauf.kostenUsd} $ (geschätzt ${geschaetztUsd} $)", "KI-Stand ${stand}, Modell ${MODELL}" ]`,
     'aktion: keine', `tests: ${g.ok ? 'ok' : 'fehler'}`, 'rote_zone: nein', 'dauer_min: 6', '---',
     '# Sekretariat-Regressionslauf', '', `AUTO · Fälle in \`${REGRESSION_ABLAGE}\``, '', `Gate: ${g.grund}`, '',
     '## Abweichungen', '', ...(abweichungen.length ? abweichungen.map((x) => `- ${x}`) : ['- keine']), '',
