@@ -28,6 +28,7 @@ import { ladeKontext } from '../src/modules/sekretariat/kontext.js';
 import { ladeRegeln } from '../src/modules/mail-register/relevanz.js';
 import { regelnMitEigenenAdressen } from '../src/modules/neuheiten/mail-lauf.js';
 import { query, closePool } from '../src/shared/db/index.js';
+import { istLokal, lokalClient, lokalUrl, lokalModell, pruefeMac, MacNichtErreichbar, FREMDE_SCHRIFT, englischeEinsprengsel, type LokalAntwort } from '../src/modules/sekretariat/regression-lokal.js';
 import {
   REGRESSION_ABLAGE, ladeFaelle, speichereFaelle, ausModelltest, faelleAusKorrekturen, faelleAusOwnerEntscheidungen, pflichtFaelle, nurOwnerFaelle, ORIGINAL_WEG, ladeErgebnisse, merkeErgebnis, gespeichert, fallInhalt, KOSTEN_JE_FALL_USD, imGateUmfang, hintergrundAuswahl, HINTERGRUND_JE_TAG, ladePruefkosten, merkePruefkosten, berlinDatum, summePruefkosten, pruefeAntwort, kiStand, haengeLauf, gate, ladeLaeufe,
   type Fall, type Herkunft,
@@ -80,7 +81,19 @@ async function nachziehen(s: any): Promise<Fall[]> {
   return owner;
 }
 
+/* Testadapter „lokal“ (Auftrag ki-mac-regression-lokal, 22.12.2026): `--modell lokal:<name>[+denken]` misst gegen den KI-Mac.
+   Strikt nacheinander, kein Cloud-Ausweichen, kein Gate-Eintrag, keine Prüfkosten; Messwerte je Fall in lokal-messung.jsonl. */
+const LOKAL = istLokal(MODELL);
+const NUR_MESSEN = process.argv.includes('--nur-messen');
+const LOKAL_URL = LOKAL ? lokalUrl(arg('--lokal-url'), path.join(import.meta.dir, '..')) : '';
+
 async function main() {
+  if (LOKAL && !NUR_MESSEN) {
+    try { console.error(`KI-Mac ${LOKAL_URL}: Ollama ${await pruefeMac(LOKAL_URL)}`); } catch (x: any) {
+      console.error(String(x?.message ?? x)); console.log(JSON.stringify({ abbruch: String(x?.message ?? x), modell: MODELL }));
+      process.exitCode = 5; return;
+    }
+  }
   const s = await ladeStand(Z);
   const alleFaelle = await nachziehen(s);
   if (process.argv.includes('--nachziehen')) return;
@@ -101,7 +114,14 @@ async function main() {
   const { vorgaenge: _v, ...ohne } = basis as any;
   ohne.vorgaben = [...ohne.vorgaben, ...korrekturZeilen(ladeKorrekturen(Z))];
   const kontext = { ...ohne, vorgaenge: vorgangsListe(s, new Date()) };
-  const ki = anthropicClient(env('ANTHROPIC_API_KEY'), MODELL, 8000);
+  let antworten: LokalAntwort[] = [];
+  const groessen: { kennung: string; system: number; nutzer: number }[] = [];
+  let aktuell = '';
+  const ki = NUR_MESSEN
+    ? (async (sys: string | string[], nutzer: string) => { groessen.push({ kennung: aktuell, system: (Array.isArray(sys) ? sys.join('\n\n') : sys).length, nutzer: nutzer.length }); throw new Error('nur messen'); }) as any
+    : LOKAL ? lokalClient(LOKAL_URL, MODELL, (a) => antworten.push(a)) : anthropicClient(env('ANTHROPIC_API_KEY'), MODELL, 8000);
+  let macAusfaelle = 0, macAbbruch = '';
+  const messung = (z: Record<string, unknown>) => { if (LOKAL && !NUR_MESSEN) fs.appendFileSync(path.join(REGRESSION_ABLAGE, 'lokal-messung.jsonl'), `${JSON.stringify({ zeit: new Date().toISOString(), modell: MODELL, stand, ...z })}\n`); };
   const korrekturen = ladeKorrekturen(Z);
   const vektorSpeicher = new VektorSpeicher(vektorDatei(Z));
   const objekte = ((basis as any).objekte ?? []).map((o: any) => o.kuerzel);
@@ -150,23 +170,58 @@ async function main() {
       const hybrid = (await sucheKandidaten({ typ: e.typ, quelle: e.quelle, titel: e.titel, von: e.von, text: e.text }, s.vorgaenge as any, s.elemente as any,
         { vektor: async (t) => (await einbetten(t))?.vektoren ?? null, speicher: vektorSpeicher })).filter((k) => !gesehen.has(k.kennung)).map((k) => k.zeile);
       const beispiele = passendeKorrekturen(korrekturen, { titel: e.titel, text: e.text, von: e.von });
+      antworten = []; aktuell = f.kennung;
       const a: any = await bewerteMitKi(e, kontext as any, ki, kNummer, [...passend, ...hybrid], beispiele);
-      kosten += kostenUsd(a.tokensEin, a.tokensAus, a.cacheLesen ?? 0, a.cacheSchreiben ?? 0, MODELL);
+      if (!LOKAL) kosten += kostenUsd(a.tokensEin, a.tokensAus, a.cacheLesen ?? 0, a.cacheSchreiben ?? 0, MODELL);
+      if (LOKAL) {
+        const b: any = a.bewertung;
+        const frei = b ? [b.begruendung, b.naechsterSchritt, b.kurzfassung, b.erwartet, b.vorgang?.titel].filter(Boolean).join(' ') : '';
+        const p = b ? pruefeAntwort(f, { objekt: b.objekt ?? null, bestehend: b.vorgang?.bestehend ?? null, relevant: b.relevant }) : null;
+        messung({ kennung: f.kennung, pflicht: typeof f.soll.relevant === 'boolean', korrektur: f.korrektur ?? null, ms: antworten.reduce((x, y) => x + y.ms, 0),
+          aufrufe: a.aufrufe, jsonErster: !!b && a.aufrufe === 1, jsonOk: !!b, promptTokens: Math.max(0, ...antworten.map((y) => y.promptTokens)),
+          ausgabeTokens: antworten.reduce((x, y) => x + y.ausgabeTokens, 0), doneReasons: antworten.map((y) => y.doneReason), versuche: antworten.map((y) => y.versuche),
+          denkZeichen: antworten.reduce((x, y) => x + y.denkZeichen, 0), fremd: antworten.some((y) => FREMDE_SCHRIFT.test(y.text)), englisch: englischeEinsprengsel(frei),
+          objektOk: p?.objektOk ?? false, vorgangOk: p?.vorgangOk ?? false, relevanzOk: p?.relevanzOk ?? null, sollRelevant: f.soll.relevant ?? null, relevant: b?.relevant ?? null,
+          fehler: a.fehler ?? antworten.find((y) => y.fehler)?.fehler ?? null });
+        macAusfaelle = 0;
+      }
       if (!a.bewertung) { nicht('keine Bewertung'); return; }
       const antwort = { objekt: a.bewertung.objekt ?? null, bestehend: a.bewertung.vorgang?.bestehend ?? null, relevant: a.bewertung.relevant };
       merkeErgebnis({ stand, modell: MODELL, kennung: f.kennung, inhalt: fallInhalt(f), ...antwort, zeit: new Date().toISOString() });
       auswerten(antwort);
-    } catch (x: any) { nicht(`KI: ${String(x?.message ?? x).slice(0, 80)}`); }
+    } catch (x: any) {
+      if (LOKAL) {
+        messung({ kennung: f.kennung, pflicht: typeof f.soll.relevant === 'boolean', korrektur: f.korrektur ?? null, ms: antworten.reduce((s2, y) => s2 + y.ms, 0),
+          jsonOk: false, jsonErster: false, objektOk: false, vorgangOk: false, relevanzOk: typeof f.soll.relevant === 'boolean' ? false : null,
+          doneReasons: antworten.map((y) => y.doneReason), fehler: String(x?.message ?? x).slice(0, 200), macAusfall: x instanceof MacNichtErreichbar });
+        if (x instanceof MacNichtErreichbar && ++macAusfaelle >= 3) macAbbruch = String(x.message);
+      }
+      nicht(`KI: ${String(x?.message ?? x).slice(0, 80)}`);
+    }
   }
-  await Promise.all(Array.from({ length: 4 }, async () => {
+  /* Lokal: strikt nacheinander (der Mac hält nur ein Modell). */
+  await Promise.all(Array.from({ length: LOKAL && !NUR_MESSEN ? 1 : 4 }, async () => {
     while (n < faelle.length) {
       if (kosten > MAX_USD) { console.error(`Kostendeckel ${MAX_USD} $ erreicht – Abbruch`); return; }
+      if (macAbbruch) { console.error(`${macAbbruch} – Abbruch nach 3 Fällen in Folge`); return; }
       await eine(faelle[n++]);
     }
   }));
   const lauf = { zeit: new Date().toISOString(), stand, modell: MODELL, faelle: faelle.length, bewertet, objektOk, vorgangOk, kostenUsd: Math.round(kosten * 100) / 100, fehler, relevanzFaelle, relevanzOk,
     pflichtSoll: faelle.filter((f) => typeof f.soll.relevant === 'boolean').length - entfallen.length, pflichtEntfallen: entfallen.length, wiederverwendet, geschaetztUsd, umfang: (hintergrund ? 'hintergrund' : voll ? 'voll' : 'pflicht') as 'voll' | 'pflicht' | 'hintergrund', imUmfang: faelle.length };
   if (kosten > 0) merkePruefkosten({ zeit: lauf.zeit, datum: berlinDatum(), usd: lauf.kostenUsd, art: hintergrund ? 'hintergrund' : 'regression', auftrag: AUFTRAG });
+  if (NUR_MESSEN) {
+    fs.writeFileSync(path.join(REGRESSION_ABLAGE, 'lokal-promptgroessen.json'), JSON.stringify(groessen));
+    const z = groessen.map((g2) => g2.system + g2.nutzer).sort((x, y) => x - y);
+    console.log(JSON.stringify({ nurMessen: true, faelle: groessen.length, medianZeichen: z[Math.floor(z.length / 2)] ?? 0, maxZeichen: z.at(-1) ?? 0 }));
+    return;
+  }
+  if (LOKAL) {
+    /* Lokal: eigene Laufzeile, nie laeufe.jsonl (Gate), nie Prüfkosten. */
+    fs.appendFileSync(path.join(REGRESSION_ABLAGE, 'lokal-laeufe.jsonl'), `${JSON.stringify({ ...lauf, vollstaendig: n >= faelle.length && !macAbbruch, macAbbruch: macAbbruch || null, url: LOKAL_URL, denken: lokalModell(MODELL).denken })}\n`);
+    console.log(JSON.stringify({ ...lauf, macAbbruch: macAbbruch || null }));
+    return;
+  }
   /* Abgebrochener Lauf zählt nicht als Lauf für das Gate. */
   if (!hintergrund && n >= faelle.length && kosten <= MAX_USD) haengeLauf(lauf);
   const g = gate(ladeLaeufe(), stand, MODELL);

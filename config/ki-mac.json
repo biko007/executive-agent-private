@@ -1,0 +1,4 @@
+{
+  "_zweck": "Adresse des KI-Mac (Ollama im Tailnet) für den Testadapter lokal in scripts/sekretariat-regression.ts; kein Schlüssel nötig. Zahlenadresse, weil Ollama den Namen ki-mac ablehnt.",
+  "url": "http://100.108.61.6:11434"
+}
