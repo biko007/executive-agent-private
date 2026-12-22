@@ -24,7 +24,7 @@ import { ImapFlow } from 'imapflow';
 import { query } from '../../shared/db/index.js';
 import { graphToken } from '../../shared/m365/index.js';
 import { textAusKoerper } from '../mail-eingang/index.js';
-import { textTeil, imapOrdnerUebergehen } from '../mail-register/lesend.js';
+import { textTeil, imapOrdnerUebergehen, kopfAusRoh } from '../mail-register/lesend.js';
 import { dropboxVollzugang } from '../../adapters/dropbox-zugang.js';
 import type { ElementStand } from './lauf.js';
 import { istSmime, entpackeSmime, type Entpackt } from './smime.js';
@@ -54,7 +54,7 @@ export interface OriginalAnsicht {
 }
 export interface OriginalDatei { name: string; typ: string; inhalt: Buffer }
 
-const MAIL_GRAPH: Record<string, () => string> = {
+export const MAIL_GRAPH: Record<string, () => string> = {
   m365: () => 'juergen.bickel@bikolino.com',
   data: () => 'data@bikolino.com',
   rechnung: () => 'rechnung@bikolino.com',
@@ -96,7 +96,7 @@ async function graphBytes(url: string): Promise<Buffer> {
   return Buffer.from(await r.arrayBuffer());
 }
 
-async function graphMailId(postfach: string, messageId: string): Promise<string> {
+export async function graphMailId(postfach: string, messageId: string): Promise<string> {
   const wert = messageId.trim().replace(/'/g, "''");
   const j = await graphJson(`${GRAPH}/users/${encodeURIComponent(postfach)}/messages?$select=id&$top=1`
     + `&$filter=${encodeURIComponent(`internetMessageId eq '${wert}'`)}`);
@@ -123,7 +123,7 @@ function imapZugang(quelle: string) {
   return { host: 'imap.gmail.com', port: 993, user: env('GMAIL_USER'), pass: env('GMAIL_APP_PASSWORD') };
 }
 
-async function mitImap<T>(quelle: string, f: (c: ImapFlow) => Promise<T>): Promise<T> {
+export async function mitImap<T>(quelle: string, f: (c: ImapFlow) => Promise<T>): Promise<T> {
   const z = imapZugang(quelle);
   if (!z.user || !z.pass) throw new OriginalFehler(503, 'NICHT_KONFIGURIERT', `${quelle} nicht konfiguriert`);
   const c = new ImapFlow({ host: z.host, port: z.port, secure: true, auth: { user: z.user, pass: z.pass }, logger: false, socketTimeout: 60_000 });
@@ -143,30 +143,34 @@ async function suchOrdner(c: ImapFlow, quelle: string): Promise<string[]> {
   return liste.map((o) => o.path).sort((a, b) => rang(a) - rang(b) || b.localeCompare(a));
 }
 
-async function imapFinde(c: ImapFlow, e: ElementStand): Promise<ImapOrt> {
-  const bekannt = imapOrte.get(e.kennung);
+/** In genau einem Ordner nach der Mail suchen (Tag ±1, Absender, dann Message-ID im Umschlag); UID oder null. */
+export async function imapSucheIn(c: ImapFlow, pfad: string, e: ElementStand): Promise<string | null> {
   const mid = String(e.messageId ?? '').trim();
-  if (!mid) throw new OriginalFehler(404, 'NICHT_GEFUNDEN', 'Mail ohne Message-ID');
   /* Yahoo beantwortet SEARCH HEADER Message-ID nicht verlässlich (Befund 03.12.2026). Darum:
      Kandidaten über Tag (±1) und Absender, dann die Message-ID im Umschlag vergleichen. */
   const tag = new Date(e.datum);
   const seit = new Date(tag.getTime() - 86_400_000);
   const bis = new Date(tag.getTime() + 2 * 86_400_000);
   const ohneKlammer = (s: string) => s.trim().replace(/^<|>$/g, '').toLowerCase();
-  const pruefe = async (pfad: string): Promise<string | null> => {
-    const sperre = await c.getMailboxLock(pfad, { readOnly: true });
-    try {
-      const kriterien: any = { since: seit, before: bis };
-      if (/@/.test(e.von)) kriterien.from = e.von;
-      const uids = await c.search(kriterien, { uid: true });
-      if (!uids || !uids.length) return null;
-      /* Erst alle Umschläge lesen, dann vergleichen: ein vorzeitiges Verlassen der
-         fetch-Schleife bricht in imapflow die Verbindung ab (Befund 03.12.2026). */
-      const umschlaege = await c.fetchAll(uids.slice(-200), { uid: true, envelope: true }, { uid: true });
-      const m = umschlaege.find((x) => ohneKlammer(String(x.envelope?.messageId ?? '')) === ohneKlammer(mid));
-      return m ? String(m.uid) : null;
-    } finally { sperre.release(); }
-  };
+  const sperre = await c.getMailboxLock(pfad, { readOnly: true });
+  try {
+    const kriterien: any = { since: seit, before: bis };
+    if (/@/.test(e.von)) kriterien.from = e.von;
+    const uids = await c.search(kriterien, { uid: true });
+    if (!uids || !uids.length) return null;
+    /* Erst alle Umschläge lesen, dann vergleichen: ein vorzeitiges Verlassen der
+       fetch-Schleife bricht in imapflow die Verbindung ab (Befund 03.12.2026). */
+    const umschlaege = await c.fetchAll(uids.slice(-200), { uid: true, envelope: true }, { uid: true });
+    const m = umschlaege.find((x) => ohneKlammer(String(x.envelope?.messageId ?? '')) === ohneKlammer(mid));
+    return m ? String(m.uid) : null;
+  } finally { sperre.release(); }
+}
+
+async function imapFinde(c: ImapFlow, e: ElementStand): Promise<ImapOrt> {
+  const bekannt = imapOrte.get(e.kennung);
+  const mid = String(e.messageId ?? '').trim();
+  if (!mid) throw new OriginalFehler(404, 'NICHT_GEFUNDEN', 'Mail ohne Message-ID');
+  const pruefe = (pfad: string) => imapSucheIn(c, pfad, e);
   /* Yahoo antwortet unter Last mit „NO [SERVERBUG] … try again later“ (Befund 17.12.2026, KI-first-Messung: 7 von 48
      Pflichtmails galten als „nicht gefunden“, lagen aber in INBOX bzw. Ablage/2026). Ein solcher Ordnerfehler wird
      zweimal wiederholt; bleibt er, heißt das Ergebnis „vorübergehend nicht erreichbar“ (503), nie „nicht gefunden“. */
@@ -460,4 +464,49 @@ export async function pdfAnhaengeText(e: ElementStand, o: { maxDateien?: number;
     }
   }
   return teile.join('\n\n');
+}
+
+// ── Spam (Owner 22.12.2026 16:56/16:57): Abmelde-Kopf lesen und Mail suchen, nur lesend ──────────────────────────────
+/* Das Verschieben in den Spam-Ordner liegt in spam-postfach.ts — diese Datei bleibt nur lesend (statischer Test). */
+
+export interface AbmeldeKopf { listUnsubscribe: string | null; listUnsubscribePost: string | null }
+
+/** List-Unsubscribe-Kopfzeilen einer Mail (Graph bzw. IMAP, nur lesend). */
+export async function abmeldeKopf(e: ElementStand): Promise<AbmeldeKopf> {
+  const postfach = MAIL_GRAPH[e.quelle]?.();
+  if (postfach) {
+    const id = await graphMailId(postfach, String(e.messageId ?? ''));
+    const j = await graphJson(`${GRAPH}/users/${encodeURIComponent(postfach)}/messages/${encodeURIComponent(id)}?$select=internetMessageHeaders`);
+    const h = (n: string) => (j?.internetMessageHeaders ?? []).find((x: any) => String(x?.name).toLowerCase() === n)?.value ?? null;
+    return { listUnsubscribe: h('list-unsubscribe'), listUnsubscribePost: h('list-unsubscribe-post') };
+  }
+  if (!['yahoo', 'gmail', 'gmx'].includes(e.quelle)) throw new OriginalFehler(400, 'KEINE_MAIL', 'Keine Mailquelle');
+  return mitImap(e.quelle, async (c) => {
+    const ort = await imapFindeAuchSpam(c, e);
+    const sperre = await c.getMailboxLock(ort.pfad, { readOnly: true });
+    try {
+      /* Ganzer Kopf: Yahoo liefert bei HEADER.FIELDS nur eine Leerzeile (Probe 22.12.2026). */
+      const m = await c.fetchOne(ort.uid, { headers: true }, { uid: true });
+      const roh = Buffer.isBuffer((m as any)?.headers) ? (m as any).headers.toString('utf-8') : String((m as any)?.headers ?? '');
+      const k = kopfAusRoh(roh);
+      return { listUnsubscribe: k['list-unsubscribe'] ?? null, listUnsubscribePost: k['list-unsubscribe-post'] ?? null };
+    } finally { sperre.release(); }
+  });
+}
+
+/** Wie imapFinde, dazu der Spam-Ordner (dorthin sortiert der Anbieter Werbung oft selbst; Probe 22.12.2026: 8 von 25). */
+export async function imapFindeAuchSpam(c: ImapFlow, e: ElementStand, junk?: string | null): Promise<ImapOrt> {
+  try { return await imapFinde(c, e); } catch (x: any) {
+    if (x?.code !== 'NICHT_GEFUNDEN') throw x;
+    const j = junk === undefined ? await imapJunkOrdner(c) : junk;
+    const uid = j ? await imapSucheIn(c, j, e) : null;
+    if (!uid) throw x;
+    return { pfad: j!, uid };
+  }
+}
+
+export async function imapJunkOrdner(c: ImapFlow): Promise<string | null> {
+  const liste = await c.list();
+  return liste.find((o) => o.specialUse === '\\Junk')?.path
+    ?? liste.find((o) => /^(bulk|bulk mail|spam|junk|\[gmail\]\/spam)$/i.test(o.path.split('/').pop() ?? o.path))?.path ?? null;
 }

@@ -38,6 +38,9 @@ import { originalAnsicht } from './original.js';
 import { ladeOffeneEigene } from './gesendet.js';
 import { vermerkeOwnerUrteil } from './stichprobe.js';
 import { ladeRegeln } from '../mail-register/relevanz.js';
+import { absenderAdresse, istEigenesPostfach, ladeSpam, speichereSpam, abmeldeWeg, abmelden, spamSatz, type SpamEintrag } from './spam.js';
+import { abmeldeKopf } from './original.js';
+import { spamOrdner } from './spam-postfach.js';
 
 export class ZuordnenFehler extends Error { constructor(public status: number, public code: string, msg: string) { super(msg); } }
 
@@ -51,7 +54,9 @@ export type Entscheidung =
   | { art: 'spaeter'; bis: string }
   /* Persönlich (Owner 19.12.2026 06:27, „Greetings“): Freund/Familie, kein Handlungsbedarf; still ablegen, Lernschleife:
      Absender (eingehend) bzw. Empfänger (gesendet) werden persönlicher Kontakt in relevanz.json. */
-  | { art: 'persoenlich'; text?: string };
+  | { art: 'persoenlich'; text?: string }
+  /* Spam (Owner 22.12.2026 16:56): gilt für den Absender — Abmeldung versuchen, Spam-Liste, Spam-Ordner (spam.ts). */
+  | { art: 'spam' };
 
 /** Am Element vermerkt; die Liste blendet „unwichtig“ aus und „später“ bis zum Datum. */
 export interface OwnerEntscheidung {
@@ -67,7 +72,7 @@ export interface OwnerEntscheidung {
 export function entscheidungAktiv(oe: OwnerEntscheidung | null | undefined, heute: string): boolean {
   if (!oe) return false;
   if (oe.art === 'spaeter') return !!oe.bis && oe.bis > heute;
-  return oe.art === 'unwichtig' || oe.art === 'persoenlich';
+  return oe.art === 'unwichtig' || oe.art === 'persoenlich' || oe.art === 'spam';
 }
 
 /** Kandidatenwert, unter dem ein Treffer als schwach gilt (Probe 17.12.2026: Zufallstreffer liegen bei 0,29–0,32). */
@@ -104,6 +109,7 @@ export function pruefeEingabe(roh: any, heute: string): Entscheidung {
     const text = String(roh.text ?? '').trim().slice(0, 300);
     return { art, ...(text ? { text } : {}) };
   }
+  if (art === 'spam') return { art };
   if (art === 'spaeter') {
     const bis = String(roh.bis ?? '');
     if (!DATUM.test(bis) || Number.isNaN(Date.parse(bis))) throw new ZuordnenFehler(400, 'DATUM_FEHLT', 'Datum JJJJ-MM-TT fehlt');
@@ -256,6 +262,9 @@ export function korrekturAus(e: ElementStand, ent: Entscheidung, ziel: { kennung
     /* Fehlerbild auch ohne KI-Urteil, wenn die Post als Prüfposition/„nicht bewertbar“ vor dem Owner lag. */
     fehler = !!b?.relevant || (e as any).ownerVorher?.status === 'netz';
     befund = `${post} ist persönlich (Freund/Familie) – kein Handlungsbedarf, still ablegen${ent.text ? `: ${ent.text}` : ''}${b ? ` — KI hatte ${b.relevant ? 'relevant' : 'unwichtig'}` : ''}.`;
+  } else if (ent.art === 'spam') {
+    fehler = !!b?.relevant || (e as any).ownerVorher?.status === 'netz';
+    befund = `${post} ist Spam (Absender gesperrt)${b ? ` — KI hatte ${b.relevant ? 'relevant' : 'unwichtig'}` : ''}.`;
   } else if (ent.art === 'unwichtig') {
     fehler = !!b?.relevant;
     befund = `${post} ist für den Owner unwichtig (${ent.grund}${ent.text ? `: ${ent.text}` : ''})${b ? ` — KI hatte ${b.relevant ? 'relevant' : 'unwichtig'}` : ''}.`;
@@ -266,7 +275,7 @@ export function korrekturAus(e: ElementStand, ent: Entscheidung, ziel: { kennung
       + `${ziel!.objekt ? ` (Objekt ${ziel!.objekt})` : ''}${b ? ` — KI hatte ${!b.relevant ? 'unwichtig' : kiZiel ? `Vorgang ${kiZiel}` : 'neuen Vorgang'}` : ''}.`;
   }
   return { zeit, quelle: 'dashboard nicht-zugeordnet', art: fehler ? 'fehler' : 'bestaetigt', bezug: [e.kennung, ...(ziel ? [ziel.kennung] : [])], befund,
-    element: e.kennung, entscheidung: ent.art === 'unwichtig' || ent.art === 'persoenlich' ? 'unwichtig' : ent.art === 'neu' ? 'neu' : 'vorgang',
+    element: e.kennung, entscheidung: ent.art === 'unwichtig' || ent.art === 'persoenlich' || ent.art === 'spam' ? 'unwichtig' : ent.art === 'neu' ? 'neu' : 'vorgang',
     ...(ziel ? { sollVorgang: ziel.kennung, sollObjekt: ziel.objekt ?? null } : {}) };
 }
 
@@ -280,6 +289,8 @@ export async function elementEntscheiden(zustand: string, kennung: string, roh: 
   let e: ElementStand;
   let ziel: Vorgang | null = null;
   let hinweis: string | null = null;
+  let adresse: string | null = null;
+  const mitElemente: string[] = [];
   try {
     await c.query('BEGIN');
     const { rows: er } = await c.query(`SELECT daten, vorgang FROM sek_elemente WHERE id = $1 FOR UPDATE`, [kennung]);
@@ -349,6 +360,24 @@ export async function elementEntscheiden(zustand: string, kennung: string, roh: 
       /* Still abgelegt, auffindbar: Element bleibt mit Bewertung, Netz-Treffern und Grund in der Akte. */
       Object.assign(e, { status: 'abgelegt', wartend: undefined, begruendung: `Owner: unwichtig – ${oe.grund}` });
       e.kette = { ...e.kette, abgelegt: zeit };
+    } else if (ent.art === 'spam') {
+      adresse = absenderAdresse(e.von);
+      if (e.typ !== 'mail' || (e as any).richtung === 'gesendet' || !adresse) throw new ZuordnenFehler(400, 'KEIN_ABSENDER', '„Spam“ gilt nur für eingehende Mail mit Absenderadresse');
+      oe.grund = adresse;
+      Object.assign(e, { status: 'abgelegt', wartend: undefined, begruendung: `Owner: Spam – Absender ${adresse} gesperrt` });
+      e.kette = { ...e.kette, abgelegt: zeit };
+      /* Weitere offene Post desselben Absenders ohne Vorgang verschwindet mit (sonst klickt der Owner jede einzeln). */
+      const { rows: mit } = await c.query(`SELECT daten FROM sek_elemente WHERE id <> $1 AND coalesce(vorgang, '') = '' AND daten->>'von' ILIKE $2
+          AND daten->>'status' IN ('netz','wartet','erfasst','fehler') FOR UPDATE`, [kennung, `%${adresse.replace(/[%_\\]/g, (x) => `\\${x}`)}%`]);
+      for (const r of mit) {
+        const x = r.daten as any;
+        if (absenderAdresse(x.von) !== adresse || x.vorgang) continue;
+        x.ownerVorher = { status: x.status, begruendung: x.begruendung };
+        Object.assign(x, { status: 'abgelegt', vorfilter: 'Spam', spamVon: kennung, begruendung: `Spam: Absender ${adresse} gesperrt (Owner)` });
+        x.kette = { ...x.kette, abgelegt: zeit };
+        await schreibeElementZeileIn(c as any, x);
+        mitElemente.push(x.kennung);
+      }
     } else if (ent.art === 'persoenlich') {
       oe.grund = `persönlich – kein Handlungsbedarf${ent.text ? `: ${ent.text}` : ''}`;
       Object.assign(e, { status: 'abgelegt', wartend: undefined, begruendung: `Owner: ${oe.grund}` });
@@ -382,8 +411,11 @@ export async function elementEntscheiden(zustand: string, kennung: string, roh: 
     try { kontakt = persoenlicheKontakteMerken(relevanzPfad(zustand), persoenlicheAdressen(e), (e as any).vonName ?? null); }
     catch (err: any) { console.error(`[sekretariat] Kontakt persönlich ${kennung}: ${String(err?.message ?? err).slice(0, 120)}`); }
   }
+  /* Spam: nach dem Festschreiben Abmeldung und Spam-Ordner (Netz, Postfach) — der Eintrag ist schon erledigt. */
+  let spam: { satz: string; eintrag: SpamEintrag } | null = null;
+  if (ent.art === 'spam' && adresse) spam = await spamAusfuehren(zustand, e, adresse, actor, zeit);
   await schreibeAbbild(zustand);
-  return { ok: true, art: ent.art, element: kennung, ...(kontakt.length ? { kontakt } : {}), ...(ziel ? { vorgang: ziel.kennung, kurz: ziel.kurz ?? null, status: ziel.status } : {}), ...(hinweis ? { hinweis } : {}) };
+  return { ok: true, art: ent.art, element: kennung, ...(spam ? { satz: spam.satz, abmeldung: spam.eintrag.abmeldung, verschoben: spam.eintrag.verschoben, mitAbgelegt: mitElemente.length, mitElemente } : {}), ...(kontakt.length ? { kontakt } : {}), ...(ziel ? { vorgang: ziel.kennung, kurz: ziel.kurz ?? null, status: ziel.status } : {}), ...(hinweis ? { hinweis } : {}) };
 }
 
 /** „Unwichtig“ oder „später“ zurücknehmen: der Eintrag steht wieder in der Liste. Zuordnungen nimmt der Vorgang zurück, nicht dies. */
@@ -507,4 +539,93 @@ export async function stichprobeEntscheiden(zustand: string, kennung: string, ro
   }
   if (zurueck) await schreibeAbbild(zustand);
   return { ok: true, element: kennung, urteil, inListe: zurueck };
+}
+
+// ── Spam (Owner 22.12.2026 16:56/16:57) ───────────────────────────────────────────────────────────────
+
+/** Höchstdauer der Netz- und Postfachschritte nach dem Klick; danach gilt der Schritt als nicht erledigt. */
+const SPAM_ZEIT_MS = 40_000;
+const mitFrist = <T>(p: Promise<T>, ersatz: T, ms = SPAM_ZEIT_MS): Promise<T> =>
+  Promise.race([p.catch(() => ersatz), new Promise<T>((r) => setTimeout(() => r(ersatz), ms))]);
+
+/** Abmelden (eigene Postfächer), Spam-Liste schreiben, Mail in den Spam-Ordner. Wirft nicht. */
+export async function spamAusfuehren(zustand: string, e: ElementStand, adresse: string, actor: string, zeit: string,
+  o: { kopf?: typeof abmeldeKopf; abmelden?: typeof abmelden; ordner?: typeof spamOrdner } = {}): Promise<{ satz: string; eintrag: SpamEintrag }> {
+  const eigen = istEigenesPostfach(e.quelle);
+  let abmeldung: SpamEintrag['abmeldung'] = { ergebnis: 'fremdes-postfach', variante: null, zeit };
+  let verschoben = 'fremdes Postfach';
+  if (eigen) {
+    const [kopf, ordner] = await Promise.all([
+      mitFrist((o.kopf ?? abmeldeKopf)(e).then((k) => ({ k, fehler: null as string | null })), { k: null, fehler: 'Zeitüberschreitung' } as any)
+        .catch((x: any) => ({ k: null, fehler: String(x?.message ?? x).slice(0, 80) })),
+      mitFrist((o.ordner ?? spamOrdner)(e, 'hin'), 'nicht möglich: Zeitüberschreitung'),
+    ]);
+    verschoben = ordner;
+    if (!kopf.k) abmeldung = { ergebnis: 'nicht-moeglich', variante: null, zeit, hinweis: `Kopf nicht lesbar: ${kopf.fehler ?? 'unbekannt'}` };
+    else {
+      const weg = abmeldeWeg(kopf.k);
+      const a = await mitFrist((o.abmelden ?? abmelden)(weg), { ergebnis: 'fehlgeschlagen' as const, hinweis: 'Zeitüberschreitung' });
+      abmeldung = { ergebnis: a.ergebnis, variante: weg.variante, zeit: new Date().toISOString(), ...(a.code ? { code: a.code } : {}), ...(a.hinweis ? { hinweis: a.hinweis } : {}) };
+    }
+  }
+  const eintrag: SpamEintrag = { adresse, seit: zeit, von: actor, element: e.kennung, quelle: e.quelle, titel: e.titel.slice(0, 140), eigenesPostfach: eigen, abmeldung, verschoben };
+  const liste = ladeSpam(zustand).filter((x) => x.adresse !== adresse);
+  speichereSpam(zustand, [eintrag, ...liste]);
+  await auditLog({ actor, module: 'sekretariat', action: 'spam.sperren', entityType: 'absender', entityId: adresse,
+    after: { abmeldung: abmeldung.ergebnis, variante: abmeldung.variante, code: abmeldung.code ?? null, verschoben }, source: 'dashboard' }).catch(() => {});
+  return { satz: spamSatz(eintrag), eintrag };
+}
+
+/**
+ * „Kein Spam“: Absender von der Liste, seine Post zurück in die normale Bewertung — die geklickte Mail und die mit ihr
+ * abgelegte Post auf den Stand davor, still abgelegte Post des Stundenlaufs (noch ohne KI) wartet auf die nächste Bewertung.
+ * Die geklickte Mail kommt aus dem Spam-Ordner zurück in den Posteingang, wenn sie dorthin verschoben worden war.
+ */
+export async function keinSpam(zustand: string, adresseRoh: string, actor: string, jetzt = new Date(), o: { ordner?: typeof spamOrdner } = {}) {
+  const adresse = absenderAdresse(adresseRoh);
+  if (!adresse) throw new ZuordnenFehler(400, 'ADRESSE_FEHLT', 'Absenderadresse fehlt');
+  const liste = ladeSpam(zustand);
+  const eintrag = liste.find((x) => x.adresse === adresse);
+  if (!eintrag) throw new ZuordnenFehler(404, 'NICHT_GESPERRT', 'Absender steht nicht auf der Spam-Liste');
+  const zeit = jetzt.toISOString();
+  const c = await getClient();
+  let zurueck = 0;
+  let geklickt: ElementStand | null = null;
+  try {
+    await c.query('BEGIN');
+    const { rows } = await c.query(`SELECT daten FROM sek_elemente WHERE daten->>'von' ILIKE $1
+        AND (daten->'ownerEntscheidung'->>'art' = 'spam' OR daten->>'vorfilter' = 'Spam') FOR UPDATE`, [`%${adresse.replace(/[%_\\]/g, (x) => `\\${x}`)}%`]);
+    for (const r of rows) {
+      const x = r.daten as any;
+      if (absenderAdresse(x.von) !== adresse) continue;
+      const vorher = x.ownerVorher as { status: ElementStand['status']; begruendung: string } | undefined;
+      if (x.ownerEntscheidung?.art === 'spam') {
+        x.ownerFrueher = [...(x.ownerFrueher ?? []), { ...x.ownerEntscheidung, zurueck: zeit, durch: actor }].slice(-10);
+        delete x.ownerEntscheidung;
+        if (x.kennung === eintrag.element) geklickt = x;
+      }
+      if (vorher) Object.assign(x, { status: vorher.status, begruendung: vorher.begruendung });
+      else if (x.wartend) Object.assign(x, { status: 'wartet', begruendung: 'Kein Spam (Owner) – wartet auf Bewertung' });
+      else Object.assign(x, { status: 'netz', begruendung: 'Kein Spam (Owner) – bitte prüfen' });
+      delete x.ownerVorher; delete x.vorfilter; delete x.spamVon;
+      await schreibeElementZeileIn(c as any, x);
+      zurueck++;
+    }
+    await c.query('COMMIT');
+  } catch (err) {
+    await c.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally { c.release(); }
+  speichereSpam(zustand, ladeSpam(zustand).filter((x) => x.adresse !== adresse));
+  let postfach: string | null = null;
+  if (geklickt && eintrag.verschoben === 'ja') postfach = await mitFrist((o.ordner ?? spamOrdner)(geklickt, 'zurueck'), 'nicht möglich: Zeitüberschreitung');
+  await auditLog({ actor, module: 'sekretariat', action: 'spam.aufheben', entityType: 'absender', entityId: adresse, after: { zurueck, postfach }, source: 'dashboard' }).catch(() => {});
+  try {
+    fs.mkdirSync(zustand, { recursive: true });
+    fs.appendFileSync(entscheidungenDatei(zustand), JSON.stringify({ zeit, element: eintrag.element, von: actor, entscheidung: { art: 'kein-spam', adresse } }) + '\n');
+    speichereKorrektur(zustand, { zeit, quelle: 'dashboard spam', art: 'fehler', bezug: [eintrag.element], element: eintrag.element,
+      befund: `Post von ${adresse} ist kein Spam (Owner nahm die Sperre zurück).` });
+  } catch (err: any) { console.error(`[sekretariat] Lernschleife kein Spam ${adresse}: ${String(err?.message ?? err).slice(0, 120)}`); }
+  await schreibeAbbild(zustand);
+  return { ok: true, adresse, zurueck, ...(postfach ? { postfach } : {}) };
 }

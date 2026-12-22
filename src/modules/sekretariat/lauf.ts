@@ -15,6 +15,7 @@
  *   laeufe.jsonl         Zähler je Stufe und Lauf (Statuskette)
  */
 
+import { ladeSpam, speichereSpam, spamTreffer, merkeSpaetePost } from './spam.js';
 import { istOwnerFrist } from './fristart.js';
 import { sperrFolge } from './wiederaufnahme.js';
 import { beendeWarten } from './warten.js';
@@ -470,6 +471,9 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
   const z: Zaehler = { erfasst: 0, vorgefiltert: 0, bewertet: 0, abgelegtKi: 0, vorschlag: 0, netzEinzeln: 0, wartet: 0, fehler: 0 };
   const ergebnis: LaufErgebnis = { zaehler: z, vorgaenge: [], einzeln: [], tokensEin: 0, tokensAus: 0, cacheLesen: 0, cacheSchreiben: 0, kostenUsd: 0, alarm: [], elemente: [] };
   const beruehrt = new Set<string>();
+  /* Spam-Liste (Owner 22.12.2026): einmal je Lauf gelesen; späte Post abgemeldeter Absender wird am Ende vermerkt. */
+  const spamListe = ladeSpam(d.zustand);
+  let spamGeaendert = false;
   /* Vertrag vor KI: je Element ein Vermerk, geschrieben nach dem Sichern (der Vorgang kann neu sein). */
   const vertragVermerke: Array<{ element: string; text: string; vorgang?: string }> = [];
   const laufKosten = () => kostenUsd(ergebnis.tokensEin, ergebnis.tokensAus, ergebnis.cacheLesen, ergebnis.cacheSchreiben);
@@ -544,6 +548,20 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
       z.vorgefiltert++;
       haenge(d, 'nichtRelevant', { zeit, kennung: e.kennung, titel: e.titel, von: e.von, grund: `eigenes Artefakt: ${artefakt}`, beleg: st.beleg });
       log(`[sekretariat] ${e.kennung} eigenes Artefakt (${artefakt.slice(0, 80)})`);
+      await sichere(d, s);
+      continue;
+    }
+
+    /* Spam-Liste (Owner 22.12.2026 16:56): Post eines gesperrten Absenders still als Spam ablegen — ohne KI, ohne zweites
+       Netz, ohne Meldung. `wartend` bleibt, damit „Kein Spam“ sie in die normale Bewertung zurückholen kann. */
+    const spam = e.typ === 'mail' && (e as any).richtung !== 'gesendet' ? spamTreffer(spamListe, e.von) : null;
+    if (spam) {
+      Object.assign(st, { status: 'abgelegt', vorfilter: 'Spam', begruendung: `Spam: Absender ${spam.adresse} gesperrt (Owner)` });
+      st.kette.abgelegt = zeit;
+      z.vorgefiltert++;
+      merkeSpaetePost(spam, e.datum);
+      spamGeaendert = true;
+      haenge(d, 'nichtRelevant', { zeit, kennung: e.kennung, titel: e.titel, von: e.von, grund: 'Spam (Absender gesperrt)', beleg: st.beleg });
       await sichere(d, s);
       continue;
     }
@@ -891,6 +909,12 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
     }
     fs.appendFileSync(P(d.zustand).laeufe, JSON.stringify({ zeit, ...z, aufrufe, tokensEin: ergebnis.tokensEin,
       tokensAus: ergebnis.tokensAus, cacheLesen: ergebnis.cacheLesen, kostenUsd: ergebnis.kostenUsd, alarm: ergebnis.alarm }) + '\n');
+  }
+  if (spamGeaendert) {
+    /* Frisch lesen und nur „spaetePost“ übernehmen: das Dashboard kann die Liste inzwischen geändert haben. */
+    const akt = ladeSpam(d.zustand);
+    for (const x of akt) { const m = spamListe.find((y) => y.adresse === x.adresse); if (m?.spaetePost) x.spaetePost = m.spaetePost; }
+    speichereSpam(d.zustand, akt);
   }
   return ergebnis;
 }

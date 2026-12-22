@@ -46,7 +46,8 @@ import { autoBuchungen, rueckgaengig, vorschlagBuchen, autoSchluesse } from './b
 import { zahlungsliste } from './zahlungslauf.js';
 import { nichtZugeordnet } from './nicht-zugeordnet.js';
 import { ladeStichproben } from './stichprobe.js';
-import { zuordnungsVorschlag, vorgangSuche, elementEntscheiden, entscheidungZuruecknehmen, entschiedeneListe, stichprobeEntscheiden } from './zuordnen.js';
+import { zuordnungsVorschlag, vorgangSuche, elementEntscheiden, entscheidungZuruecknehmen, entschiedeneListe, stichprobeEntscheiden, keinSpam } from './zuordnen.js';
+import { spamListeAnsicht } from './spam.js';
 import { bewegungenOhneVorgang, bewegungZuordnen, vorschlagEntscheiden } from './bewegungen.js';
 import { privatausgaben, regelSetzen } from './privatausgaben.js';
 import { originalAnsicht, originalDatei } from './original.js';
@@ -167,6 +168,8 @@ export function registerSekretariatHttpRoutes(api: any) {
         if (methode === 'GET' && pfad === '/api/sekretariat/nicht-zugeordnet') { json(res, 200, { eintraege: await nichtZugeordnet(u.zustand) }); return true; }
         /* Owner-Knöpfe „Nicht zugeordnet“ (Owner-Freigabe 17.12.2026 23:27): lesende Teile. */
         if (methode === 'GET' && pfad === '/api/sekretariat/nicht-zugeordnet/entschieden') { json(res, 200, await entschiedeneListe()); return true; }
+        /* Spam (Owner 22.12.2026 16:56): Spam-Liste mit Abmeldeergebnis, Spam-Ordner und „ignoriert Abmeldung“. */
+        if (methode === 'GET' && pfad === '/api/sekretariat/spam') { json(res, 200, spamListeAnsicht(u.zustand)); return true; }
         if (methode === 'GET' && pfad === '/api/sekretariat/vorgang-suche') {
           json(res, 200, await vorgangSuche(url.searchParams.get('q') ?? '', { familie: url.searchParams.get('familie') === '1' })); return true;
         }
@@ -201,6 +204,7 @@ export function registerSekretariatHttpRoutes(api: any) {
         /* Stichprobe stiller Ablagen: Owner-Knöpfe „Richtig abgelegt“ / „Doch wichtig“ (21.12.2026). */
         const spu = pfad.match(/^\/api\/sekretariat\/stichprobe\/([A-Za-z0-9_-]{3,60})\/urteil$/);
         if (spu) { json(res, 200, await stichprobeEntscheiden(u.zustand, spu[1], await leseKoerper(req), actor)); return true; }
+        if (pfad === '/api/sekretariat/spam/kein-spam') { json(res, 200, await keinSpam(u.zustand, String((await leseKoerper(req))?.adresse ?? ''), actor)); return true; }
         if (nze) {
           const r = nze[2] === 'entscheiden' ? await elementEntscheiden(u.zustand, nze[1], await leseKoerper(req), actor)
             : await entscheidungZuruecknehmen(u.zustand, nze[1], actor);

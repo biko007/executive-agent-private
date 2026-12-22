@@ -53,6 +53,8 @@ export function auswahl(zeilen: Zeile[], jetzt: Date): NichtZugeordnet[] {
     const zeit = String(z.datum ?? '');
     if (!zeit || jetzt.getTime() - Date.parse(zeit) < KARENZ_MS) continue;
     if (entscheidungAktiv(z.oe, jetzt.toISOString().slice(0, 10))) continue;
+    /* Spam-Liste (Owner 22.12.2026): still als Spam abgelegte Post erscheint nie in der Prüfliste. */
+    if (z.vorfilter === 'Spam') continue;
     const grund = String(z.begruendung ?? '');
     const typ = z.typ === 'dokument' ? 'dokument' as const : 'mail' as const;
     /* KI-first (Owner-Freigabe 17.12.2026 15:43, Punkt 0/2): Netz-Treffer ohne Vorgang und ohne Betreff-Merkmal sind
