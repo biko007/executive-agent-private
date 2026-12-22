@@ -74,6 +74,12 @@ const AUSFUEHRUNG: Record<string, string[]> = {
     'Freigegeben ist genau ein Schritt: die Frist bzw. den Termin wie im „Nächsten Schritt laut Akte“ anlegen.',
     'Angelegt wird im Vorgang (`fristen`, über scripts/sekretariat-korrektur.ts; `angelegt` setzt das Skript).',
     'Keine Mail, keine Zusage an Dritte.',
+    /* Owner 22.12.2026 08:50 (SWT-Jahresablesung): „Ich gebe frei, dass das jetzt einfach erledigt wird und danach taucht es
+       wieder auf, sobald tatsächliche Zählermeldungen kommen.“ Bis dahin schloss `status: ok` den Vorgang ab, und die Frist
+       eines erledigten Vorgangs erscheint nirgends mehr (Briefing, Für Sie). Darum wartet er jetzt bis zur Frist. */
+    'Danach wartet der Vorgang bis zur Frist: im Kopfblock `owner_aufgabe: nein`, `wartet_auf: "<was bis zur Frist geschehen',
+    'oder eintreffen soll, z. B. Zählerstand S28 gemeldet / Ablesebestätigung SWT>"` und `termin: <Datum der Frist>`.',
+    'So kommt er zurück, sobald Post dazu eingeht (z. B. Ablesebestätigung, Rechnung) oder die Frist erreicht ist.',
   ],
 };
 

@@ -141,4 +141,13 @@ describe('Kalender nur per Häkchen', () => {
     expect(b).not.toContain('sek-kalender');
     expect(b).not.toContain('Kein Kalendereintrag');
   });
+  test('Art d: nach dem Eintragen wartet der Vorgang bis zur Frist statt still erledigt zu sein (Owner 22.12.2026)', () => {
+    const basis = { auftragNr: 'A1', freigegebenVon: 'owner', zeit: 'z', ownerHinweise: [] as string[],
+      vorgang: { kennung: 'v-fa6baea5', kurz: 'S28-Zaehlerstand-SWT', titel: 'T', objekt: 's28', mandant: null, absender: 'B', naechsterSchritt: 'Frist 2026-12-31 anlegen', vorschlag: 'd' } as any };
+    const t = auftragText(basis);
+    expect(t).toContain('Danach wartet der Vorgang bis zur Frist');
+    expect(t).toContain('`owner_aufgabe: nein`');
+    expect(t).toContain('`termin: <Datum der Frist>`');
+    expect(auftragText({ ...basis, vorgang: { ...basis.vorgang, vorschlag: 'b' } })).not.toContain('Danach wartet der Vorgang bis zur Frist');
+  });
 });
