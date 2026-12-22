@@ -317,7 +317,7 @@ async function main() {
   z();
   z(`# Wochencheck Banking ${heute}`);
   z();
-  z('**AUTO** (Timer, rein lesend) · **Datenklassifizierung:** intern · Konten nur mit Endziffern, keine Namen von Privatpersonen, Gesundheit ohne Namen');
+  z('**AUTO** (Timer, rein lesend)');
   if (merkdateiFehler) { z(); z(`**Achtung:** ${merkdateiFehler}.`); }
   z();
   z(`Zeitraum „neu": seit ${berlinZeit(seit)}${stand.letzterCheck ? ' (letzter Check)' : ' (erster Check, 7 Tage)'}.`);
@@ -480,7 +480,7 @@ main().then(() => process.exit(0)).catch((e: any) => {
     `aufgabe: Wochencheck Banking ${heute} abgebrochen: ${text.split('\n')[0].slice(0, 120).replace(/"/g, "'")}`,
     `ergebnis: [ ${JSON.stringify(text)} ]`, 'aktion: keine', 'tests: n/a', 'rote_zone: nein', 'dauer_min: 1',
     'durchsuchte_quellen: "bikosoc-DB"', '---', '', `# Wochencheck Banking ${heute} — fehlgeschlagen`, '',
-    '**Datenklassifizierung:** intern', '', '```', text, '```', '',
+    '```', text, '```', '',
     '## Rote Zone berührt', '', 'nein.', '', '## Datenänderungen', '', 'keine.', '', '## Rückweg', '', 'keiner nötig.', '',
     '## Owner-Aktion', '', 'keine. Der Fehler steht oben; die Prüfung beauftragt der Chat.', '', '## DIGEST', '', `- Wochencheck fehlgeschlagen: ${text}`, '',
   ].join('\n'), 'utf8');

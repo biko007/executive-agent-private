@@ -138,7 +138,6 @@ try {
   z(`# Montagslauf ${tag} — automatische Auswertung`);
   z();
   z(`**Modus:** AUTO, rein lesend · **Erstellt:** ${berlinZeit(new Date())}`);
-  z('**Datenklassifizierung:** internal — keine IBANs, keine Gegenparteien, keine Verwendungszwecke');
   z();
   z('**Rote Zone berührt: nein**');
   z('**Rückweg:** entfällt (keine Änderung; der Timer deaktiviert sich nach diesem Lauf selbst)');

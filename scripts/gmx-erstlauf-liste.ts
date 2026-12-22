@@ -41,7 +41,7 @@ try {
     'aufgabe: Erstlauf GMX-Postfach der Eltern (90 Tage), Liste der erkannten Vorgänge',
     `ergebnis: [ "${rows.length} Mails gelesen, ${vorgaenge.size} Vorgänge der Familie", "${netz.length} Einzelmeldungen aus dem zweiten Netz", "${wartet.length ? `${wartet.length} Mails warten auf den nächsten Stundenlauf (Deckel)` : 'alle Mails bewertet'}" ]`,
     'aktion: keine', 'tests: n/a', 'rote_zone: nein', 'dauer_min: 1', '---',
-    'AUTO · Datenklassifizierung: privat', '',
+    'AUTO', '',
     `durchsuchte Quellen: GMX-Postfach der Eltern (IMAP nur lesend, alle Ordner, Spam/Papierkorb nur zweites Netz), Stand ${jetzt.toISOString().slice(0, 16).replace('T', ' ')} UTC`, '',
     '# GMX Eltern – erkannte Vorgänge aus dem Erstlauf', '',
     'Keine Freigabe ausgelöst. Die Vorgänge stehen im Reiter Familie und im Sekretariat.', '',

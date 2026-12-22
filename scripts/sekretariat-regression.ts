@@ -181,7 +181,7 @@ async function main() {
     'aufgabe: Regressionslauf über Owner-Korrekturen und 61-Mail-Satz (Punkt 7)',
     `ergebnis: [ "Objekt ${objektOk}/${bewertet}, Vorgang ${vorgangOk}/${bewertet}, Pflicht-Relevanz ${relevanzOk}/${relevanzFaelle}", "${faelle.length}/${alleFaelle.length} Fälle (${voll ? 'voll' : `Pflicht + ${STICHPROBE_PROZENT} % Stichprobe`}, ${wiederverwendet} aus dem Ergebnisspeicher), ${fehler} nicht prüfbar, ${lauf.kostenUsd} $ (geschätzt ${geschaetztUsd} $)", "KI-Stand ${stand}, Modell ${MODELL}" ]`,
     'aktion: keine', `tests: ${g.ok ? 'ok' : 'fehler'}`, 'rote_zone: nein', 'dauer_min: 6', '---',
-    '# Sekretariat-Regressionslauf', '', `AUTO · Datenklassifizierung: intern · Fälle in \`${REGRESSION_ABLAGE}\``, '', `Gate: ${g.grund}`, '',
+    '# Sekretariat-Regressionslauf', '', `AUTO · Fälle in \`${REGRESSION_ABLAGE}\``, '', `Gate: ${g.grund}`, '',
     '## Abweichungen', '', ...(abweichungen.length ? abweichungen.map((x) => `- ${x}`) : ['- keine']), '',
     `Prüfkosten: dieser Lauf ${lauf.kostenUsd} $ (geschätzt ${geschaetztUsd} $), heute gesamt ${summePruefkosten(ladePruefkosten(), (k) => k.datum === berlinDatum())} $ von ${TAGESBUDGET_USD} $${AUFTRAG ? `, Auftrag ${AUFTRAG}: ${summePruefkosten(ladePruefkosten(), (k) => k.auftrag === AUFTRAG)} $` : ''}`, '',
     ...(entfallen.length ? ['## Pflichtfälle entfallen (Mail nicht mehr im Postfach)', '', ...entfallen.map((x) => `- ${x}`), ''] : []),
