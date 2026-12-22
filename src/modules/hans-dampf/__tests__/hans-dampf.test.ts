@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  kostenUsd, abrechnung, bindungLockern, betaKopf, ibanKuerzen, wortlautVomOwner, auftragAnCc,
+  kostenUsd, abrechnung, bindungLockern, betaKopf, wortlautVomOwner, auftragAnCc,
   telegramDateiname, telegramAuftragText, HD_WERKZEUGE, WERKZEUGE, grundinformation,
 } from '../index.js';
 import { herkunftAus, quellenText } from '../../prompt-inbox/index.js';
@@ -68,10 +68,6 @@ describe('Grenzen der Werkzeuge', () => {
   test('kein Mailversand im Schreibmodul', () => {
     const t = quelle('schreiben.ts');
     expect(t).not.toMatch(/\/send\b|sendMail|\/send'/);
-  });
-  test('IBAN gekürzt auf Land + letzte 4', () => {
-    expect(ibanKuerzen('IBAN: DE64 6439 0130 0000 4230 09 BIC')).toBe('IBAN: DE…3009 BIC');
-    expect(ibanKuerzen('DE64643901300000423009')).toBe('DE…3009');
   });
   test('Grundinformation: Antwortregel und keine Selbstmach-Aufforderung', () => {
     const g = grundinformation({ datum: 'Dienstag, 15.12.2026', offen: 3, dringend: ['L19-Strom'], merken: [{ datum: '15.12.2026', wortlaut: 'Opus bleibt', thema: 'Modell' }], leseRolle: 'hd_lesen' });

@@ -120,17 +120,16 @@ export async function ladeGemischteKonten(q: (sql: string, p?: unknown[]) => Pro
   }
 }
 
-/** Grenze wie die Belegautomatik (AUTO_GRENZE): darüber schließt die Regel nicht selbst. */
+/** Grenze wie die Belegautomatik (AUTO_GRENZE): darüber schließt die Regel nicht selbst (Owner 22.12.2026 15:55: bleibt 10.000 €). */
 export const SCHLUSS_GRENZE = 10_000;
 
 /**
- * Variante A (Umbau Stufe 7, Owner-Entscheidung 14.12.2026): Die Schlussregel schließt selbst nur, wenn der Betrag
- * unter 10.000 € liegt und die Kostenart der Buchung aus einer Regel stammt (oder Sie den Vorschlag bestätigt haben).
+ * Die Schlussregel schließt selbst, wenn der Betrag unter SCHLUSS_GRENZE liegt. Die Bestätigung einer KI-Kostenart
+ * (Variante A, 14.12.2026) entfiel am 22.12.2026 (Owner: Buchungen direkt, kein Geldfluss).
  * Die 24-h-Owner-Sperre der Übergangstabelle ist seit 15.12.2026 entfernt (Owner: „24h-Sperre überall entfernen“).
  * Rein: Grund für den Vorbehalt oder null.
  */
 export function schlussVorbehalt(v: Pick<Vorgang, 'zahlung' | 'buchung'>): string | null {
   if (v.zahlung && Math.abs(v.zahlung.betrag) >= SCHLUSS_GRENZE) return `Betrag ab ${SCHLUSS_GRENZE.toLocaleString('de-DE')} €`;
-  if (v.buchung?.ki && !v.buchung.bestaetigt) return 'Kostenart der Buchung von der KI';
   return null;
 }

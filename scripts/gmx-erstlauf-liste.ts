@@ -9,10 +9,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { query, closePool } from '../src/shared/db/index.js';
-import { maskiere } from '../src/modules/mail-register/relevanz.js';
 import { ohneZugangsdaten } from '../src/modules/sekretariat/index.js';
 
-const kurzText = (t: string, n: number) => { const s = ohneZugangsdaten(maskiere(String(t ?? ''))).replace(/\s+/g, ' ').trim(); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
+const kurzText = (t: string, n: number) => { const s = ohneZugangsdaten(String(t ?? '')).replace(/\s+/g, ' ').trim(); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
 const zelle = (t: string) => t.replace(/\|/g, '/');
 const tag = (iso: string) => (iso ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}` : '–');
 
@@ -26,7 +25,6 @@ try {
   const netz = rows.filter((r) => r.status === 'netz');
   const wartet = rows.filter((r) => ['erfasst', 'wartet'].includes(r.status));
   const abgelegt = rows.filter((r) => r.status === 'abgelegt');
-  const gesundheit = abgelegt.filter((r) => r.vorfilter === 'Gesundheit').length;
   const jeGrund = new Map<string, number>();
   for (const r of abgelegt) jeGrund.set(r.vorfilter ?? 'KI: nicht relevant', (jeGrund.get(r.vorfilter ?? 'KI: nicht relevant') ?? 0) + 1);
   const vorgaenge = new Map<string, { titel: string; kurz: string; status: string; mails: typeof rows }>();
@@ -56,7 +54,6 @@ try {
       ...netz.map((m) => `| ${zelle(kurzText(m.titel, 60))} | ${zelle(kurzText(m.von, 40))} | ${tag(m.datum)} | ${zelle(kurzText(m.begruendung ?? '', 80))} |`)] : ['keine']),
     '', '## Nicht relevant (nur Anzahl)', '',
     ...[...jeGrund.entries()].map(([g, n]) => `- ${g}: ${n}`),
-    gesundheit ? '- Gesundheitspost wurde nicht an die KI gegeben und wird hier nicht aufgeführt.' : '',
     wartet.length ? `\n${wartet.length} Mails warten noch (Deckel 60 KI-Aufrufe je Stunde); sie werden in den nächsten Stundenläufen bewertet.` : '',
     '', 'Push: n/a', '', 'Rote Zone berührt: nein', '', 'Rückweg: entfällt (nur Liste).', '', '## Owner-Aktion', '', 'Owner-Aktion: keine.', '',
   ];

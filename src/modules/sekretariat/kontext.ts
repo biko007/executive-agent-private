@@ -29,7 +29,7 @@ export async function ladeKontext(q: Abfrage, regeln: Regelwerk, vorgaenge: stri
   const lieferanten = (await q(`SELECT DISTINCT p.name obj, eb.vendor_name v FROM expense_bookings eb JOIN properties p ON p.id = eb.property_id
     WHERE eb.archived_at IS NULL AND eb.vendor_name IS NOT NULL AND eb.vendor_name NOT ILIKE 'noch offen%'
       AND eb.service_period_end >= '2024-01-01' ORDER BY 2`)).rows;
-  const mieter = (await q(`SELECT p.name obj, u.code einheit, t.first_name, t.last_name, t.company_name
+  const mieter = (await q(`SELECT p.name obj, u.code einheit, t.first_name, t.last_name, t.company_name, t.email
     FROM leases l JOIN units u ON u.id = l.unit_id JOIN properties p ON p.id = u.property_id
     JOIN lease_tenants lt ON lt.lease_id = l.id JOIN tenants t ON t.id = lt.tenant_id
     WHERE l.status = 'active' OR l.end_date >= CURRENT_DATE - 400 ORDER BY 1, 2`)).rows;
@@ -47,8 +47,8 @@ export async function ladeKontext(q: Abfrage, regeln: Regelwerk, vorgaenge: stri
   for (const [v, o] of lief) kontakte.push(`${v} — Dienstleister/Lieferant (${[...o].join(', ')})`);
   for (const m of mieter) {
     const name = m.company_name || `${m.first_name ?? ''} ${m.last_name ?? ''}`.trim();
-    /* Nur Name und Einheit — keine Mailadresse (Review 27.10.2026: Datensparsamkeit). */
-    if (name) mieterZeilen.push(`${name} — Mieter ${m.obj} ${m.einheit}`);
+    /* Mit Mailadresse, damit die KI den Mieter am Absender erkennt (Owner 22.12.2026: keine Datensparsamkeits-Regeln). */
+    if (name) mieterZeilen.push(`${name}${m.email ? ` <${m.email}>` : ''} — Mieter ${m.obj} ${m.einheit}`);
   }
   /* Bekannte Bezüge (Gedächtnis): ohne Firmen (Absender-Domain) und ohne Objekte (eigener Abschnitt). */
   let bezuege: string[] = [];
@@ -70,40 +70,3 @@ export async function ladeKontext(q: Abfrage, regeln: Regelwerk, vorgaenge: stri
   };
 }
 
-/**
- * Reports, Dropbox und Telegram tragen keine Mieternamen (Owner-Regel). Die KI
- * kennt sie aus dem Kontext und kann sie in Begründung oder Titel nennen —
- * dieser Ersetzer macht daraus „Mieter <Objekt> <Einheit>".
- *
- * Ersetzt werden voller Name und Nachname (auch allein, etwa im Vorgangstitel).
- * Nicht ersetzt (Nachlauf 27.10.2026): der Owner selbst, der in eigenen
- * Einheiten als Mieter geführt ist; Behörden als Mieter (die Stadt); Wörter,
- * die zugleich Ortsname oder Teil eines Lieferantennamens sind.
- */
-export function mieterErsetzer(kontakte: string[], nieErsetzen: string[] = []): (text: string) => string {
-  const tabu = new Set(['bickel', 'jürgen bickel', 'juergen bickel', ...nieErsetzen.map((x) => x.toLowerCase())]);
-  for (const k of kontakte) {
-    if (/ — Mieter /.test(k)) continue;
-    for (const w of k.split(' — ')[0].split(/[\s&,./()-]+/)) if (w.length >= 3) tabu.add(w.toLowerCase());
-  }
-  const BEHOERDE = /\b(stadt|gemeinde|landkreis|landratsamt|kreis|land|bund)\b/i;
-  const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const paare: Array<[RegExp, string]> = [];
-  for (const k of kontakte) {
-    const m = k.match(/^(.+?) — Mieter (\S+ \S+)$/);
-    if (!m) continue;
-    const name = m[1].trim();
-    if (tabu.has(name.toLowerCase()) || BEHOERDE.test(name)) continue;
-    const ersatz = `Mieter ${m[2]}`;
-    if (name.length >= 4) paare.push([new RegExp(`(?<![\\p{L}])${esc(name)}(?![\\p{L}])`, 'giu'), ersatz]);
-    /* Firmen nur mit vollem Namen — sonst träfe „GmbH" jede Firma. */
-    const firma = /\b(gmbh|mbh|ag|kg|ug|gbr|ohg|e\.\s?v\.|co\.?|ltd|inc|se|stiftung|verein)\b/i.test(name);
-    const nach = name.split(/\s+/).slice(-1)[0];
-    if (!firma && nach.length >= 4 && nach !== name && !tabu.has(nach.toLowerCase())) {
-      paare.push([new RegExp(`(?<![\\p{L}])${esc(nach)}(?![\\p{L}])`, 'giu'), ersatz]);
-    }
-  }
-  /* Längere Muster zuerst, damit der volle Name vor dem Nachnamen greift. */
-  paare.sort((a, b) => b[0].source.length - a[0].source.length);
-  return (text) => paare.reduce((t, [re, e]) => t.replace(re, e), text);
-}

@@ -5,12 +5,11 @@
  * Spec v1, „Sicherstellen" 2: Unabhängig von der KI werden Frist + Aufforderung,
  * Betrag + Rechnung/Mahnung, Behördenabsender, Vertrag/Kündigung und
  * Bank/Versicherung erkannt. Nur wenn KI UND Netz „unwichtig" sagen, bleibt es
- * still. Der Vorfilter nimmt nur Offensichtliches heraus — und Gesundheitspost
- * immer, sie geht nie an das Modell.
+ * still. Der Vorfilter nimmt nur Offensichtliches heraus. Gesundheitspost läuft seit 22.12.2026 wie jede andere
+ * Post durch die KI (Owner 22.12.2026 15:03: Gesundheitssperre aufgehoben).
  */
 
 import { belegMerkmal, type Regelwerk } from '../mail-register/relevanz.js';
-import { ausschluss as inventarAusschluss } from '../mail/index.js';
 import { dokAusschluss, type DokRegeln } from '../doc-register/relevanz.js';
 
 export interface Element {
@@ -53,7 +52,6 @@ export interface Element {
  *
  * Bleibt ohne KI:
  *   - eigene Mail — nur aus einem Gesendet-Ordner (die eigene Absenderadresse allein beweist keinen Versand, V02);
- *   - Gesundheit — lokal, nie an das Modell, aber sichtbar („Privat/Gesundheit (ungeprüft)“), siehe gesundheitBefund;
  *   - Dokumente: System-/temporäre Datei, eigener Kanal/cc-Ablage, inhaltsgleiche Kopie (SHA-256, V18), Foto im Fotoordner.
  * Eigene Ablagen und Artefakte (Datei-ID/Hash) sowie unveränderte Wiederholungen erkennt lauf.ts vorher.
  *
@@ -68,72 +66,20 @@ export function istFamilie(e: Pick<Element, 'typ' | 'quelle' | 'pfad' | 'von'>, 
   return e.typ === 'dokument' && new RegExp(dok.elternMuster, 'i').test(String(e.pfad ?? e.von ?? '').toLowerCase());
 }
 
-export function vorfilter(e: Element, regeln: Regelwerk, dok: DokRegeln): string | null {
-  const g = gesundheitBefund(e, regeln);
+export function vorfilter(e: Element, _regeln: Regelwerk, dok: DokRegeln): string | null {
   if (e.typ === 'mail') {
     if (GESENDET_ORDNER.test((e.ordner ?? '').split('/').pop()?.trim() ?? '')) return 'eigene Mail';
-    return g ? 'Gesundheit' : null;
+    return null;
   }
   const aus = dokAusschluss({ name: e.titel, pfad: e.pfad ?? e.von }, dok, e.kopie);
   if (aus && DOK_TECHNISCH.has(aus)) return aus;
-  return g ? 'Gesundheit' : null;
+  return null;
 }
 
 /** Gesendet-Ordner (M365 deutsch/englisch, IMAP). */
 const GESENDET_ORDNER = /^(sent items|sent|gesendete elemente|gesendet|gesendete objekte|\[gmail\]\/gesendet)$/i;
 /** Technisch beweisbare Dokument-Ausschlüsse (dokAusschluss); „Privat (Eltern)“ und „Dateityp“ gehen seit 17.12.2026 zur KI. */
 const DOK_TECHNISCH = new Set(['System/temporär', 'eigener Kanal/cc-Ablage', 'Kopie aus anderer Ablage', 'Foto']);
-
-/**
- * Gesundheitspost (Owner-Freigabe 17.12.2026, Punkt 3): eindeutige Quellen sind hart („sicher“); Wortanfänge, Betreff-
- * und Anhangwörter sowie gemischte Versicherer sind nur ein Warnsignal („verdacht“). Beides bleibt LOKAL — kein
- * Modellaufruf — und erscheint im Dashboard als „Privat/Gesundheit (ungeprüft)“. Der Mailtext allein zählt nicht
- * (Chat-Review 27.10.2026: „Befund: 165 kWh Wärme …“).
- */
-export function gesundheitBefund(e: Pick<Element, 'titel'> & { von?: string; vonName?: string; anhaenge?: string[]; typ?: Element['typ']; pfad?: string },
-  regeln?: Regelwerk): { art: 'sicher' | 'verdacht'; grund: string } | null {
-  const von = (e.von ?? '').toLowerCase();
-  if (e.typ !== 'dokument' && von) {
-    if (GESUNDHEIT_SICHER.test(von)) return { art: 'sicher', grund: 'Absender Arztpraxis/Klinik/Labor/Apotheke/Krankenkasse' };
-    if (regeln?.ausschluss?.gesundheitAbsender && new RegExp(regeln.ausschluss.gesundheitAbsender, 'i').test(von)) {
-      return { art: 'sicher', grund: 'Absender aus der Gesundheitsliste der Regeldatei' };
-    }
-    if (GESUNDHEIT_MISCH.test(von)) return { art: 'verdacht', grund: 'Absender Kranken-/Mischversicherer' };
-  }
-  if (GESUNDHEIT_BETREFF.test(`${e.titel}\n${(e.anhaenge ?? []).join('\n')}`)) return { art: 'verdacht', grund: 'Gesundheitswort in Betreff/Anhang' };
-  const feld = e.typ === 'dokument' ? `${e.pfad ?? ''} ${e.titel}` : `${e.titel} ${von} ${e.vonName ?? ''}`;
-  if (inventarAusschluss({ betreff: feld, adresse: '', name: '' }) === 'gesundheit') return { art: 'verdacht', grund: 'Gesundheits-Wortanfang' };
-  return null;
-}
-
-/** Abwärtskompatibel: true, sobald ein Gesundheits-Befund (sicher oder Verdacht) vorliegt. */
-export function gesundheitImText(e: Pick<Element, 'titel'> & { von?: string; anhaenge?: string[] }): boolean {
-  return !!gesundheitBefund(e);
-}
-
-/**
- * Eine gemeinsame technische Sperre vor JEDEM Modellaufruf des Sekretariats (Owner-Freigabe 17.12.2026, Punkt 3):
- * anthropicClient und die Bildabschrift prüfen den gesamten Nutzertext. Hart gesperrt wird, was eindeutig ist — eine
- * Absenderadresse einer Gesundheitsquelle oder eines Krankenversicherers irgendwo im Text, oder eine Zeile
- * „Betreff:/Dateiname:/Anhänge:“ mit Gesundheitsbefund. Wirft `GesundheitsSperre`.
- */
-export class GesundheitsSperre extends Error {
-  constructor(grund: string) { super(`Gesundheitssperre: ${grund} — kein Modellaufruf`); this.name = 'GesundheitsSperre'; }
-}
-export function pruefeModellEingabe(text: string): void {
-  for (const adr of text.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi) ?? []) {
-    if (GESUNDHEIT_SICHER.test(adr) || GESUNDHEIT_MISCH.test(adr)) throw new GesundheitsSperre('Adresse einer Gesundheitsquelle');
-  }
-  for (const z of text.split('\n')) {
-    const m = z.match(/^(Betreff|Dateiname|Anhänge):\s*(.*)$/);
-    if (m && gesundheitBefund({ titel: m[2], typ: m[1] === 'Dateiname' ? 'dokument' : 'mail' })) throw new GesundheitsSperre(`${m[1]} mit Gesundheitsbefund`);
-  }
-}
-
-const GESUNDHEIT_SICHER = /@([a-z0-9-]+\.)*(praxis[a-z-]*|arztpraxis[a-z-]*|[a-z-]*klinik[a-z-]*|[a-z-]*klinikum[a-z-]*|krankenhaus[a-z-]*|[a-z-]*labor[a-z-]*|apotheke[a-z-]*|aok|tk|barmer|dak|ikk[a-z-]*|bkk[a-z-]*|beihilfe[a-z-]*)\.[a-z.]+$/i;
-/* Gemischte Versicherer (Kranken- und Sachversicherung): Warnsignal, nie pauschal frei (Gutachten V05). */
-const GESUNDHEIT_MISCH = /@([a-z0-9-]+\.)*(debeka|dkv|signal-iduna|hallesche|barmenia|lkh)\.[a-z.]+$/i;
-const GESUNDHEIT_BETREFF = /\b(arztbrief|arztpraxis|praxis dr|dr\. med|zahnarzt|hausarzt|facharzt|klinik|krankenhaus|laborbefund|laborwert|blutbild|krankenkasse|krankenversicherung|pflegekasse|beihilfe|rezept|apotheke|patient(?:in|en)?|arzttermin|impfung)(?![a-zäöüß])/i;
 
 // ── Zweites Netz ───────────────────────────────────────────────────────────
 

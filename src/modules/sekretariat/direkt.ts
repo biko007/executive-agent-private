@@ -8,7 +8,7 @@
  * WAS „EINFACH“ HEISST: Der freigegebene Schritt verlangt keine Arbeit mehr, nur den Abschluss. Das sind genau zwei
  * Formen, die das System bzw. cc selbst in den nächsten Schritt schreibt:
  *   - „Abschluss vorgeschlagen … – bitte „Erledigt“ bestätigen“ (Schlussregel/Zahlungsabgleich: Zahlung und Buchung
- *     stehen, nur ein Vorbehalt wie Betrag ab 10.000 € oder KI-Kostenart verlangt die Owner-Bestätigung);
+ *     stehen, nur ein Vorbehalt wie Betrag ab 10.000 € verlangt die Owner-Bestätigung);
  *   - ein Ergebnissatz ohne offenen Punkt: „Erledigt: …“, „Nichts mehr zu tun …“, „Zur Kenntnis …“, „Abgelegt und
  *     gebucht …“ (cc hat die Arbeit schon getan; bisher bekam cc einen zweiten Auftrag, nur um zu bestätigen).
  * Alles andere — Beleg ablegen und buchen, Fakten einarbeiten, Frist anlegen, Entwurf, Reklamation — bleibt Arbeit

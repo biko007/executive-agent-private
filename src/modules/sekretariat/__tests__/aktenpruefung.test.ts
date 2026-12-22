@@ -62,9 +62,10 @@ describe('Aktenprüfung — Titel', () => {
     expect(titelAnnehmbar('N24 Ausgangsrechnung 2026-0039 RF', 'N24 Ausgangsrechnung 2026-0041 RF')).toBeNull();
     expect(titelAnnehmbar('privat RTL+ Abo Oktober 2026', 'privat RTL+ Abo')).toBe('privat RTL+ Abo');
   });
-  test('Eingabe an die KI ohne volle IBAN', () => {
-    const t = titelEingabe(v({}), [beleg({ titel: 'Zahlung an DE89370400440532013000' })]);
-    expect(t).not.toContain('DE89370400440532013000');
+  test('Eingabe an die KI mit voller IBAN, ohne Passwort (Owner 22.12.2026)', () => {
+    const t = titelEingabe(v({}), [beleg({ titel: 'Zahlung an DE89370400440532013000, PW: Geheim1' })]);
+    expect(t).toContain('DE89370400440532013000');
+    expect(t).not.toContain('Geheim1');
   });
   test('Report nur bei Befunden, mit Kopfblock', () => {
     expect(pruefReport({ geprueft: 3, befunde: [], korrigiert: 0, kostenUsd: 0 }, '2026-12-10')).toBeNull();

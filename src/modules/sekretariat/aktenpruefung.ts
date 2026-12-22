@@ -24,8 +24,6 @@ import { query } from '../../shared/db/index.js';
 import { aendereVorgang, schreibeAbbild } from './speicher.js';
 import { jsonAus, rechnungsnummerAus } from './belegautomatik.js';
 import { ohneZugangsdaten, type KiClient } from './ki.js';
-import { maskiere as maskiereIban } from '../mail-register/relevanz.js';
-import { gesundheitImText } from './element.js';
 import { anwenden, neuerSchritt, schrittNachBuchungOhneKi, tatsachenVon } from './zahlungsabgleich.js';
 import type { Vorgang } from './lauf.js';
 import { bewegungenOhneVorgang } from './bewegungen.js';
@@ -174,7 +172,7 @@ export const TITEL_SYSTEM = [
 
 /** Text für die KI: Titel, Objekt und alle Belege, ohne IBAN und Zugangsdaten. */
 export function titelEingabe(v: Vorgang, belege: BelegKurz[]): string {
-  const m = (t: string) => ohneZugangsdaten(maskiereIban(t));
+  const m = (t: string) => ohneZugangsdaten(t);
   return m([
     `Titel: ${v.titel}`, `Objekt: ${v.objekt ?? '–'}`,
     'Belege:',
@@ -328,7 +326,6 @@ export async function aktenpruefung(o: PruefOptionen): Promise<{ geprueft: numbe
     for (const v of vorgaenge) {
       const bl = belege.get(v.kennung) ?? [];
       if (bl.length < 2 || (v as any).pruefung?.elemente === bl.length) continue;
-      if (bl.some((b) => gesundheitImText({ titel: b.titel, von: b.von }))) continue;
       let antwort: any = null;
       try {
         const r = await o.ki(TITEL_SYSTEM, titelEingabe(v, bl));

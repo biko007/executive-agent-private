@@ -5,7 +5,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import {
-  kategorisiere, ausschluss, nummerGekuerzt, swtRechnungenAusText,
+  kategorisiere, ausschluss, swtRechnungenAusText,
   betragLesen, zaehlernummer, anhangsnamen,
 } from '../inventar.js';
 
@@ -56,8 +56,8 @@ describe('kategorisiere', () => {
       .toEqual([]);
   });
 
-  test('Gesundheitspost landet in keinem Register — auch mit Rechnung im Betreff', () => {
-    expect(kategorisiere(kopf('Rechnung der Zahnarztpraxis'))).toEqual([]);
+  test('Gesundheitspost landet im Register wie jede Post (22.12.2026)', () => {
+    expect(kategorisiere(kopf('Rechnung der Zahnarztpraxis'))).toContain('rechnungen');
   });
 
   test('private Post ohne Vertrags- oder Kostenbezug bleibt leer', () => {
@@ -66,8 +66,9 @@ describe('kategorisiere', () => {
 });
 
 describe('ausschluss', () => {
-  test('Gesundheit schlaegt Newsletter', () => {
-    expect(ausschluss(kopf('Newsletter der Apotheke'))).toBe('gesundheit');
+  test('Gesundheit ist kein Ausschluss mehr; Newsletter bleibt Newsletter', () => {
+    expect(ausschluss(kopf('Newsletter der Apotheke'))).toBe('newsletter');
+    expect(ausschluss(kopf('Termin Zahnarzt'))).toBeNull();
   });
 
   test('erkennt Rundschreiben an der Absenderadresse', () => {
@@ -122,21 +123,6 @@ describe('zaehlernummer', () => {
   });
   test('ohne Nummer kommt null', () => {
     expect(zaehlernummer('Neue Rechnung')).toBeNull();
-  });
-});
-
-describe('nummerGekuerzt', () => {
-  test('kuerzt eine Versicherungsnummer auf die letzten vier Stellen', () => {
-    expect(nummerGekuerzt('Korrespondenz 36.26.0243591')).toBe('Korrespondenz …3591');
-  });
-
-  test('laesst kurze Zahlen stehen', () => {
-    expect(nummerGekuerzt('Rechnung 2026')).toBe('Rechnung 2026');
-  });
-
-  test('es bleibt keine lange Ziffernfolge im Klartext stehen', () => {
-    const raus = nummerGekuerzt('VSNR 70/747173605 und IBAN DE12345678901234567890');
-    expect(raus).not.toMatch(/\d{5,}/);
   });
 });
 

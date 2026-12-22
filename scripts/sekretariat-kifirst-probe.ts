@@ -7,8 +7,7 @@
  *
  * Was geprüft wird: jede still abgelegte Post ohne Vorgang (früher Vorfilter Newsletter/Paket/System/Social/Spam/
  * Dateityp/Eltern/Absender-eigene-Mail oder KI „unwichtig“). Diese Post bewertet die neue Logik erneut — Original neu
- * gelesen (Mailtext + PDF-Anhänge), Netz auf vollem Inhalt, Kandidatensuche, KI. Nicht geprüft: Gesundheit (bleibt
- * lokal), eigene Ablagen/Artefakte, technische Ausschlüsse (System/temporär, cc-Ablage, Foto, Kopie).
+ * gelesen (Mailtext + PDF-Anhänge), Netz auf vollem Inhalt, Kandidatensuche, KI. Nicht geprüft: eigene Ablagen/Artefakte, technische Ausschlüsse (System/temporär, cc-Ablage, Foto, Kopie).
  *
  * Schreibschutz: Die Akte wird nur gelesen (sek_vorgaenge/sek_elemente). Der Lauf arbeitet im Probemodus
  * (`probe: true`: kein sichere, kein Vermerk, keine Laufdateien) auf einer Kopie im Scratch-Verzeichnis
@@ -27,7 +26,6 @@ import { einbetten } from '../src/modules/hans-dampf/einbettung.js';
 import { ladeRegeln } from '../src/modules/mail-register/relevanz.js';
 import { STANDARD_DOK_REGELN, TEXT_ENDUNGEN, BILD_ENDUNGEN, textDateiInhalt, endung } from '../src/modules/doc-register/relevanz.js';
 import { regelnMitEigenenAdressen } from '../src/modules/neuheiten/mail-lauf.js';
-import { gesundheitBefund, pruefeModellEingabe } from '../src/modules/sekretariat/element.js';
 import { SEK_MODELL } from '../src/modules/sekretariat/ki.js';
 
 const arg = (n: string) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : undefined; };
@@ -43,8 +41,8 @@ const PERSONAL = path.join(os.homedir(), '.openclaw/workspace/artifacts/personal
 const SEK = path.join(PERSONAL, 'sekretariat');
 const AUS = arg('--aus') ?? fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'kifirst-probe-'));
 
-/** Nicht erneut geprüft: lokal (Gesundheit) oder technisch bewiesen (eigene Ablage, Artefakt, Kopie, System, Foto). */
-const NICHT_PRUEFEN = /^(Gesundheit|eigene Ablage|eigenes Artefakt|Kopie aus anderer Ablage|System\/temporär|eigener Kanal\/cc-Ablage|Foto)$/;
+/** Nicht erneut geprüft: technisch bewiesen (eigene Ablage, Artefakt, Kopie, System, Foto). */
+const NICHT_PRUEFEN = /^(eigene Ablage|eigenes Artefakt|Kopie aus anderer Ablage|System\/temporär|eigener Kanal\/cc-Ablage|Foto)$/;
 
 async function main() {
   const jetzt = new Date();
@@ -76,11 +74,10 @@ async function main() {
   const { vorgaenge: _v, ...ohne } = kontext as any;
   ohne.vorgaben = [...ohne.vorgaben, ...korrekturZeilen(ladeKorrekturen(SEK))];
 
-  /* KI-Client mit Zählung; die gemeinsame Gesundheitssperre sitzt im Client. Gesperrte Aufrufe werden gezählt. */
+  /* KI-Client mit Zählung. */
   const roh = anthropicClient(env('ANTHROPIC_API_KEY'));
-  let sperre = 0, aufrufe = 0, gesundheitDurch = 0;
+  let aufrufe = 0;
   const ki = async (s: any, n: string) => {
-    try { pruefeModellEingabe(n); } catch (x) { sperre++; throw x; }
     aufrufe++;
     return roh(s, n);
   };
@@ -93,7 +90,6 @@ async function main() {
   async function element(st: any): Promise<Element> {
     const e: any = { typ: st.typ, kennung: st.kennung, quelle: st.quelle, datum: st.datum, titel: st.titel, von: st.von, vonName: st.vonName,
       messageId: st.messageId, threadIds: st.threadIds ?? [], ordner: st.ordner, kopf: {}, anhaenge: st.anhaenge ?? [], pfad: st.pfad, text: '' };
-    if (gesundheitBefund(e)) { gesundheitDurch++; return e; }   // darf nicht vorkommen (Vorfilter greift im Lauf)
     try {
       if (st.typ === 'mail') {
         const a = await originalAnsicht(st);
@@ -101,7 +97,7 @@ async function main() {
       } else {
         const d = await originalDatei(st);
         e.text = /\.pdf$/i.test(d.name) ? pdfText(d.inhalt, 6) : TEXT_ENDUNGEN.test(endung(d.name)) ? textDateiInhalt(d.inhalt) : '';
-        if (BILD_ENDUNGEN.test(endung(d.name)) && !gesundheitBefund({ typ: 'dokument', titel: d.name, pfad: st.pfad ?? st.von ?? '' } as any)) {
+        if (BILD_ENDUNGEN.test(endung(d.name))) {
           const bt = await bildDatei(Buffer.from(d.inhalt)).catch(() => '');
           if (bt) e.text = `(Bildinhalt)\n${bt}`;
         }
@@ -185,7 +181,7 @@ async function main() {
       const alt = elemente[st.kennung];
       const v = st.vorgang ? r.vorgaenge.find((x) => x.kennung === st.vorgang) : null;
       ergebnisse.push({ kennung: st.kennung, typ: st.typ, quelle: st.quelle, datum: st.datum, titel: st.titel, von: st.von, alt: altGrund(alt),
-        neu: st.status === 'abgelegt' && !st.vorgang ? (st.vorfilter === 'Gesundheit' ? 'gesundheit' : 'still')
+        neu: st.status === 'abgelegt' && !st.vorgang ? 'still'
           : st.status === 'netz' ? 'pruefposition' : st.vorgang ? (basisV.has(st.vorgang) ? 'bestehend' : 'neuer-vorgang') : st.status,
         vorgang: st.vorgang ?? null, vorgangTitel: v?.titel ?? null, objekt: v?.objekt ?? null, grund: String(st.begruendung ?? '').slice(0, 300),
         lesefehler: /nicht vollständig gelesen: Original nicht lesbar/.test(String(st.begruendung ?? '')),
@@ -204,12 +200,12 @@ async function main() {
   const zusammen = {
     zeit: jetzt.toISOString(), tage: TAGE, modell: SEK_MODELL, geprueft: ergebnisse.length, kostenUsd: Math.round(kosten * 100) / 100,
     still: zaehle('still'), pruefposition: zaehle('pruefposition'), bestehend: zaehle('bestehend'), neuerVorgang: zaehle('neuer-vorgang'),
-    neueVorgaenge: neueVorgaenge.size, gesundheitLokal: zaehle('gesundheit'), lesefehler: ergebnisse.filter((x) => x.lesefehler).length,
+    neueVorgaenge: neueVorgaenge.size, lesefehler: ergebnisse.filter((x) => x.lesefehler).length,
     unvollstaendig: ergebnisse.filter((x) => x.unvollstaendig).length,
-    kiAufrufe: aufrufe, sperreGegriffen: sperre, gesundheitAnModell: gesundheitDurch, geweckt: geweckt.length,
+    kiAufrufe: aufrufe, geweckt: geweckt.length,
     nachAlt: Object.fromEntries([...new Set(ergebnisse.map((x) => x.alt))].map((a) => [a, {
       n: ergebnisse.filter((x) => x.alt === a).length,
-      sichtbar: ergebnisse.filter((x) => x.alt === a && x.neu !== 'still' && x.neu !== 'gesundheit').length }])),
+      sichtbar: ergebnisse.filter((x) => x.alt === a && x.neu !== 'still').length }])),
   };
   fs.writeFileSync(path.join(AUS, 'ergebnis.json'), JSON.stringify({ zusammen, ergebnisse, geweckt }, null, 1));
   console.log(JSON.stringify({ aus: AUS, ...zusammen }));

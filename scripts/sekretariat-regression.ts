@@ -11,7 +11,6 @@
  * Eingabe je Fall wie im Stundenlauf: Original neu gelesen (Mailtext + PDF-Anhänge), Kontext mit offenen Vorgängen
  * und Owner-Korrekturen, Kandidaten wie im Stundenlauf (Nummer, Gegenüber, Hybridsuche, 3–5 passende Korrekturen;
  * KI-first 17.12.2026). Pflichtfälle (PFLICHT in regression.ts) prüfen zusätzlich die Relevanz.
- * Gesundheitspost wird übersprungen (nie ans Modell; die gemeinsame Sperre im Client greift ohnehin).
  * Das Gate (`regression-gate.test.ts`) verlangt einen Lauf je KI-Stand, bevor deploy.sh grün wird.
  */
 import fs from 'node:fs';
@@ -28,10 +27,9 @@ import { kandidatenNachNummer } from '../src/modules/sekretariat/nummern.js';
 import { ladeKontext } from '../src/modules/sekretariat/kontext.js';
 import { ladeRegeln } from '../src/modules/mail-register/relevanz.js';
 import { regelnMitEigenenAdressen } from '../src/modules/neuheiten/mail-lauf.js';
-import { gesundheitImText } from '../src/modules/sekretariat/element.js';
 import { query, closePool } from '../src/shared/db/index.js';
 import {
-  REGRESSION_ABLAGE, ladeFaelle, speichereFaelle, ausModelltest, faelleAusKorrekturen, faelleAusOwnerEntscheidungen, pflichtFaelle, pruefeAntwort, kiStand, haengeLauf, gate, ladeLaeufe,
+  REGRESSION_ABLAGE, ladeFaelle, speichereFaelle, ausModelltest, faelleAusKorrekturen, faelleAusOwnerEntscheidungen, pflichtFaelle, nurOwnerFaelle, ORIGINAL_WEG, ladeErgebnisse, merkeErgebnis, gespeichert, fallInhalt, KOSTEN_JE_FALL_USD, pruefeAntwort, kiStand, haengeLauf, gate, ladeLaeufe,
   type Fall, type Herkunft,
 } from '../src/modules/sekretariat/regression.js';
 
@@ -74,9 +72,11 @@ async function nachziehen(s: any): Promise<Fall[]> {
     if (i >= 0) faelle[i] = { ...faelle[i], soll: { ...faelle[i].soll, relevant: p.soll.relevant }, herkunft: faelle[i].herkunft };
     else faelle.push(p);
   }
-  speichereFaelle(faelle);
-  console.error(`Fälle: ${faelle.length} (neu aus Korrekturen: ${neu.length})`);
-  return faelle;
+  const owner = nurOwnerFaelle(faelle, s.elemente);
+  if (owner.length < faelle.length) console.error(`cc-eigene Entscheidungen entfernt: ${faelle.length - owner.length}`);
+  speichereFaelle(owner);
+  console.error(`Fälle: ${owner.length} (neu aus Korrekturen: ${neu.filter((f) => owner.includes(f)).length})`);
+  return owner;
 }
 
 async function main() {
@@ -96,11 +96,36 @@ async function main() {
   const stand = kiStand(path.join(import.meta.dir, '../src/modules/sekretariat'));
 
   let kosten = 0, objektOk = 0, vorgangOk = 0, bewertet = 0, fehler = 0, relevanzFaelle = 0, relevanzOk = 0;
+  const entfallen: string[] = [];   // Pflichtfälle, deren Mail nicht mehr im Postfach liegt
+  /* Prüfkosten (Owner 22.12.2026 16:12): Ergebnisse desselben KI-Stands weiterverwenden, nur der Rest geht an die KI.
+     `--alle-neu` erzwingt einen Volllauf (Modellwechsel, ausdrücklicher Auftrag). */
+  const speicher = process.argv.includes('--alle-neu') ? new Map() : ladeErgebnisse(stand, MODELL);
+  let wiederverwendet = 0;
+  const offen = faelle.filter((f) => !gespeichert(speicher, f)).length;
+  const geschaetztUsd = Math.round(offen * KOSTEN_JE_FALL_USD * 100) / 100;
+  console.error(`Prüfkosten geschätzt: ${offen} Fälle neu × ${KOSTEN_JE_FALL_USD} $ ≈ ${geschaetztUsd} $ (${faelle.length - offen} aus dem Ergebnisspeicher)`);
+  if (geschaetztUsd > MAX_USD) { console.error(`Schätzung über --max-usd ${MAX_USD} $ – kein Lauf`); return; }
   const abweichungen: string[] = [];
   let n = 0;
   async function eine(f: Fall) {
     const st = s.elemente[f.kennung];
-    const nicht = (g: string) => { fehler++; console.error(`nicht prüfbar ${f.kennung}${typeof f.soll.relevant === 'boolean' ? ' (Pflicht)' : ''}: ${g}`); };
+    const auswerten = (a: { objekt: string | null; bestehend: string | null; relevant?: boolean }) => {
+      const p = pruefeAntwort(f, a);
+      if (p.relevanzOk !== null) {
+        relevanzFaelle++;
+        if (p.relevanzOk) relevanzOk++;
+        else abweichungen.push(`${f.kennung} (Pflicht: ${f.korrektur ?? ''}): relevant=${a.relevant} statt ${f.soll.relevant}`);
+      }
+      if (f.soll.relevant === false) return;
+      bewertet++;
+      if (p.objektOk) objektOk++;
+      if (p.vorgangOk) vorgangOk++;
+      if (!p.objektOk || !p.vorgangOk) abweichungen.push(`${f.kennung} (${f.herkunft}): ${!p.objektOk ? `Objekt ${a.objekt ?? '–'} statt ${f.soll.objekt ?? '–'}` : ''}${!p.objektOk && !p.vorgangOk ? ', ' : ''}${!p.vorgangOk ? `Vorgang ${a.bestehend ?? 'neu'} statt ${f.soll.vorgang || 'neu'}` : ''}`);
+    };
+    const alt = gespeichert(speicher, f);
+    if (alt) { wiederverwendet++; auswerten(alt); return; }
+    const nicht = (g: string) => { fehler++; if (typeof f.soll.relevant === 'boolean' && ORIGINAL_WEG.test(g)) entfallen.push(f.kennung);
+      console.error(`nicht prüfbar ${f.kennung}${typeof f.soll.relevant === 'boolean' ? ' (Pflicht)' : ''}: ${g}`); };
     if (!st || st.typ !== 'mail') { nicht(!st ? 'Element fehlt' : 'kein Mail-Fall'); return; }
     let ans;
     try { ans = await originalAnsicht(st as any); } catch (x: any) { nicht(`Original: ${String(x?.message ?? x).slice(0, 80)}`); return; }
@@ -108,7 +133,6 @@ async function main() {
     /* Eingabe wie im Stundenlauf seit KI-first: voller Text bis KI_TEXT_MAX (bis 17.12.2026: 3.000 Zeichen). */
     const e: any = { typ: 'mail', kennung: st.kennung, quelle: st.quelle, datum: st.datum, titel: ans.titel ?? st.titel, von: ans.von ?? st.von,
       text: `${String(ans.text ?? '')}${pdf ? `\n\n${pdf}` : ''}`.slice(0, KI_TEXT_MAX), anhaenge: ans.anhaenge.map((a: any) => a.name), messageId: st.messageId, threadIds: st.threadIds };
-    if (gesundheitImText(e)) { nicht('Gesundheit (nie an die KI)'); return; }
     try {
       /* Kandidaten wie im Stundenlauf (lauf.ts): Nummer, Gegenüber, Hybridsuche über alle Vorgänge, passende Korrekturen. */
       const kNummer = kandidatenNachNummer(e, s.vorgaenge as any, s.elemente as any);
@@ -120,18 +144,9 @@ async function main() {
       const a: any = await bewerteMitKi(e, kontext as any, ki, kNummer, [...passend, ...hybrid], beispiele);
       kosten += kostenUsd(a.tokensEin, a.tokensAus, a.cacheLesen ?? 0, a.cacheSchreiben ?? 0, MODELL);
       if (!a.bewertung) { nicht('keine Bewertung'); return; }
-      const p = pruefeAntwort(f, { objekt: a.bewertung.objekt ?? null, bestehend: a.bewertung.vorgang?.bestehend ?? null, relevant: a.bewertung.relevant });
-      if (p.relevanzOk !== null) {
-        relevanzFaelle++;
-        if (p.relevanzOk) relevanzOk++;
-        else abweichungen.push(`${f.kennung} (Pflicht: ${f.korrektur ?? ''}): relevant=${a.bewertung.relevant} statt ${f.soll.relevant}`);
-      }
-      /* Soll „unwichtig“ (Newsletter-Gegenprobe): Objekt und Vorgang zählen nicht. */
-      if (f.soll.relevant === false) return;
-      bewertet++;
-      if (p.objektOk) objektOk++;
-      if (p.vorgangOk) vorgangOk++;
-      if (!p.objektOk || !p.vorgangOk) abweichungen.push(`${f.kennung} (${f.herkunft}): ${!p.objektOk ? `Objekt ${a.bewertung.objekt ?? '–'} statt ${f.soll.objekt ?? '–'}` : ''}${!p.objektOk && !p.vorgangOk ? ', ' : ''}${!p.vorgangOk ? `Vorgang ${a.bewertung.vorgang?.bestehend ?? 'neu'} statt ${f.soll.vorgang}` : ''}`);
+      const antwort = { objekt: a.bewertung.objekt ?? null, bestehend: a.bewertung.vorgang?.bestehend ?? null, relevant: a.bewertung.relevant };
+      merkeErgebnis({ stand, modell: MODELL, kennung: f.kennung, inhalt: fallInhalt(f), ...antwort, zeit: new Date().toISOString() });
+      auswerten(antwort);
     } catch (x: any) { nicht(`KI: ${String(x?.message ?? x).slice(0, 80)}`); }
   }
   await Promise.all(Array.from({ length: 4 }, async () => {
@@ -141,7 +156,7 @@ async function main() {
     }
   }));
   const lauf = { zeit: new Date().toISOString(), stand, modell: MODELL, faelle: faelle.length, bewertet, objektOk, vorgangOk, kostenUsd: Math.round(kosten * 100) / 100, fehler, relevanzFaelle, relevanzOk,
-    pflichtSoll: faelle.filter((f) => typeof f.soll.relevant === 'boolean').length };
+    pflichtSoll: faelle.filter((f) => typeof f.soll.relevant === 'boolean').length - entfallen.length, pflichtEntfallen: entfallen.length, wiederverwendet, geschaetztUsd };
   /* Abgebrochener Lauf zählt nicht als Lauf für das Gate. */
   if (n >= faelle.length && kosten <= MAX_USD) haengeLauf(lauf);
   const g = gate(ladeLaeufe(), stand, MODELL);
@@ -151,10 +166,11 @@ async function main() {
   fs.writeFileSync(path.join(ziel, name), [
     '---', `titel: Sekretariat-Regressionslauf ${g.ok ? 'bestanden' : 'NICHT bestanden'}`, `status: ${g.ok ? 'ok' : 'fehler'}`,
     'aufgabe: Regressionslauf über Owner-Korrekturen und 61-Mail-Satz (Punkt 7)',
-    `ergebnis: [ "Objekt ${objektOk}/${bewertet}, Vorgang ${vorgangOk}/${bewertet}, Pflicht-Relevanz ${relevanzOk}/${relevanzFaelle}", "${faelle.length} Fälle, ${fehler} nicht prüfbar, ${lauf.kostenUsd} $", "KI-Stand ${stand}, Modell ${MODELL}" ]`,
+    `ergebnis: [ "Objekt ${objektOk}/${bewertet}, Vorgang ${vorgangOk}/${bewertet}, Pflicht-Relevanz ${relevanzOk}/${relevanzFaelle}", "${faelle.length} Fälle (${wiederverwendet} aus dem Ergebnisspeicher), ${fehler} nicht prüfbar, ${lauf.kostenUsd} $ (geschätzt ${geschaetztUsd} $)", "KI-Stand ${stand}, Modell ${MODELL}" ]`,
     'aktion: keine', `tests: ${g.ok ? 'ok' : 'fehler'}`, 'rote_zone: nein', 'dauer_min: 6', '---',
     '# Sekretariat-Regressionslauf', '', `AUTO · Datenklassifizierung: intern · Fälle in \`${REGRESSION_ABLAGE}\``, '', `Gate: ${g.grund}`, '',
     '## Abweichungen', '', ...(abweichungen.length ? abweichungen.map((x) => `- ${x}`) : ['- keine']), '',
+    ...(entfallen.length ? ['## Pflichtfälle entfallen (Mail nicht mehr im Postfach)', '', ...entfallen.map((x) => `- ${x}`), ''] : []),
     'Push: entfällt (kein Code)', 'Rote Zone berührt: nein', 'Rückweg: entfällt (nur lesend; Laufzeile in laeufe.jsonl)', '',
   ].join('\n'));
   console.log(JSON.stringify({ ...lauf, gate: g }));

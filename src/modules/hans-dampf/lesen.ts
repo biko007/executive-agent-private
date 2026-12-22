@@ -7,8 +7,7 @@
  *     Hauptrolle mit `default_transaction_read_only=on` — jede Schreibanweisung bricht ab.
  *   - Graph nur GET, IMAP nur EXAMINE (readOnly), Dropbox nur search/download.
  *   - Feste Abfragen, keine freie SQL, keine Shell.
- *   - Familienkonten nie (account_type 'familie', Owner 29.11.2026), keine vollen IBANs (C5).
- *   - Wiki-Seiten mit Sperrvermerk (`sensitive`) nie.
+ *   - Familienkonten nie (account_type 'familie', Owner 29.11.2026).
  * Dateien zum Senden landen 24 Std. in artifacts/personal/hans-dampf/dateien (Telegram-Versand im Werkzeug).
  */
 import fs from 'node:fs';
@@ -56,11 +55,6 @@ export function alleWoerter(ausdruck: string, such: unknown, start: number): { s
 }
 const tag = (d: any) => (d ? new Date(d).toISOString().slice(0, 10) : null);
 
-/** C5: volle IBANs nie an das Modell — nur Land und letzte 4. Gilt für jede Werkzeugantwort. */
-const IBAN = /\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){3,7}(?:\s?[A-Z0-9]{1,3})?\b/g;
-export function ibanKuerzen(text: string): string {
-  return text.replace(IBAN, (m) => `${m.slice(0, 2)}…${m.replace(/\s/g, '').slice(-4)}`);
-}
 
 // ── Graph ───────────────────────────────────────────────────────────────
 
@@ -392,10 +386,10 @@ export const LESEN: Record<string, (p: P) => Promise<any>> = {
     if (p.sortierung === 'groesste_abbuchung') bed.push('t.amount < 0');
     if (p.sortierung === 'groesster_eingang') bed.push('t.amount > 0');
     const r = await q(`SELECT t.booking_date datum, t.amount betrag, t.currency, t.counterparty_name gegenseite, left(t.reference, 160) zweck, a.display_name konto
-      FROM banking_transactions t JOIN banking_accounts a ON a.id = t.account_id WHERE ${bed.join(' AND ')} ORDER BY ${ordnung} LIMIT 30`, a);
+      FROM banking_transactions t JOIN banking_accounts a ON a.id = t.account_id WHERE ${bed.join(' AND ')} ORDER BY ${ordnung} LIMIT 500`, a);
     const [z] = await q(`SELECT count(*)::int anzahl, sum(t.amount) FILTER (WHERE t.amount > 0) eingang, sum(t.amount) FILTER (WHERE t.amount < 0) ausgang
       FROM banking_transactions t JOIN banking_accounts a ON a.id = t.account_id WHERE ${bed.join(' AND ')}`, a);
-    return { datenstand: 'live', hinweis: `ohne Familienkonten; höchstens 30 (${String(p.sortierung ?? 'neueste')}); Summen über ALLE Treffer von der Datenbank`,
+    return { datenstand: 'live', hinweis: `ohne Familienkonten; höchstens 500 (${String(p.sortierung ?? 'neueste')}); Summen über ALLE Treffer von der Datenbank`,
       treffer_gesamt: z.anzahl, summe_eingang: z.eingang, summe_ausgang: z.ausgang, liste: r.map((x) => ({ ...x, datum: tag(x.datum) })) };
   },
   async kalender(p) {
@@ -420,7 +414,7 @@ export const LESEN: Record<string, (p: P) => Promise<any>> = {
     const w = woerter(p.suchtext).map((x) => x.toLowerCase());
     const ws = alleWoerter(`concat_ws(' ', title, body_md)`, p.suchtext, 1);
     const wiki = await q(`SELECT slug id, title titel, category, left(regexp_replace(body_md, '\\s+', ' ', 'g'), 200) auszug FROM wiki_pages
-      WHERE NOT coalesce(sensitive, false) AND ${ws.sql} ORDER BY updated_at DESC LIMIT 8`, ws.args);
+      WHERE ${ws.sql} ORDER BY updated_at DESC LIMIT 8`, ws.args);
     const handbuch = abschnitte(fs.readFileSync(HANDBUCH, 'utf8')).map((a, i) => ({ id: String(i), titel: a.split('\n')[0].replace(/^#+\s*/, ''), a }))
       .filter((x) => w.every((y) => x.a.toLowerCase().includes(y))).slice(0, 6).map(({ id, titel }) => ({ id, titel }));
     const reports: any[] = [];
@@ -434,13 +428,13 @@ export const LESEN: Record<string, (p: P) => Promise<any>> = {
   },
   async wissen_lesen(p) {
     if (p.art === 'wiki') {
-      const [x] = await q(`SELECT title, body_md, updated_at FROM wiki_pages WHERE slug = $1 AND NOT coalesce(sensitive,false)`, [p.id]);
-      return x ? { titel: x.title, stand: tag(x.updated_at), text: String(x.body_md).slice(0, 12000) } : { fehler: 'Seite unbekannt oder gesperrt' };
+      const [x] = await q(`SELECT title, body_md, updated_at FROM wiki_pages WHERE slug = $1`, [p.id]);
+      return x ? { titel: x.title, stand: tag(x.updated_at), text: String(x.body_md).slice(0, 200_000) } : { fehler: 'Seite unbekannt' };
     }
-    if (p.art === 'handbuch') { const a = abschnitte(fs.readFileSync(HANDBUCH, 'utf8'))[Number(p.id)]; return a ? { text: a.slice(0, 12000) } : { fehler: 'Abschnitt unbekannt' }; }
+    if (p.art === 'handbuch') { const a = abschnitte(fs.readFileSync(HANDBUCH, 'utf8'))[Number(p.id)]; return a ? { text: a.slice(0, 200_000) } : { fehler: 'Abschnitt unbekannt' }; }
     if (p.art === 'report') {
       const v = path.join(REPORTS, path.basename(String(p.id)));
-      return fs.existsSync(v) ? { text: fs.readFileSync(v, 'utf8').slice(0, 12000) } : { fehler: 'Report unbekannt' };
+      return fs.existsSync(v) ? { text: fs.readFileSync(v, 'utf8').slice(0, 200_000) } : { fehler: 'Report unbekannt' };
     }
     return { fehler: 'art: wiki | handbuch | report' };
   },
@@ -460,9 +454,9 @@ export const LESEN: Record<string, (p: P) => Promise<any>> = {
   },
 };
 
-/** Ein Lesewerkzeug ausführen; jede Antwort ohne volle IBAN. */
+/** Ein Lesewerkzeug ausführen. */
 export async function lies(name: string, p: P): Promise<any> {
   const f = LESEN[name];
   if (!f) return { fehler: `unbekannt: ${name}` };
-  return JSON.parse(ibanKuerzen(JSON.stringify(await f(p ?? {}))));
+  return JSON.parse(JSON.stringify(await f(p ?? {})));
 }

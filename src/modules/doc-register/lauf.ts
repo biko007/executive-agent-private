@@ -15,7 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
-import { vorschlagText, maskiere, type Regelwerk, type VorschlagCode } from '../mail-register/relevanz.js';
+import { vorschlagText, type Regelwerk, type VorschlagCode } from '../mail-register/relevanz.js';
 import { ladeJson, schreibeJson, type NeuheitZeile } from '../neuheiten/bericht.js';
 import {
   bewerteDok, brauchtText, dokAusschluss, dokKennung, endung, TEXT_ENDUNGEN, textDateiInhalt, type DokRegeln,
@@ -142,15 +142,14 @@ function csvWert(w: unknown): string {
 }
 
 /**
- * Register als CSV. Name und Pfad ohne IBAN/Kontonummern; Gesundheitspost
- * nur als Zeile ohne Name und Pfad — die CSV liegt in Dropbox.
+ * Register als CSV (liegt in Dropbox), Name und Pfad im Klartext.
  */
 export function dokCsv(e: DokEintrag[]): string {
   const kopf = ['quelle', 'pfad', 'name', 'groesse', 'geaendert', 'hash', 'erkannt', 'status',
     'relevant', 'grund', 'objekt', 'vorschlag', 'kennung'];
   return [kopf.join(';'), ...[...e].sort((a, b) => a.geaendertIso.localeCompare(b.geaendertIso)).map((x) =>
-    [x.quelle, x.grund === 'Gesundheit' ? '(Gesundheit)' : maskiere(x.pfad),
-      x.grund === 'Gesundheit' ? '' : maskiere(x.name), x.groesse, x.geaendertIso, x.hash, x.erkanntIso, x.status,
+    [x.quelle, x.pfad,
+      x.name, x.groesse, x.geaendertIso, x.hash, x.erkanntIso, x.status,
       x.relevant ? 'ja' : 'nein', x.grund, x.objekt ?? '', x.relevant ? x.text : '', x.kennung].map(csvWert).join(';'))]
     .join('\n') + '\n';
 }

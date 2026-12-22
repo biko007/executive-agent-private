@@ -37,13 +37,12 @@ import { upsertSingleFileAfterUpload } from '../sharepoint/index.js';
 import { originalAnsicht, originalDatei, pdfText, pdfAnhaengeText } from './original.js';
 import { aendereVorgang } from './speicher.js';
 import { kostenUsd, type KiClient } from './ki.js';
-import { maskiere } from '../mail-register/relevanz.js';
 import type { ElementStand, Vorgang } from './lauf.js';
 import { vermerkeEigeneAblage, quickXorHash } from '../doc-register/eigene-ablage.js';
 import { pdfLesen, rechenpruefung, bildAbschrift, TEXT_MIN, type Belegdaten, type BildLeser, type Lesart } from './belegdaten.js';
 
 /** Obergrenze je Rechnung (Owner-Plan 07.12.2026); darüber bleibt es eine Frage an den Owner. */
-export const AUTO_GRENZE = 10_000;
+export const AUTO_GRENZE = 10_000;   // Owner 22.12.2026 15:55: bleibt 10.000 € (Beträge darüber selten)
 /** Ab hier bucht der Stundenlauf neue Post selbst; ältere nur über den freigegebenen Nachlauf. */
 export const AUTO_START = '2026-12-08T00:00:00Z';
 /** Kennung der Buchungen dieser Automatik (Quelle in `expense_bookings.source_key`). */
@@ -202,8 +201,8 @@ export function kostenartBestimmen(
 
 /** Nach § 1 Abs. 2 BetrKV keine Betriebskosten — unabhängig davon, was die KI meint. */
 export const NIE_UMLAGEFAEHIG = new Set(['instandhaltung', 'modernisierung', 'verwaltung', 'schuldzinsen', 'afa', 'leerstand']);
-/** Höchstens so viele KI-Aufrufe je Stundenlauf (Kosten); der Rest folgt im nächsten Lauf. */
-export const KI_JE_LAUF = 20;
+/** Höchstens so viele KI-Aufrufe je Stundenlauf — nur Schutz gegen Endlosschleifen (Owner 22.12.2026; vorher 20). */
+export const KI_JE_LAUF = 400;
 
 export interface Position { kostenart: string; umlagefaehig: boolean; betrag: number; von: string; bis: string; grund?: string }
 export interface KiAntwort {
@@ -486,10 +485,9 @@ export async function pruefeBeleg(e: ElementStand, regeln: AusgabenRegel[], kiZu
             lieferant: k.lieferant, nr, datum, betrag, grundlage: k.grundlage + objektGrund, ki: false, pruefen: false, lesart: d?.lesart,
             positionen: [{ kostenart: k.kostenart, umlagefaehig: k.umlagefaehig, betrag, von: datum, bis: datum, cost_category_id: katId }],
           });
-          /* Variante A (Owner 14.12.2026): selbst gebucht wird nur ein maschinell belegter Betrag — eingebettete
-             Rechnungsdaten (ZUGFeRD) oder Text mit Rechenprüfung. Original nicht lesbar oder nur Bildabschrift → Vorschlag. */
-          const belegt = d && (d.lesart === 'zugferd' || d.lesart === 'text');
-          const p = belegt ? p0 : alsVorschlag(p0, d ? 'Betrag nur aus der Bildabschrift (Scan)' : 'Original nicht lesbar, Betrag nur aus der Bewertung');
+          /* Owner 22.12.2026 („Beleg ablegen und buchen“ direkt, Buchung ist kein Geldfluss, „Rückgängig“ bleibt): auch die
+             im Beleg geprüfte Bildabschrift wird gebucht. Nur ohne lesbares Original (Betrag allein aus der Bewertung) → Vorschlag. */
+          const p = d ? p0 : alsVorschlag(p0, 'Original nicht lesbar, Betrag nur aus der Bewertung');
           return d?.kostenUsd ? { ...p, kiKosten: d.kostenUsd } : p;
         }
       }
@@ -510,9 +508,9 @@ export async function pruefeBeleg(e: ElementStand, regeln: AusgabenRegel[], kiZu
   const nutzer = [
     `Objekt: ${objekt.toUpperCase()}`,
     bisher.length ? `Bisherige Buchungen an diesem Objekt (Lieferant: Kostenart):\n${bisher.join('\n')}` : '',
-    `Dateiname/Betreff: ${maskiere(e.titel)}`,
+    `Dateiname/Betreff: ${e.titel}`,
     'Rechnungstext:',
-    maskiere(volltext).slice(0, 15_000),
+    volltext.slice(0, 15_000),
   ].filter(Boolean).join('\n\n');
   const antwort = await kiZugang.ki(kiSystem(kats), nutzer);
   const kiKosten = kostenUsd(antwort.tokensEin, antwort.tokensAus, antwort.cacheLesen, antwort.cacheSchreiben) + lesKosten;
@@ -533,8 +531,9 @@ export async function pruefeBeleg(e: ElementStand, regeln: AusgabenRegel[], kiZu
     ki: true, pruefen: !a.sicher,
     positionen: a.positionen.map((x) => ({ ...x, cost_category_id: idNach.get(x.kostenart)! })),
   });
-  /* Variante A (Owner 14.12.2026): Kostenart aus einer Regel, nicht von der KI — die KI-Lesung wird ein Vorschlag. */
-  return { ...alsVorschlag(p0, a.sicher ? 'Kostenart von der KI' : 'Kostenart von der KI, unsicher'), kiKosten };
+  /* Owner 22.12.2026: KI-Kostenart wird direkt gebucht (Rechenprüfung bestanden); unsicher → Merker „Kostenart prüfen“,
+     „Rückgängig“ bleibt. Vorher Variante A (14.12.2026): Vorschlag mit „Buchen“-Knopf. */
+  return { ...p0, kiKosten };
 }
 
 /**

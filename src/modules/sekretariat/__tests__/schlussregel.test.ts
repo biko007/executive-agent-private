@@ -68,7 +68,7 @@ describe('Variante A (Umbau Stufe 7, Owner 14.12.2026)', () => {
     expect(schlussVorbehalt({ zahlung: z(9_999.99), buchung: { status: 'gebucht', text: '', zeit: '' } })).toBeNull();
     expect(schlussVorbehalt({ zahlung: z(10_000), buchung: { status: 'gebucht', text: '', zeit: '' } })).toMatch(/ab 10\.000 €/);
     expect(schlussVorbehalt({ zahlung: z(-12_000) })).toMatch(/ab 10\.000/);
-    expect(schlussVorbehalt({ zahlung: z(500), buchung: { status: 'gebucht', text: '', zeit: '', ki: true } })).toMatch(/KI/);
+    expect(schlussVorbehalt({ zahlung: z(500), buchung: { status: 'gebucht', text: '', zeit: '', ki: true } })).toBeNull();   // KI-Kostenart kein Vorbehalt mehr (22.12.2026)
     expect(schlussVorbehalt({ zahlung: z(500), buchung: { status: 'gebucht', text: '', zeit: '', ki: true, bestaetigt: '2026-12-14' } })).toBeNull();
   });
 });

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   bewerte, kopfAusschluss, ladeRegeln, regelnAnlegenFallsFehlend, vorschlagText, kurzId,
-  maskiere, STANDARD_REGELN, type BewertungsEingang,
+  STANDARD_REGELN, type BewertungsEingang,
 } from '../relevanz.js';
 
 const R = STANDARD_REGELN;
@@ -99,8 +99,6 @@ describe('Nicht relevant — Negativfälle', () => {
     ['LinkedIn', { absender: 'messages-noreply@linkedin.com', betreff: 'Angebot für Sie' }, 'Social'],
     ['Ordner Soziale Updates', { absender: 'x@y.de', betreff: 'Rechnung', ordner: 'Soziale Updates' }, 'Social'],
     ['Bewerbung', { absender: 'x@o-vivi.com', betreff: 'Projektmanager-Elektroingenieur - Parin Gandhi' }, 'Bewerbung'],
-    ['Gesundheit', { absender: 'info@email-zavamed.com', betreff: 'Rechnung zu Ihrem Rezept' }, 'Gesundheit'],
-    ['Gesundheit schlägt Kontakt', { absender: 'matthias.bauser@bikolino.com', betreff: 'Arzttermin' }, 'Gesundheit'],
     ['Werbeordner Yahoo', { absender: 'x@shop.de', betreff: 'Bestellung jetzt', ordner: 'Angebote' }, 'Werbung'],
     ['Werbung im Betreff', { absender: 'no-reply@starlink.com', betreff: 'Empfehlen Sie Starlink' }, 'Werbung'],
     ['eigene Mail', { absender: 'juergen.bickel@bikolino.com', betreff: 'Abendbriefing Rechnung' }, 'eigene Mail'],
@@ -112,6 +110,12 @@ describe('Nicht relevant — Negativfälle', () => {
       expect(b.grund).toBe(grund);
     });
   }
+
+  test('Gesundheitspost ist kein Ausschluss mehr (Owner 22.12.2026)', () => {
+    expect(bewerte(m({ absender: 'info@email-zavamed.com', betreff: 'Rechnung zu Ihrem Rezept' }), R).grund).not.toBe('Gesundheit');
+    expect(bewerte(m({ absender: 'matthias.bauser@bikolino.com', betreff: 'Arzttermin' }), R).grund).not.toBe('Gesundheit');
+    expect(bewerte(m({ absender: 'info@email-zavamed.com', betreff: 'Rechnung zu Ihrem Rezept' }), R).relevant).toBe(true);
+  });
 
   test('ohne Merkmal', () => {
     expect(bewerte(m({ betreff: 'Hallo zusammen' }), R).grund).toBe('kein Merkmal');
@@ -183,28 +187,10 @@ describe('Kennung und Maskierung', () => {
     expect(kurzId('<abc@x>')).toMatch(/^m-[0-9a-f]{8}$/);
   });
 
-  test('IBAN wird bis auf die letzten vier Stellen gekürzt', () => {
-    expect(maskiere('Zahlung an DE89 3704 0044 0532 0130 00 erfolgt')).toBe('Zahlung an DE89…3000 erfolgt');
-    expect(maskiere('IBAN DE89370400440532013000')).toBe('IBAN DE89…3000');
-  });
-
-  test('IBAN klein oder mit Bindestrichen, Girokonto, Kto.-Nr., Account no.', () => {
-    expect(maskiere('de89370400440532013000')).toBe('DE89…3000');
-    expect(maskiere('DE89-3704-0044-0532-0130-00')).toBe('DE89…3000');
-    expect(maskiere('Girokonto 1234567890')).toBe('Girokonto …7890');
-    expect(maskiere('Kto.-Nr. 1234567890')).toBe('Kto.-Nr. …7890');
-    expect(maskiere('Account no. 123456789')).toBe('Account no. …6789');
-  });
-
   test('Zahlungsfrist und Belege werden erkannt', () => {
     expect(bewerte(m({ betreff: 'Ihre Zahlungsfrist endet' }), R).vorschlag).toBe('d');
     expect(bewerte(m({ betreff: 'Ihre Belege Oktober' }), R).vorschlag).toBe('a');
     expect(bewerte(m({ betreff: 'Fristlose Kündigung' }), R).vorschlag).toBe('d');
-  });
-
-  test('Kontonummer wird gekürzt, Rechnungsnummer bleibt', () => {
-    expect(maskiere('Kontonummer: 1234567890')).toBe('Kontonummer: …7890');
-    expect(maskiere('Rechnung 6007412724')).toBe('Rechnung 6007412724');
   });
 });
 

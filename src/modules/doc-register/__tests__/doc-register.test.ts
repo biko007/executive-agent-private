@@ -80,8 +80,6 @@ describe('Relevanz — Negativfälle', () => {
     ['CSV ist kein Dokument', { pfad: '/x/rechnung.csv', name: 'rechnung.csv' }, 'Dateityp'],
     ['Foto im Kameraordner', { pfad: '/Camera Uploads/IMG_1234.jpg', name: 'IMG_1234.jpg' }, 'Foto'],
     ['Foto ohne Dokumentcharakter', { pfad: '/Austausch/IMG_1234.jpg', name: 'IMG_1234.jpg' }, 'Foto ohne Dokumentcharakter'],
-    ['Gesundheit im Namen', { pfad: '/Scans/Arztrechnung.pdf', name: 'Arztrechnung.pdf' }, 'Gesundheit'],
-    ['Gesundheit auf Seite 1', { pfad: '/Scans/2026-10-27_JB Beitragsrückerstattung.pdf', name: '2026-10-27_JB Beitragsrückerstattung.pdf' }, 'Gesundheit', { text: 'LKH Landeskrankenhilfe V.V.a.G. Beitragsrückerstattung' }],
     ['kein Merkmal', { pfad: '/FoTA/Adressliste.docx', name: 'Adressliste.docx' }, 'kein Merkmal'],
   ];
   for (const [name, teil, grund, opts] of faelle) {
@@ -91,6 +89,12 @@ describe('Relevanz — Negativfälle', () => {
       expect(b.grund).toBe(grund);
     });
   }
+
+  test('Gesundheitspost ist kein Ausschluss mehr (22.12.2026)', () => {
+    expect(bewerteDok(datei({ pfad: '/Scans/Arztrechnung.pdf', name: 'Arztrechnung.pdf' }), R, D).grund).not.toBe('Gesundheit');
+    expect(bewerteDok(datei({ pfad: '/Scans/2026-10-27_JB Beitragsrückerstattung.pdf', name: '2026-10-27_JB Beitragsrückerstattung.pdf' }), R, D,
+      { text: 'LKH Landeskrankenhilfe V.V.a.G. Beitragsrückerstattung' }).grund).not.toBe('Gesundheit');
+  });
 
   test('„Labor" in einem Servicebericht ist keine Gesundheitspost', () => {
     const b = bewerteDok(datei({ pfad: '/x/Servicebericht.pdf', name: 'Servicebericht.pdf' }), R, D,
@@ -467,13 +471,13 @@ describe('Review-Befunde 27.10.2026', () => {
     expect(urls[1]).toContain('/root/delta');
   });
 
-  test('CSV: IBAN gekürzt, Gesundheit ohne Name und Pfad', () => {
+  test('CSV: IBAN und Gesundheitspost im Klartext (Owner 22.12.2026)', () => {
     const zeile = (t: any) => ({ ...datei(), erkanntIso: 'x', status: 'neu', relevant: false, vorschlag: 'offen', text: '', kennung: 'd', ...t });
     const csv = dokCsv([zeile({ name: 'Überweisung DE89370400440532013000.pdf', grund: 'kein Merkmal' }),
       zeile({ name: 'Arztrechnung.pdf', pfad: '/Scans/Arztrechnung.pdf', grund: 'Gesundheit' })]);
-    expect(csv).not.toContain('DE89370400440532013000');
-    expect(csv).not.toContain('Arztrechnung');
-    expect(csv).toContain('(Gesundheit)');
+    expect(csv).toContain('DE89370400440532013000');
+    expect(csv).toContain('Arztrechnung');
+    expect(csv).not.toContain('(Gesundheit)');
   });
 });
 

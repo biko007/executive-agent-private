@@ -7,11 +7,8 @@
  * lassen“). Die Funktion legt ihn als Auftragsdatei in die Prompt-Inbox; die
  * Inbox setzt die Kopfzeile `QUELLE: Dashboard-Owner` (prompt-inbox/herkunft.ts).
  *
- * Die zwei Einschränkungen des Owners:
- *  1. Kein Code, kein Commit, kein Deploy aus diesem Feld. Das steht als feste
- *     Regelzeile in jeder Auftragsdatei und in der Herkunftsregel (~/CLAUDE.md,
- *     executive-agent CLAUDE.md C9). Programmänderungen bleiben beim Terminal bzw. /arm.
- *  2. Sichtbarkeit: Jeder Auftrag erscheint mit Herkunft in der Quittung der
+ * Seit 22.12.2026 gilt ein Auftrag aus dem Feld wie am Terminal (auch Code, Deploy, Push; Regelzeile unten).
+ * Sichtbarkeit: Jeder Auftrag erscheint mit Herkunft in der Quittung der
  *     Prompt-Inbox (Telegram „Aufgabe übernommen“ mit 🔖 Quelle) und im Report,
  *     dazu ein Audit-Eintrag mit Akteur und Sitzung.
  *
@@ -24,9 +21,9 @@ import crypto from 'node:crypto';
 import { log as auditLog } from '../../shared/audit/index.js';
 import { AkteFehler, type Umgebung } from './akte.js';
 
-export const HANS_DAMPF_MAX_ZEICHEN = 4000;
+export const HANS_DAMPF_MAX_ZEICHEN = 50_000;
 
-/** Feste Regelzeile in jedem Auftrag aus dem Feld (Einschränkung 1). */
+/** Feste Regelzeile in jedem Auftrag aus dem Feld. */
 export const HANS_DAMPF_REGEL =
   'Regel (Owner 13.12.2026; Hürdenabbau 22.12.2026): Auftrag direkt vom Owner aus dem Dashboard-Feld „Hans Dampf“. '
   + 'Er gilt wie eine Owner-Anweisung am Terminal: DB-Schreiben, Sekretariat-Entscheidungen über mehrere Vorgänge, '

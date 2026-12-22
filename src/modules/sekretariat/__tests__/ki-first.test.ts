@@ -4,12 +4,12 @@
  *
  * Grundsatz: Die KI entscheidet, was eine Nachricht bedeutet. Der Code stellt sicher, dass keine unzulässige oder
  * unbelegte Handlung daraus entsteht. Diese Datei prüft die Sicherungen des Codes:
- *   - Gesundheitssperre vor JEDEM Modellaufruf (nur künstliche Inhalte, C5);
+ *   - keine Gesundheitssperre mehr (Owner 22.12.2026): Gesundheitspost geht wie jede Post an die KI;
  *   - Ergebnis-Matrix: still nur bei KI „unwichtig“ + kein Netz + vollständig gelesen, sonst Prüfposition;
  *   - Spam: an die KI, Wirkung nur mit Verlauf;
  *   - Kandidatensuche über alle Vorgänge (auch ruhend/erledigt), Mandantgrenze;
  *   - KI weckt: „nur Information“ weckt nicht, „geändert“ schon;
- *   - Prüfliste im Dashboard (Q03/Q06/N07) und Gesundheitsliste;
+ *   - Prüfliste im Dashboard (Q03/Q06/N07);
  *   - Stichprobe stiller Ablagen.
  */
 import { describe, expect, test, afterEach } from 'bun:test';
@@ -17,7 +17,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { verarbeite, ladeSpeicher, type Element, type KiClient, type Bewertung } from '../index.js';
-import { pruefeModellEingabe, GesundheitsSperre, gesundheitBefund } from '../element.js';
 import { anthropicClient } from '../ki.js';
 import { sucheKandidaten, aehnlichkeit, trigramme } from '../kandidatensuche.js';
 import { aendereVorgang } from '../speicher.js';
@@ -53,56 +52,39 @@ const kontext = { objekte: [{ kuerzel: 'MG24', adresse: 'Marktgasse 24, 78532 Tu
 const deps = (zustand: string, ki: KiClient, jetzt = '2026-12-17T08:00:00Z', extra: Record<string, unknown> = {}) =>
   ({ zustand, regeln: R, dokRegeln: D, ki, kontext, deckelProStunde: null as number | null, jetzt: new Date(jetzt), ...extra });
 
-describe('Gesundheitssperre (künstliche Inhalte)', () => {
+describe('Gesundheitspost ohne Sperre (Owner 22.12.2026: aufgehoben)', () => {
   const echtesFetch = globalThis.fetch;
   afterEach(() => { globalThis.fetch = echtesFetch; });
 
-  test('eindeutige Quelle → sicher; Mischversicherer und Wortanfang → nur Verdacht', () => {
-    expect(gesundheitBefund({ typ: 'mail', titel: 'Termin', von: 'info@praxis-muster.example' })?.art).toBe('sicher');
-    expect(gesundheitBefund({ typ: 'mail', titel: 'Beitrag', von: 'service@debeka.de' })?.art).toBe('verdacht');
-    expect(gesundheitBefund({ typ: 'mail', titel: 'Ihr Arztbrief', von: 'a@b.example' })?.art).toBe('verdacht');
-    expect(gesundheitBefund({ typ: 'mail', titel: 'Rechnung Dachdecker', von: 'a@b.example' })).toBeNull();
-  });
-
-  test('pruefeModellEingabe sperrt Gesundheitsadressen und -betreffe, lässt Gewöhnliches durch', () => {
-    expect(() => pruefeModellEingabe('Von: info@praxis-muster.example\nBetreff: Termin')).toThrow(GesundheitsSperre);
-    expect(() => pruefeModellEingabe('Von: a@b.example\nBetreff: Laborbefund 2026')).toThrow(GesundheitsSperre);
-    expect(() => pruefeModellEingabe('Von: a@b.example\nAnhänge: Arztbrief.pdf')).toThrow(GesundheitsSperre);
-    expect(() => pruefeModellEingabe('Von: handwerker@dach.example\nBetreff: Angebot Dach MG24')).not.toThrow();
-  });
-
-  test('der KI-Client ruft das Netz bei gesperrtem Inhalt nie auf', async () => {
+  test('der KI-Client ruft das Modell auch bei Gesundheitsinhalt auf', async () => {
     let netz = 0;
     globalThis.fetch = (async () => { netz++; return new Response('{}'); }) as any;
     const ki = anthropicClient('test-schluessel');
-    await expect(ki('System', 'Von: info@klinikum-muster.example\nBetreff: Befund')).rejects.toThrow(GesundheitsSperre);
-    expect(netz).toBe(0);
+    await ki('System', 'Von: info@klinikum-muster.example\nBetreff: Befund').catch(() => null);
+    expect(netz).toBe(1);
   });
 
-  test('Sperre im Lauf: Eingang landet lokal als Gesundheit, kein KI-Fehler, keine Wiederholung', async () => {
+  test('Lauf: Gesundheitsmail mit Laborbefund im Anhang wird von der KI bewertet, kein Vorfilter', async () => {
     const z = tmp();
-    /* Absender unauffällig, aber der Anhang trägt ein Gesundheitswort — die Sperre greift erst im Client. */
-    const gesperrt: KiClient = async (_s, n) => { pruefeModellEingabe(n); return { text: JSON.stringify(bew()), tokensEin: 1, tokensAus: 1 }; };
+    const ki = fakeKi([bew()]);
     const e = mail({ kennung: 'm-k0000009', von: 'post@verein.example', titel: 'Unterlagen', anhaenge: ['Laborbefund.pdf'] });
-    await verarbeite([e], deps(z, gesperrt));
+    await verarbeite([e], deps(z, ki));
     const st = ladeSpeicher(z).elemente['m-k0000009'] as any;
-    expect(st.status).toBe('abgelegt');
-    expect(st.vorfilter).toBe('Gesundheit');
-    expect(ladeSpeicher(z).vorgaenge).toHaveLength(0);
+    expect(ki.aufrufe).toHaveLength(1);
+    expect(st.vorfilter).toBeUndefined();
   });
 
-  test('Vorfilter Gesundheit: KI wird nie gefragt, Eintrag bleibt für die Liste „Privat/Gesundheit“ sichtbar', async () => {
+  test('Arztpraxis als Absender: KI wird gefragt; alte Einträge „Gesundheit“ bilden keine Sonderkategorie mehr', async () => {
     const z = tmp();
     const ki = fakeKi([bew()]);
     await verarbeite([mail({ kennung: 'm-k0000002', von: 'info@praxis-muster.example', titel: 'Termin' })], deps(z, ki));
-    expect(ki.aufrufe).toHaveLength(0);
-    const st = ladeSpeicher(z).elemente['m-k0000002'] as any;
-    expect(st.gesundheit.art).toBe('sicher');
+    expect(ki.aufrufe).toHaveLength(1);
     const l = auswahl([{ id: 'm-k0000002', typ: 'mail', quelle: 'm365', datum: '2026-12-16T07:00:00Z', titel: 'Termin', von: 'x', status: 'abgelegt',
-      begruendung: st.begruendung, vorfilter: 'Gesundheit' }], new Date('2026-12-17T08:00:00Z'));
-    expect(l.map((x) => x.art)).toEqual(['gesundheit']);
+      begruendung: 'Gesundheit (sicher) — lokal', vorfilter: 'Gesundheit' }], new Date('2026-12-17T08:00:00Z'));
+    expect(l.map((x) => x.art as string)).not.toContain('gesundheit');
   });
 });
+
 
 describe('Ergebnis-Matrix', () => {
   test('KI unwichtig + kein Netz + vollständig gelesen → still abgelegt', async () => {
@@ -194,11 +176,11 @@ describe('Kandidatensuche', () => {
 });
 
 describe('Stichprobe stiller Ablagen', () => {
-  test('nur still Abgelegtes, nie Gesundheit oder eigene Ablagen', () => {
+  test('nur still Abgelegtes, nie eigene Ablagen; Gesundheit wie jede Post', () => {
     expect(istStill({ status: 'abgelegt' })).toBe(true);
     expect(istStill({ status: 'abgelegt', vorgang: 'v-1' })).toBe(false);
     expect(istStill({ status: 'netz' })).toBe(false);
-    expect(istStill({ status: 'abgelegt', vorfilter: 'Gesundheit' })).toBe(false);
+    expect(istStill({ status: 'abgelegt', vorfilter: 'Gesundheit' })).toBe(true);
     expect(istStill({ status: 'abgelegt', begruendung: 'Eigene Ablage (cc)' })).toBe(false);
   });
   test('höchstens 35, je Woche wiederholbar', () => {

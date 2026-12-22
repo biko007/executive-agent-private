@@ -8,7 +8,7 @@
  *
  * Was NICHT hineingehört (bewusst aussortiert, kein Durchrutschen): eigene Ablagen von cc/Hans Dampf, Kopien
  * (dieselbe Datei liegt schon in SharePoint), Post ohne Rechnungs-/Vertragsmerkmal, Spam/Newsletter ohne Merkmal.
- * Gesundheitspost wird nie bewertet, aber als Eintrag gezeigt (Datei ist da, Owner entscheidet).
+ * Gesundheitspost läuft seit 22.12.2026 wie jede andere Post (keine Sonderkategorie mehr).
  */
 import path from 'node:path';
 import { query } from '../../shared/db/index.js';
@@ -17,9 +17,8 @@ import { ladeOffeneEigene } from './gesendet.js';
 import { entscheidungAktiv, type OwnerEntscheidung } from './zuordnen.js';
 
 export interface NichtZugeordnet {
-  /** `pruefung`: KI unwichtig, aber Netz-Treffer, unvollständig gelesen oder relevant aus Spam (KI-first 17.12.2026);
-      `gesundheit`: lokal behaltene Gesundheitspost („Privat/Gesundheit (ungeprüft)“, nur Metadaten). */
-  art: 'gesendet' | 'dokument' | 'mail' | 'pruefung' | 'gesundheit';
+  /** `pruefung`: KI unwichtig, aber Netz-Treffer, unvollständig gelesen oder relevant aus Spam (KI-first 17.12.2026). */
+  art: 'gesendet' | 'dokument' | 'mail' | 'pruefung';
   /** mail | dokument — zum Öffnen des Originals. */
   typ?: 'mail' | 'dokument';
   element: string;
@@ -44,7 +43,7 @@ type Zeile = { id: string; typ: string | null; quelle: string | null; datum: str
   /** Rückstand-KI (19.12.2026): Kategorie und Dringlichkeit der Einordnung. */
   rk?: string | null; rd?: string | null };
 
-/** Prüfpositionen und Gesundheitspost bleiben länger sichtbar als die übrige Liste (Tage). */
+/** Prüfpositionen bleiben länger sichtbar als die übrige Liste (Tage). */
 export const PRUEF_TAGE = 30;
 
 /** Reine Auswahl (testbar): Elemente ohne Vorgang, die nach den Regeln oben in die Liste gehören. */
@@ -63,11 +62,6 @@ export function auswahl(zeilen: Zeile[], jetzt: Date): NichtZugeordnet[] {
       const d = z.rk === 'offen' ? Number(z.rd) : NaN;
       raus.push({ art: 'pruefung', typ, element: z.id, zeit, titel: String(z.titel ?? ''), wo: String(z.von ?? z.quelle ?? ''), grund: grund || 'Netz-Treffer',
         ...(d === 1 || d === 2 || d === 3 ? { dringlichkeit: d as 1 | 2 | 3 } : {}) });
-      continue;
-    }
-    /* Gesundheit (Punkt 3): lokal, nie an die KI — aber sichtbar, nur mit Metadaten. */
-    if (z.vorfilter === 'Gesundheit') {
-      raus.push({ art: 'gesundheit', typ, element: z.id, zeit, titel: String(z.titel ?? ''), wo: String(z.von ?? z.quelle ?? ''), grund: grund.replace(/^Vorfilter: /, '') || 'Gesundheit' });
       continue;
     }
     /* „Später“ abgelaufen: wieder in der Liste, auch wenn die Post älter ist als die übliche Anzeigedauer. */
@@ -141,6 +135,6 @@ export function nurPersoenlich(an: string[], muster: RegExp[]): boolean {
 export function nichtZugeordnetZeile(l: NichtZugeordnet[]): string {
   if (!l.length) return '';
   const n = (a: NichtZugeordnet['art']) => l.filter((x) => x.art === a).length;
-  const teile = [n('pruefung') && `${n('pruefung')} zu prüfen`, n('gesundheit') && `${n('gesundheit')} Privat/Gesundheit`, n('gesendet') && `${n('gesendet')} gesendete Mail${n('gesendet') === 1 ? '' : 's'}`, n('dokument') && `${n('dokument')} Datei${n('dokument') === 1 ? '' : 'en'}`, n('mail') && `${n('mail')} Mail${n('mail') === 1 ? '' : 's'} mit Rechnung/Vertrag`].filter(Boolean);
+  const teile = [n('pruefung') && `${n('pruefung')} zu prüfen`, n('gesendet') && `${n('gesendet')} gesendete Mail${n('gesendet') === 1 ? '' : 's'}`, n('dokument') && `${n('dokument')} Datei${n('dokument') === 1 ? '' : 'en'}`, n('mail') && `${n('mail')} Mail${n('mail') === 1 ? '' : 's'} mit Rechnung/Vertrag`].filter(Boolean);
   return `${l.length} nicht zugeordnet (${teile.join(', ')})`;
 }

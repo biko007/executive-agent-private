@@ -66,8 +66,8 @@ describe('Echte Werbung: Kopf-Erkennung bleibt, Sekretariat fragt die KI', () =>
 });
 
 describe('Andere Ausschlüsse', () => {
-  test('Gesundheit bleibt draußen, auch mit Rechnung', () => {
-    expect(vorfilter(mail({ von: 'info@email-zavamed.com', titel: 'Rechnung zu Ihrem Rezept' }), R, D)).toBe('Gesundheit');
+  test('Gesundheitsrechnung geht zur KI (Sperre aufgehoben 22.12.2026)', () => {
+    expect(vorfilter(mail({ von: 'info@email-zavamed.com', titel: 'Rechnung zu Ihrem Rezept' }), R, D)).toBeNull();
   });
   test('eigene Mail nur aus dem Gesendet-Ordner (die Absenderadresse allein beweist keinen Versand)', () => {
     expect(vorfilter(mail({ von: 'juergen.bickel@bikolino.com', titel: 'Rechnung Microsoft', kopf: {}, ordner: 'Gesendete Elemente' }), R, D)).toBe('eigene Mail');

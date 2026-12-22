@@ -12,8 +12,8 @@
  *   bun run scripts/sekretariat-rueckstand.ts netzpruefen                   still + nur Datums-Netz: Stelle wörtlich belegen → netzpruefung.json
  *   bun run scripts/sekretariat-rueckstand.ts anwenden  [--probe]           Sicherheitsnetz + Schreiben (verlangt Sicherung ≤ 60 min)
  *
- * Arbeitsordner: artifacts/personal/sekretariat/rueckstand/ (persönliche Daten, nicht im Repo). Gesundheit geht nie an die
- * KI (Vorfilter + pruefeModellEingabe vor jedem Aufruf); nichts wird gebucht, kein Entwurf, keine Mail.
+ * Arbeitsordner: artifacts/personal/sekretariat/rueckstand/ (persönliche Daten, nicht im Repo). Gesundheitspost läuft seit
+ * 22.12.2026 wie jede andere Post; nichts wird gebucht, kein Entwurf, keine Mail.
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -26,7 +26,7 @@ import { anthropicBildLeser, bildAbschrift, bildDateiText, type BildLeser } from
 import { sucheKandidaten, VektorSpeicher, vektorDatei } from '../src/modules/sekretariat/kandidatensuche.js';
 import { einbetten } from '../src/modules/hans-dampf/einbettung.js';
 import { TEXT_ENDUNGEN, BILD_ENDUNGEN, textDateiInhalt, endung } from '../src/modules/doc-register/relevanz.js';
-import { gesundheitBefund, pruefeModellEingabe, zweitesNetz } from '../src/modules/sekretariat/element.js';
+import { zweitesNetz } from '../src/modules/sekretariat/element.js';
 import { ladeKorrekturen, passendeKorrekturen } from '../src/modules/sekretariat/korrektur.js';
 import { nichtZugeordnet } from '../src/modules/sekretariat/nicht-zugeordnet.js';
 import { ladeOffeneEigene } from '../src/modules/sekretariat/gesendet.js';
@@ -45,14 +45,14 @@ const schreib = (n: string, x: unknown) => fs.writeFileSync(datei(n), JSON.strin
 const log = (m: string) => process.stderr.write(`[rueckstand] ${m}\n`);
 
 interface Gelesen { kennung: string; typ: string; quelle: string; datum: string; titel: string; von: string; vonName?: string; text: string; anhaenge: string[];
-  lesefehler: string | null; gesundheit: boolean; bisher: string; threadIds: string[]; nummern: string[]; kfVorschlag: string | null }
+  lesefehler: string | null; bisher: string; threadIds: string[]; nummern: string[]; kfVorschlag: string | null }
 
 /* ── 1. Lesen ─────────────────────────────────────────────────────────────────────────────────────────────── */
 async function lesen() {
   const nz = (await nichtZugeordnet(SEK, {})).filter((x) => x.art === 'pruefung' || x.art === 'mail' || x.art === 'dokument');
   const ids = nz.map((x) => x.element).slice(0, Number(arg('--max') ?? 1e9));
   const rows = (await query<{ daten: any }>(`SELECT daten FROM sek_elemente WHERE id = ANY($1::text[])`, [ids])).rows.map((r) => r.daten);
-  log(`${rows.length} Einträge zu lesen (ohne ${(await nichtZugeordnet(SEK, {})).filter((x) => x.art === 'gesundheit').length} Gesundheit, die lokal bleiben)`);
+  log(`${rows.length} Einträge zu lesen`);
   let bildKosten = 0;
   const leser = anthropicBildLeser(env('ANTHROPIC_API_KEY'));
   const zaehlLeser: BildLeser = async (b, a) => { const r = await leser(b, a); bildKosten += r.kostenUsd; return r; };
@@ -62,9 +62,8 @@ async function lesen() {
 
   async function eins(st: any): Promise<Gelesen> {
     const g: Gelesen = { kennung: st.kennung, typ: st.typ, quelle: st.quelle, datum: st.datum, titel: String(st.titel ?? ''), von: String(st.von ?? ''), vonName: st.vonName,
-      text: '', anhaenge: st.anhaenge ?? [], lesefehler: null, gesundheit: false, bisher: String(st.begruendung ?? '').slice(0, 400), threadIds: st.threadIds ?? [],
+      text: '', anhaenge: st.anhaenge ?? [], lesefehler: null, bisher: String(st.begruendung ?? '').slice(0, 400), threadIds: st.threadIds ?? [],
       nummern: st.bewertung?.fakten?.nummern ?? [], kfVorschlag: st.kiFirstNachpruefung?.vorschlag ?? null };
-    if (gesundheitBefund({ typ: st.typ, titel: g.titel, von: g.von, anhaenge: g.anhaenge, pfad: st.pfad ?? st.von ?? '' } as any)) { g.gesundheit = true; return g; }
     try {
       if (st.typ === 'mail') {
         const a = await originalAnsicht(st);
@@ -86,7 +85,6 @@ async function lesen() {
           if (bt) g.text = `(Bildinhalt)\n${bt}`;
         }
       }
-      if (gesundheitBefund({ typ: st.typ, titel: g.titel, von: g.von, anhaenge: g.anhaenge, pfad: st.pfad ?? '' } as any)) g.gesundheit = true;
     } catch (x: any) { g.lesefehler = `Original nicht lesbar: ${String(x?.message ?? x).slice(0, 100)}`; }
     return g;
   }
@@ -139,7 +137,7 @@ async function lesen() {
   const liste = rows.map((r: any) => fertig[r.kennung]).filter(Boolean);
   schreib('gelesen.json', liste);
   const lf = liste.filter((g) => g.lesefehler).length;
-  console.log(JSON.stringify({ gelesen: liste.length, lesefehler: lf, gesundheit: liste.filter((g) => g.gesundheit).length, bildKostenUsd: Math.round(bildKosten * 100) / 100 }));
+  console.log(JSON.stringify({ gelesen: liste.length, lesefehler: lf, bildKostenUsd: Math.round(bildKosten * 100) / 100 }));
 }
 
 /* ── 2. Kontext ───────────────────────────────────────────────────────────────────────────────────────────── */
@@ -173,8 +171,7 @@ async function kontext() {
     if (++i % 100 === 0) log(`Kontext ${i}/${gelesen.length}`);
     const elementStand = elemente[g.kennung] ?? {};
     const netz = zweitesNetz({ typ: g.typ, titel: g.titel, von: g.von, text: g.text, anhaenge: g.anhaenge, quelle: g.quelle, kopf: {} } as any).map((n) => n.grund);
-    const basis = { kennung: g.kennung, netz, gesundheit: g.gesundheit, lesefehler: !!g.lesefehler, titel: g.titel, von: g.von, typ: g.typ, quelle: g.quelle, datum: g.datum };
-    if (g.gesundheit) { anfragen.push({ ...basis, nutzer: null }); continue; }
+    const basis = { kennung: g.kennung, netz, lesefehler: !!g.lesefehler, titel: g.titel, von: g.von, typ: g.typ, quelle: g.quelle, datum: g.datum };
     const kand = await sucheKandidaten({ typ: g.typ, quelle: g.quelle, titel: g.titel, von: g.von, text: g.text.slice(0, 3000), nummern: g.nummern, familie: g.quelle === 'gmx' },
       vorgaenge.filter((v: any) => v.status !== 'abgelegt'), elemente, { vektor: async (t) => (await einbetten(t))?.vektoren ?? null, speicher: vektorSpeicher, max: 8 }).catch(() => []);
     const kz = kand.map((k) => {
@@ -204,7 +201,7 @@ async function kontext() {
     anfragen.push({ ...basis, nutzer: nutzerText({ heute, e: { ...g, lesefehler: g.lesefehler }, bisher: g.bisher, netz, kandidaten: kz, umsaetze: um, gesendet: ge, kontakt, korrekturen: korr }) });
   }
   schreib('anfragen.json', anfragen);
-  console.log(JSON.stringify({ anfragen: anfragen.length, gesundheit: anfragen.filter((a) => !a.nutzer).length, mitNetz: anfragen.filter((a) => a.netz.length).length }));
+  console.log(JSON.stringify({ anfragen: anfragen.length, mitNetz: anfragen.filter((a) => a.netz.length).length }));
 }
 
 /* ── 3. Bewerten (einzeln oder Batch) ─────────────────────────────────────────────────────────────────────── */
@@ -231,10 +228,10 @@ async function einzeln(liste: any[], modell: string, maxUsd: number, breite = 4)
   return out;
 }
 
-/** Message Batches (50 % Preis): einreichen, warten, Ergebnisse holen. Gesundheitssperre vor dem Einreichen je Anfrage. */
+/** Message Batches (50 % Preis): einreichen, warten, Ergebnisse holen. */
 async function batch(liste: any[], modell: string): Promise<Ergebnis[]> {
   const kopf = { 'Content-Type': 'application/json', 'x-api-key': env('ANTHROPIC_API_KEY'), 'anthropic-version': '2023-06-01' };
-  const requests = liste.map((a) => { pruefeModellEingabe(a.nutzer); return { custom_id: a.kennung, params: { model: modell, max_tokens: 4000, system: systemBloeckeApi([SYSTEM]), messages: [{ role: 'user', content: a.nutzer }] } }; });
+  const requests = liste.map((a) => { return { custom_id: a.kennung, params: { model: modell, max_tokens: 4000, system: systemBloeckeApi([SYSTEM]), messages: [{ role: 'user', content: a.nutzer }] } }; });
   const res = await fetch('https://api.anthropic.com/v1/messages/batches', { method: 'POST', headers: kopf, body: JSON.stringify({ requests }) });
   if (!res.ok) throw new Error(`Batch ${res.status}: ${(await res.text()).slice(0, 200)}`);
   const b: any = await res.json();
@@ -360,7 +357,7 @@ async function anwenden() {
   const add = (k: string) => { z[k] = (z[k] ?? 0) + 1; };
   const zeilen: any[] = [];
   for (const a of anfragen) {
-    if (!a.nutzer) { add('gesundheit-lokal'); continue; }
+    if (!a.nutzer) { add('ohne-anfrage'); continue; }
     const roh = urteile[a.kennung]?.urteil as Urteil | null;
     if (!roh) { add('ohne-urteil'); continue; }
     const { urteil, herabgestuft } = sicherheitsnetz(roh, { netz: a.netz, vorgangBekannt: (k) => vorg.has(k), lesefehler: a.lesefehler, netzGeprueft: netzPruefung[a.kennung]?.beleg ?? null });

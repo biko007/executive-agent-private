@@ -1,4 +1,4 @@
-/** Zahlungslauf (Owner 09.12.2026: „Zahlungslauf bauen“) — Prüfung der KI-Angabe, Blöcke, Briefingzeile, Gesundheit. */
+/** Zahlungslauf (Owner 09.12.2026: „Zahlungslauf bauen“) — Prüfung der KI-Angabe, Blöcke, Briefingzeile; Gesundheit wie jeder Vorgang (22.12.2026). */
 import { describe, expect, test, beforeAll, afterAll } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -44,7 +44,7 @@ describe('Liste', () => {
     v('e', 'Tesla Erstattung', { art: 'erstattung', betrag: 1000 }),
     v('f', 'nur ablegen', { art: 'keine' }),
     v('f2', 'bereits bezahlt, nur buchen', { art: 'keine', sicher: false, frage: 'schon bezahlt' }),
-    v('f3', 'Gesundheit', { art: 'keine', sicher: false, quelle: 'regel', frage: 'Gesundheitsvorgang' }),
+    v('f3', 'Regel unsicher', { art: 'keine', sicher: false, quelle: 'regel', frage: 'Regel unsicher' }),
     v('g', 'schon bezahlt 99,00 €', { betrag: 99 }, { zahlung: { umsatz: 1 } }),
     v('h', 'Schritt geändert', { betrag: 5 }, {}),
     v('i', 'erledigt 10,00 €', { betrag: 10 }, { status: 'erledigt' }),
@@ -55,7 +55,7 @@ describe('Liste', () => {
     expect(liste.ueberweisen[0].ueberfaellig).toBe(true);
     expect(liste.abbuchung.map((z) => z.vorgang)).toEqual(['c']);
     expect(liste.eingang.map((z) => z.vorgang)).toEqual(['e']);
-    expect(liste.unklar.map((z) => z.vorgang)).toEqual(['d', 'f3']);   // „keine“ vom Modell fällt heraus, Gesundheit bleibt
+    expect(liste.unklar.map((z) => z.vorgang)).toEqual(['d', 'f3']);   // „keine“ vom Modell fällt heraus, unsichere Regel bleibt
   });
   test('Konto: Summe gegen Stand, Warnung wenn sie ihn übersteigt; nur Endziffern', () => {
     const k = liste.konten.find((x) => x.konto === '…0028')!;
@@ -92,7 +92,7 @@ describe('Zahlungsangaben lesen (Test-DB)', () => {
   });
   afterAll(async () => { delete process.env.SEKRETARIAT_SPEICHER; fs.rmSync(zustand, { recursive: true, force: true }); if (cleanup) await cleanup(); });
 
-  test('Gesundheit nie an die KI, ohne Zahlwort keine KI, einmal je Stand des Schritts', async () => {
+  test('Gesundheitsvorgang geht an die KI wie jeder andere (22.12.2026), ohne Zahlwort keine KI, einmal je Stand des Schritts', async () => {
     const sp = await import('../speicher.js');
     const db = await import('../../../shared/db/index.js');
     const zl = await import('../zahlungslauf.js');
@@ -103,14 +103,16 @@ describe('Zahlungsangaben lesen (Test-DB)', () => {
       { ...basis, kennung: 'v-z000000c', kurz: 'MG24-Ablage', titel: 'MG24 Protokoll', naechsterSchritt: 'Protokoll ablegen.' },
     ] as any, elemente: {} });
     const gesehen: string[] = [];
-    const ki = async (_s: string, n: string) => { gesehen.push(n); return { text: '{"art":"ueberweisen","betrag":274.81,"empfaenger":"Maurer","faellig":"2026-12-08","konto":null,"zweck":null,"sicher":true,"frage":null}', tokensEin: 100, tokensAus: 20 }; };
+    const ki = async (_s: string, n: string) => { gesehen.push(n); return { text: /Arzt/.test(n)
+      ? '{"art":"ueberweisen","betrag":80,"empfaenger":"Dr. Muster","faellig":null,"konto":null,"zweck":null,"sicher":true,"frage":null}'
+      : '{"art":"ueberweisen","betrag":274.81,"empfaenger":"Maurer","faellig":"2026-12-08","konto":null,"zweck":null,"sicher":true,"frage":null}', tokensEin: 100, tokensAus: 20 }; };
     const r = await zl.zahlungsplaeneAktualisieren({ zustand, ki: ki as any, jetzt: new Date('2026-12-09T08:00:00Z') });
-    expect(r).toMatchObject({ gelesen: 3, ki: 1 });
-    expect(gesehen.length).toBe(1);
-    expect(gesehen.join('')).not.toMatch(/Arzt/);
+    expect(r).toMatchObject({ gelesen: 3, ki: 2 });
+    expect(gesehen.length).toBe(2);
+    expect(gesehen.join('')).toMatch(/Arzt/);
     const l = await zl.zahlungsliste(new Date('2026-12-09T08:00:00Z'));
-    expect(l.ueberweisen.map((z) => z.kurz)).toEqual(['MG24-Maurer']);
-    expect(l.unklar.map((z) => z.kurz)).toEqual(['Privat-Arzt']);
+    expect(l.ueberweisen.map((z) => z.kurz).sort()).toEqual(['MG24-Maurer', 'Privat-Arzt']);
+    expect(l.unklar.map((z) => z.kurz)).toEqual([]);
     const r2 = await zl.zahlungsplaeneAktualisieren({ zustand, ki: ki as any });
     expect(r2.ki).toBe(0);   // unveränderter Schritt: nicht neu lesen
   });

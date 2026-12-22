@@ -14,7 +14,6 @@
 import { query, getClient } from '../../shared/db/index.js';
 import { aendereVorgang, schreibeAbbild } from './speicher.js';
 import { kostenUsd, type KiClient } from './ki.js';
-import { maskiere } from '../mail-register/relevanz.js';
 import type { ElementStand, Vorgang } from './lauf.js';
 
 /** Höchstens so viele Vermerke je Stundenlauf (Kosten; der Rest folgt im nächsten Lauf). */
@@ -30,7 +29,7 @@ export const ABSCHLUSS_SYSTEM = [
 
 /** Was die KI über den Vorgang zu sehen bekommt — kurz, ohne Mailtexte (die liegen nicht in der Akte). */
 export function abschlussNutzer(v: Vorgang, elemente: ElementStand[], ereignisse: Array<{ zeit: string; art: string; text: string | null }>): string {
-  const z = (s: unknown, n = 300) => maskiere(String(s ?? '')).replace(/\s+/g, ' ').slice(0, n);
+  const z = (s: unknown, n = 300) => String(s ?? '').replace(/\s+/g, ' ').slice(0, n);
   return [
     `Vorgang: ${v.kurz ?? v.kennung} — ${z(v.titel, 160)}${v.objekt ? ` · Objekt ${v.objekt}` : ''}`,
     `Angelegt ${v.erstellt.slice(0, 10)}, erledigt/zuletzt ${v.aktualisiert.slice(0, 10)}${v.verweis ? ` · Verweis: ${z(v.verweis, 200)}` : ''}`,

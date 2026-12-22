@@ -18,7 +18,6 @@
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { KATALOG, PRIVATAUSGABEN, type Regelwerk, type VorschlagCode } from '../mail-register/relevanz.js';
-import { ausschluss as inventarAusschluss } from '../mail/index.js';
 import type { DokDatei } from './quellen.js';
 
 export interface DokRegeln {
@@ -114,8 +113,6 @@ export interface DokBewertung {
 }
 
 const re = (s: string) => new RegExp(s, 'i');
-/** Private Kranken- und Pflegeversicherer, Arzt- und Apothekenpost. */
-const GESUNDHEIT_TEXT = /\b(lkh|dkv|debeka|signal iduna|hallesche|barmenia|beihilfe|krankenversicherung|krankenkasse|pflegeversicherung|patient(in)?|diagnose|rezept|apotheke)\b/i;
 export const endung = (name: string) => (name.match(/\.([a-z0-9]+)$/i)?.[1] ?? '').toLowerCase();
 
 /** Ausschluss ohne Inhalt. Liefert den Grund oder null. */
@@ -134,7 +131,7 @@ export function dokAusschluss(d: Pick<DokDatei, 'name' | 'pfad'>, r: DokRegeln, 
 /** Textformate, deren Inhalt direkt lesbar ist (KI-first 17.12.2026, V19: „unterstützte Inhalte lesen“). */
 export const TEXT_ENDUNGEN = /^(txt|csv|tsv|json|md|xml|html?|eml|ics|vcf)$/;
 export function brauchtText(d: Pick<DokDatei, 'name' | 'pfad'>, _r?: DokRegeln): boolean {
-  /* Auch mit Stichwort im Namen: Seite 1 kann Gesundheitspost verraten. */
+  /* Auch mit Stichwort im Namen: Seite 1 trägt den Inhalt. */
   return endung(d.name) === 'pdf' || TEXT_ENDUNGEN.test(endung(d.name)) || BILD_ENDUNGEN.test(endung(d.name));
 }
 /** Bilddateien, die über den Bildleser gelesen werden können (KI-first 17.12.2026; HEIC nicht). */
@@ -157,12 +154,6 @@ export function bewerteDok(
   const namePfad = d.pfad.replace(/_/g, ' ');
   const name = d.name.replace(/_/g, ' ');
   const text = (opts.text ?? '').slice(0, 4000);
-  /* Gesundheitspost bleibt draussen wie im Mail-Register — Name, Pfad oder Seite 1. */
-  /* Im Seitentext nur eng: „Labor" oder „Praxis" stehen auch in Serviceberichten. */
-  if (inventarAusschluss({ betreff: namePfad, adresse: '', name: '' }) === 'gesundheit'
-    || GESUNDHEIT_TEXT.test(`${namePfad} ${text.slice(0, 1500)}`)) {
-    return nein('Gesundheit');
-  }
   /* Kuerzel (MG24, D4 …) zaehlen im Dateinamen und Pfad wie im Mailbetreff;
      im Seitentext nur die ausgeschriebenen Adressen. */
   const objekt = regeln.objekte.find((o) => re(o.muster).test(namePfad))?.kuerzel

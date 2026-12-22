@@ -220,11 +220,11 @@ describe('eintragAus', () => {
     expect(v.register).toContain('vertraege');
   });
 
-  test('Gesundheitspost und Rundschreiben fallen aus den Registern', () => {
+  test('Gesundheitspost steht im Register wie jede Post (22.12.2026); Rundschreiben fallen heraus', () => {
     const g = eintragAus(mail({ betreff: 'Rechnung der Zahnarztpraxis' }), 'Inbox', [],
       '2026-10-18T15:20:00Z');
-    expect(g.ausschluss).toBe('gesundheit');
-    expect(g.register).toEqual([]);
+    expect(g.ausschluss).toBeNull();
+    expect(g.register).toContain('rechnungen');
 
     const n = eintragAus(mail({ betreff: 'Newsletter Oktober' }), 'Inbox', [],
       '2026-10-18T15:20:00Z');
@@ -296,9 +296,9 @@ describe('belegEintraege', () => {
       eintragAus(mail({ messageId: '<6@x>', betreff: 'Rechnung der Praxis' }), 'Inbox', [], 'j'),
     ];
     const b = belegEintraege(e);
-    expect(b.map((x) => x.messageId)).toEqual(['<1@x>', '<2@x>', '<3@x>']);
-    // Die Gesundheitsrechnung bleibt draußen, die reine Zahlungserinnerung auch.
-    expect(belegCsv(e).trim().split('\n').length).toBe(4);
+    expect(b.map((x) => x.messageId)).toEqual(['<1@x>', '<2@x>', '<3@x>', '<6@x>']);
+    // Die Gesundheitsrechnung zählt seit 22.12.2026 mit; die reine Zahlungserinnerung bleibt draußen.
+    expect(belegCsv(e).trim().split('\n').length).toBe(5);
   });
 });
 

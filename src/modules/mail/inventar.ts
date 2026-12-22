@@ -16,7 +16,7 @@ export type Register =
   | 'versicherungen' | 'assets' | 'stadtwerke' | 'banken';
 
 /** Warum eine Nachricht aus allen Registern herausfaellt. */
-export type Ausschluss = 'gesundheit' | 'newsletter' | null;
+export type Ausschluss = 'newsletter' | null;
 
 export interface KopfDaten {
   ordner: string;
@@ -29,14 +29,6 @@ export interface KopfDaten {
   /** Erst nach dem zweiten Durchgang gesetzt; nur fuer Registertreffer. */
   anhaenge?: string[];
 }
-
-/**
- * Gesundheitsbezug. Bewusst eng gefasst: Es geht darum, solche Post aus den
- * Registern herauszuhalten, nicht darum, sie zu erschliessen. Treffer werden
- * gezaehlt und nicht aufgelistet.
- */
-const GESUNDHEIT =
-  /\b(arzt|ärzt|aerzt|zahnarzt|praxis|klinik|apotheke|rezept|befund|labor|diagnose|therapie|physio|reha|operation|krankenkasse|krankenversicherung|aok|barmer|techniker krankenkasse|dak|ikk|mrt|blutbild|impf|patient)/i;
 
 /** Rundschreiben und Werbung. Zaehlen genuegt. */
 const NEWSLETTER =
@@ -86,19 +78,10 @@ const FREMDE_NENNUNG =
 const BANKEN_BETREFF =
   /\b(standard ?life|gothaer|allianz|alte ?leipziger|kreissparkasse|sparkasse|volksbank|dz ?privatbank|r\+v|helvetia|pantaenius|vohrer|revolut|interactive ?brokers|depot|wertpapier|rentenversicherung|lebensversicherung|vorsorge|verm(ö|oe)gens(ü|ue)bersicht|kontoauszug|darlehen|annuit(ä|ae)t)\b/i;
 
-/** Ein Vertrags- oder Versicherungsschein darf nicht im Klartext stehen. */
-export function nummerGekuerzt(text: string): string {
-  /* Erfasst auch Kennungen mit Buchstaben davor, etwa eine IBAN. */
-  return text.replace(/\b[A-Z]{0,2}[0-9][0-9A-Z./-]{5,}\b/gi, (t) => {
-    const ziffern = t.replace(/\D/g, '');
-    return ziffern.length <= 4 ? t : `…${ziffern.slice(-4)}`;
-  });
-}
 
-/** Rundschreiben, Gesundheitspost — oder nichts davon. */
+/** Rundschreiben — oder nichts (Gesundheitspost seit 22.12.2026 kein Ausschluss mehr). */
 export function ausschluss(k: Pick<KopfDaten, 'betreff' | 'adresse' | 'name'>): Ausschluss {
   const feld = `${k.betreff} ${k.adresse} ${k.name}`;
-  if (GESUNDHEIT.test(feld)) return 'gesundheit';
   if (NEWSLETTER.test(k.betreff) || NEWSLETTER_ABSENDER.test(k.adresse)) return 'newsletter';
   return null;
 }

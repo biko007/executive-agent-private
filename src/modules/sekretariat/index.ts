@@ -9,11 +9,11 @@
  */
 export { ARTEN, VORSCHLAEGE, VORSCHLAG_TEXT, pruefeBewertung, SCHEMA_TEXT } from './schema.js';
 export type { Bewertung, Art, Vorschlag } from './schema.js';
-export { vorfilter, zweitesNetz, gesundheitImText, gesundheitBefund, istFamilie, pruefeModellEingabe, GesundheitsSperre } from './element.js';
+export { vorfilter, zweitesNetz, istFamilie } from './element.js';
 export type { Element, NetzTreffer } from './element.js';
 export { anthropicClient, bewerteMitKi, systemPrompt, systemBloecke, systemBloeckeApi, nutzerPrompt, ohneDropboxAblage, maskiereBewertung, kostenUsd, ohneZugangsdaten } from './ki.js';
 export type { Kontext, KiClient, KiAntwort } from './ki.js';
-export { ladeKontext, mieterErsetzer, OWNER_VORGABEN } from './kontext.js';
+export { ladeKontext, OWNER_VORGABEN } from './kontext.js';
 export {
   verarbeite, ladeSpeicher, vorgangsListe, vorgangPerThread, aufrufeLetzteStunde, vorgangKennung, vorschlagKurz,
 } from './lauf.js';

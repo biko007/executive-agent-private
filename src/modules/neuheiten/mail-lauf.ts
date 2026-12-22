@@ -18,7 +18,7 @@ import {
   type LeseQuelle, type LeseLauf, type GeseheneMail,
 } from '../mail-register/lesend.js';
 import {
-  kopfAusschluss, bewerte, vorschlagText, kurzId, maskiere,
+  kopfAusschluss, bewerte, vorschlagText, kurzId,
   type Regelwerk, type VorschlagCode,
 } from '../mail-register/relevanz.js';
 import { ladeJson, schreibeJson, type NeuheitZeile } from './bericht.js';
@@ -351,7 +351,7 @@ export async function mailLauf(o: MailLaufOptionen): Promise<MailLaufErgebnis> {
     vorschlaege.push({
       id: kurzId(mid), messageId: mid, quelle: g.quelle, postfach: POSTFACH[g.quelle as MailQuelle],
       ordner: g.ordner, datum: g.mail.empfangenIso, absender: g.mail.absender.toLowerCase(),
-      absenderName: maskiere(g.mail.absenderName), betreff: maskiere(g.mail.betreff),
+      absenderName: g.mail.absenderName, betreff: g.mail.betreff,
       objekt: b.objekt, thema: b.thema, vorschlag: b.vorschlag, text: vorschlagText(b),
       grund: b.grund, erstelltIso: jetzt.toISOString(),
     });
@@ -380,9 +380,7 @@ export async function mailLauf(o: MailLaufOptionen): Promise<MailLaufErgebnis> {
   async function csvHochladen(): Promise<void> {
   for (const l of laeufe.filter((x) => x.neu.length)) {
     const name = `${l.quelle}-register.csv`;
-    /* Betreff gekuerzt um IBAN/Kontonummern, bevor er Dropbox erreicht. */
-    const inhalt = registerCsv(ladeRegister(P[l.quelle as MailQuelle]).eintraege
-      .map((e) => ({ ...e, betreff: maskiere(e.betreff), absenderName: maskiere(e.absenderName) })));
+    const inhalt = registerCsv(ladeRegister(P[l.quelle as MailQuelle]).eintraege);
     fs.writeFileSync(path.join(o.zustand, name), inhalt, 'utf-8');
     if (o.dropbox) {
       await o.dropbox.uploadFile({

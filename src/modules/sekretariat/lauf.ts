@@ -1,7 +1,7 @@
 /**
  * sekretariat/lauf — Verstehen und Verknüpfen (Spec v1, Stufe 1 des Baus).
  *
- * Je Neuheit: Vorfilter (nur Offensichtliches, Gesundheit immer raus) →
+ * Je Neuheit: Vorfilter (nur Offensichtliches; Gesundheitspost wie jede Post, seit 22.12.2026) →
  * zweites Netz (deterministisch) → KI-Bewertung mit Kontext → Vorgang
  * (Thread-IDs hart, sonst KI-Zuordnung oder neu) → Vorschlag. Was nicht
  * relevant ist, landet mit Begründung in der Nicht-relevant-Ablage.
@@ -27,7 +27,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { ladeJson } from '../neuheiten/bericht.js';
-import { vorfilter, zweitesNetz, gesundheitBefund, istFamilie, type Element, type NetzTreffer } from './element.js';
+import { vorfilter, zweitesNetz, istFamilie, type Element, type NetzTreffer } from './element.js';
 import { sucheKandidaten, type Vektorisierer, type VektorSpeicher } from './kandidatensuche.js';
 import { kurzfassungKuerzen } from './schema.js';
 import { passendeKorrekturen, type Korrektur } from './korrektur.js';
@@ -74,8 +74,6 @@ export interface ElementStand {
   richtung?: 'gesendet';
   /** Eigene Mail: Dateinamen der Anhänge ohne eingebettete Bilder (Owner 14.12.2026) — für die Anhang-Regel. */
   anhaenge?: string[];
-  /** Gesundheitspost (lokal, nie an die KI): sicher oder Verdacht, mit Grund — für „Privat/Gesundheit (ungeprüft)“. */
-  gesundheit?: { art: 'sicher' | 'verdacht'; grund: string };
 }
 
 export interface Vorgang {
@@ -430,9 +428,6 @@ export const WIRKUNG_TEXT: Record<'erfuellt' | 'geaendert' | 'info' | 'unklar', 
   erfuellt: 'erwartetes Ereignis eingetroffen', geaendert: 'neue Sachlage', info: 'nur Information', unklar: 'Bedeutung unklar',
 };
 
-/** Gesundheitsinhalt in einem Anhang (eindeutige Wörter; der Mailtext allein zählt weiterhin nicht). */
-export const ANHANG_GESUNDHEIT = /\b(diagnose[n]?|icd-?10|arztbrief|befundbericht|anamnese|medikation|krankschreibung|arbeitsunf(ä|ae)higkeitsbescheinigung|(ü|ue)berweisungsschein|laborbefund|blutbild|patient(in|en)?)\b/i;
-
 /* Anhänge, die das Sekretariat nicht liest (keine PDF-Textebene): ein Grund, nicht still abzulegen. Eingebettete
    Bilder (image001.png, Logos) zählen nicht. */
 const UNGELESEN_ANHANG = /\.(docx?|xlsx?|odt|ods|pptx?|zip|rar|7z|pages|numbers|tiff?|heic)$/i;
@@ -555,20 +550,6 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
 
     const vf = vorfilter(e, d.regeln, d.dokRegeln);
     const familie = istFamilie(e, d.dokRegeln);
-    /* Gesundheit (Owner-Freigabe 17.12.2026, Punkt 3): lokal, nie an das Modell — aber nicht unsichtbar. Das Netz läuft
-       lokal auf Betreff und Mailtext (ohne Anhänge, ohne Bildabschrift); die Liste „Privat/Gesundheit (ungeprüft)“ im
-       Dashboard zeigt Datum, Absender und Grund (nicht-zugeordnet.ts). */
-    if (vf === 'Gesundheit') {
-      const g = gesundheitBefund(e, d.regeln) ?? { art: 'verdacht' as const, grund: 'Gesundheitsbefund' };
-      st.netz = zweitesNetz({ ...e, text: e.text ?? '' }, d.bankVersicherer);
-      Object.assign(st, { status: 'abgelegt', vorfilter: 'Gesundheit', gesundheit: g, wartend: undefined,
-        begruendung: `Gesundheit (${g.art === 'sicher' ? 'sicher' : 'Verdacht'}: ${g.grund}) — lokal, nicht an die KI${st.netz.length ? `; Netz: ${st.netz.map((n) => n.grund).join(', ')}` : ''}` });
-      st.kette.abgelegt = zeit;
-      z.vorgefiltert++;
-      haenge(d, 'nichtRelevant', { zeit, kennung: e.kennung, titel: e.titel, von: e.von, grund: 'Vorfilter: Gesundheit (lokal)', beleg: st.beleg });
-      await sichere(d, s);
-      continue;
-    }
     if (vf) {
       Object.assign(st, { status: 'abgelegt', vorfilter: vf, begruendung: `Vorfilter: ${vf}`, wartend: undefined });
       st.kette.abgelegt = zeit;
@@ -583,16 +564,6 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
       try {
         const anhang = await d.anhangLesen(e);
         if (anhang) {
-          /* Gesundheitsinhalt im Anhang (eindeutige Wörter): lokal behalten wie Gesundheitspost. */
-          if (ANHANG_GESUNDHEIT.test(anhang)) {
-            Object.assign(st, { status: 'abgelegt', vorfilter: 'Gesundheit', gesundheit: { art: 'verdacht', grund: 'Gesundheitsinhalt im Anhang' }, wartend: undefined,
-              begruendung: 'Gesundheit (Verdacht: Gesundheitsinhalt im Anhang) — lokal, nicht an die KI' });
-            st.kette.abgelegt = zeit;
-            z.vorgefiltert++;
-            haenge(d, 'nichtRelevant', { zeit, kennung: e.kennung, titel: e.titel, von: e.von, grund: 'Vorfilter: Gesundheit im Anhang (lokal)', beleg: st.beleg });
-            await sichere(d, s);
-            continue;
-          }
           e.text = `${e.text ?? ''}\n\n${anhang}`;
         }
         /* Merker: ein späterer Lauf (Element wartete) hängt die Anhänge nicht noch einmal an. */
@@ -658,17 +629,6 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
     try {
       antwort = await bewerteMitKi(e, kontext, d.ki, kandidatenNummer, [...passend, ...hybrid], beispiele);
     } catch (x: any) {
-      /* Gemeinsame Gesundheitssperre (Punkt 3) hat den Aufruf verhindert: nichts ging an das Modell. Sofort lokal und
-         sichtbar als „Privat/Gesundheit (ungeprüft)“ — kein Wiederholen, kein KI-Fehler. */
-      if (x?.name === 'GesundheitsSperre') {
-        Object.assign(st, { status: 'abgelegt', vorfilter: 'Gesundheit', gesundheit: { art: 'verdacht', grund: String(x.message).slice(0, 120) },
-          wartend: undefined, begruendung: `Gesundheit (Verdacht: ${String(x.message).slice(0, 120)}) — lokal, nicht an die KI${st.netz.length ? `; Netz: ${st.netz.map((n) => n.grund).join(', ')}` : ''}` });
-        st.kette.abgelegt = zeit;
-        z.vorgefiltert++;
-        haenge(d, 'nichtRelevant', { zeit, kennung: e.kennung, titel: e.titel, von: e.von, grund: 'Gesundheitssperre vor dem Modellaufruf (lokal)', beleg: st.beleg });
-        await sichere(d, s);
-        continue;
-      }
       antwort = { bewertung: null, fehler: String(x?.message ?? x).slice(0, 200), tokensEin: 0, tokensAus: 0, aufrufe: 1 };
     }
     aufrufe += antwort.aufrufe;

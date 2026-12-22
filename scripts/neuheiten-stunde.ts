@@ -50,7 +50,7 @@ import { kurzId } from '../src/modules/mail-register/relevanz.js';
 import { hansDampfPostfach } from '../src/modules/absender/index.js';
 import { hansDampfEingang } from '../src/modules/absender/eingang.js';
 import {
-  anthropicClient, ladeKontext, mieterErsetzer, ohneZugangsdaten, ladeKorrekturen, korrekturZeilen, verarbeite, ladeSpeicher, stundenReportSekretariat, betraegeVon,
+  anthropicClient, ladeKontext, ohneZugangsdaten, ladeKorrekturen, korrekturZeilen, verarbeite, ladeSpeicher, stundenReportSekretariat, betraegeVon,
   vorgangsZeilen, vorgangsTabelle, einzelTabelle, type Element, type LaufErgebnis, type Vorgang, type ElementStand,
   /* Eigener Name: `freigabeZeilen` aus neuheiten/bericht (Regel-Lauf) und aus
      sekretariat/bericht (Vorgänge) waren beide unter demselben Namen
@@ -66,7 +66,6 @@ import { schlussAbgleich } from '../src/modules/sekretariat/schlussregel.js';
 import { anthropicBildLeser, bildAbschrift, bildDateiText } from '../src/modules/sekretariat/belegdaten.js';
 import { VektorSpeicher, vektorDatei } from '../src/modules/sekretariat/kandidatensuche.js';
 import { einbetten } from '../src/modules/hans-dampf/einbettung.js';
-import { gesundheitBefund } from '../src/modules/sekretariat/element.js';
 import { bankOrdnerLauf } from '../src/modules/banking/quellen.js';
 import { paypalAbgleich } from '../src/modules/banking/paypal-abgleich.js';
 import { berichtsDateien } from '../src/modules/sekretariat/eigene-artefakte.js';
@@ -695,11 +694,8 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
   let kontext: Awaited<ReturnType<typeof ladeKontext>>;
   try { kontext = await ladeKontext((s, p) => query(s, p as any[]), regeln, []); }
   catch (e) { await closePool(); throw e; }
-  /* Ortsnamen der Objekte bleiben stehen (Adressen, Behördendomains). */
-  const orte = kontext.objekte.flatMap((o) => o.adresse.split(/[\s,]+/)).filter((w) => /^\p{Lu}\p{Ll}{3,}$/u.test(w));
-  const mieterWeg = mieterErsetzer(kontext.kontakte, orte);
-  /* Letzte Sperre vor Datei, Dropbox und Telegram: Mieternamen und Zugangsdaten. */
-  const ohneMieter = (t: string) => ohneZugangsdaten(mieterWeg(t));
+  /* Letzte Sperre vor Datei, Dropbox und Telegram: nur Zugangsdaten (Mieternamen im Klartext, Owner 22.12.2026). */
+  const ohneMieter = (t: string) => ohneZugangsdaten(t);
   if (sekNurBericht) {
     await closePool();
     const stand0 = ladeSpeicher(SEK_ZUSTAND);
@@ -769,17 +765,15 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
     dok = await dokLauf({ zustand: DOK_ZUSTAND, regeln, dokRegeln, quellen, probe: nachlaufModus, nachlauf: nachlaufModus,
       alleSeitStart: nachlaufModus, jetzt, kopieMerkmale: kopien, kopieInhalte, dropbox: app?.adapter ?? null, log, warn,
       ersteSeite: async (b, d) => {
-        /* Bilddatei: Gesundheitssperre wie bei Bild-PDFs, dann Bildinhalt statt leerem Text. */
+        /* Bilddatei: Bildinhalt statt leerem Text. */
         if (d && BILD_ENDUNGEN.test(endung(d.name))) {
-          if (!bildDatei || gesundheitBefund({ typ: 'dokument', titel: d.name, pfad: d.pfad })) return '';
+          if (!bildDatei) return '';
           const bt = await bildDatei(b).catch(() => '');
           return bt ? `(Bildinhalt)\n${bt}` : '';
         }
         const t = pdfErsteSeite(b, 2);
-        /* Bild-PDF (Scan, „Print To PDF“): Abschrift statt leerem Text (Owner 17.12.2026, SWT-Rechnung in Scans nicht erkannt).
-           Gesundheitssperre (17.12.2026): Datei mit Gesundheitsbefund in Name/Pfad geht nie an das Modell. */
+        /* Bild-PDF (Scan, „Print To PDF“): Abschrift statt leerem Text (Owner 17.12.2026, SWT-Rechnung in Scans nicht erkannt). */
         if (t.replace(/\s+/g, ' ').trim().length >= 40 || !bildText) return t;
-        if (d && gesundheitBefund({ typ: 'dokument', titel: d.name, pfad: d.pfad })) return t;
         const b2 = await bildText(b).catch(() => '');
         return b2 ? `(Bildabschrift)\n${b2}` : t;
       } });
@@ -894,10 +888,8 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
         const { rows } = await query<any>(`SELECT id, daten, daten->>'typ' typ, daten->>'quelle' quelle, daten->>'datum' datum, daten->>'titel' titel,
             daten->>'von' von, daten->>'begruendung' begruendung, daten->>'vorfilter' vorfilter, daten->>'status' status, coalesce(vorgang, daten->>'vorgang') vorgang
           FROM sek_elemente WHERE daten->>'datum' >= $1`, [seit]);
-        /* Gesundheitssperre vor der Auswahl (Metadaten, lokal): solche Ablagen werden nie gezogen, also nie gelesen. */
-        const gesperrt = (d: any) => !!gesundheitBefund({ typ: d?.typ, titel: String(d?.titel ?? ''), von: String(d?.von ?? ''), anhaenge: d?.anhaenge ?? [], pfad: d?.pfad ?? d?.von ?? '' } as any);
         const staende = new Map(rows.map((r: any) => [r.id, r.daten]));
-        const still = rows.filter((r: any) => istStill(r) && !gesperrt(r.daten)).map((r: any) => ({ id: r.id, typ: r.typ ?? 'mail', quelle: r.quelle ?? '', datum: r.datum ?? '',
+        const still = rows.filter((r: any) => istStill(r)).map((r: any) => ({ id: r.id, typ: r.typ ?? 'mail', quelle: r.quelle ?? '', datum: r.datum ?? '',
           titel: r.titel ?? '', von: r.von ?? '', begruendung: r.begruendung ?? '', vorfilter: r.vorfilter }));
         /* Lesen über das vollständige Element (21.12.2026: vorher fehlte die Quelle → 33 von 35 „Quelle undefined“) und mit
            Bilderkennung für Fotos/Bildschirmfotos; Bildleser auch im Nachlauf, sofern ein Schlüssel da ist. */
@@ -908,7 +900,7 @@ async function sekretariatLauf(nachlaufModus: boolean, vb?: VorbriefingSammler):
           lesen: (e) => stichprobeLesen(e, staende.get(e.id), {
             ansicht: (st) => originalAnsicht(st), datei: (st) => originalDatei(st), pdfText: (b) => pdfText(b, 20),
             anhaengeText: (st) => pdfAnhaengeText(st, { maxDateien: 10, seiten: 20, ...(spBildText ? { bildText: spBildText } : {}), ...(spBildDatei ? { bildDatei: spBildDatei } : {}) }),
-            bildDatei: spBildDatei, bildText: spBildText, gesundheit: gesperrt }) });
+            bildDatei: spBildDatei, bildText: spBildText }) });
         speichereStichprobe(SEK_ZUSTAND, sp);
       } catch (e: any) { warn(`neuheiten: Stichprobe stiller Ablagen nicht möglich: ${String(e?.message ?? e).slice(0, 200)}`); }
     }

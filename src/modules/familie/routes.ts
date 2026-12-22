@@ -67,8 +67,6 @@ export function registerFamilieHttpRoutes(api: any) {
         const monatParam = url.searchParams.get('monat') || '';
         const monat = /^\d{4}-\d{2}$/.test(monatParam) ? monatParam : new Date().toISOString().slice(0, 7);
         const uebersicht = await ladeFamilienUebersicht(monat, daten);
-        /* Kundennummern der Familie bleiben im Core (Review 29.11.2026) — das Dashboard braucht sie nicht. */
-        for (const p of uebersicht ?? []) delete (p.person as { kundennummer?: string }).kundennummer;
         json(res, 200, { zustand: 'daten', stand: daten.stand, regel: daten.regel, monat, uebersicht });
       } catch (e: any) {
         console.warn('[familie] Übersicht fehlgeschlagen:', String(e?.message || e).slice(0, 200));

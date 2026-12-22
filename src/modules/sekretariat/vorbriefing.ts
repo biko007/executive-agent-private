@@ -16,7 +16,7 @@ import { anzeigeName } from './kurz.js';
 import { absenderVermerk } from './bericht.js';
 import type { Vorgang } from './lauf.js';
 
-export const VORBRIEFING_DECKEL_USD = 1.5;
+export const VORBRIEFING_DECKEL_USD = 20;   // nur Schutz gegen Endlosschleifen (Owner 22.12.2026; vorher 1,50 $)
 
 /** Zeilen für den Briefing-Abschnitt; nur Vorgänge, die eine Freigabe brauchen. */
 /**

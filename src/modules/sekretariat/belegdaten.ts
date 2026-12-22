@@ -145,8 +145,8 @@ export function anthropicBildLeser(apiKey: string, model = SEK_MODELL): BildLese
 
 /** Ablage der Bildabschriften (je PDF-Inhalt einmal; Schlüssel = SHA-256 der Datei). */
 export const ABSCHRIFT_ABLAGE = path.join(os.homedir(), '.openclaw', 'workspace', 'artifacts', 'personal', 'sekretariat', 'bildabschrift');
-/** Höchstens so viele neue Abschriften je Prozess (Stundenlauf) — Kostendeckel; Rest im nächsten Lauf. */
-export const ABSCHRIFT_DECKEL = 25;
+/** Höchstens so viele neue Abschriften je Prozess (Stundenlauf) — nur Schutz gegen Endlosschleifen (Owner 22.12.2026). */
+export const ABSCHRIFT_DECKEL = 1000;
 
 /**
  * Text eines PDFs ohne Textebene über die Bildabschrift, mit Ablage je Dateiinhalt (Owner 17.12.2026: Bild-PDFs —

@@ -34,10 +34,9 @@ describe('gemeinsamer Stundenreport', () => {
     expect(r).toContain('## Hinweis');
   });
 
-  test('IBAN in einem Betreff wird gekürzt', () => {
+  test('IBAN im Betreff bleibt im Klartext (Owner 22.12.2026)', () => {
     const r = stundenReport({ mails: [{ ...mail, titel: 'Zahlung DE89370400440532013000' }], dokumente: [], jetzt: new Date(), fehler: [] });
-    expect(r).not.toContain('DE89370400440532013000');
-    expect(r).toContain('DE89…3000');
+    expect(r).toContain('DE89370400440532013000');
   });
 
   test('Freigabezeilen chronologisch', () => {

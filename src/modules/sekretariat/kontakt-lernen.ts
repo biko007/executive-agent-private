@@ -12,12 +12,10 @@
  *     zieht ihn zu eingehender Post dieser Adresse heran.
  * Vorrang: Bestehende Kontakte und Owner-Entscheidungen werden nie überschrieben. Ein abweichendes Lernsignal zu einem
  * nicht gelernten Kontakt wird als Widerspruch sichtbar (`kontakt-widersprueche.jsonl`, Report), nichts geändert.
- * Unsichere Einordnungen werden nicht übernommen. Gesundheitssperre: Ein Empfängerblock mit Gesundheitsbezug geht nicht
- * an die KI (`pruefeModellEingabe`), ebenso schützt der Client jeden Aufruf.
+ * Unsichere Einordnungen werden nicht übernommen. Empfänger mit Gesundheitsbezug laufen seit 22.12.2026 wie alle anderen.
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { pruefeModellEingabe, gesundheitImText } from './element.js';
 import { speichereKorrektur, type Korrektur } from './korrektur.js';
 import { ladeRegeln } from '../mail-register/relevanz.js';
 import type { KiClient } from './ki.js';
@@ -98,10 +96,9 @@ export function leseEinordnung(text: string, angefragt: Set<string>): Einordnung
   });
 }
 
-/** Empfänger einordnen: Blöcke mit Gesundheitsbezug bleiben lokal; je Aufruf höchstens `jeAufruf` Adressen. */
+/** Empfänger einordnen; je Aufruf höchstens `jeAufruf` Adressen. */
 export async function einordnen(bloecke: Array<{ adresse: string; block: string }>, ki: KiClient, o: { kontaktNamen?: string[]; jeAufruf?: number } = {}) {
-  const gesundheit: string[] = [];
-  const erlaubt = bloecke.filter((b) => { try { pruefeModellEingabe(b.block); return true; } catch { gesundheit.push(b.adresse); return false; } });
+  const erlaubt = bloecke;
   const ergebnis: Einordnung[] = [];
   let tokensEin = 0, tokensAus = 0, aufrufe = 0;
   const fehler: string[] = [];
@@ -119,7 +116,7 @@ export async function einordnen(bloecke: Array<{ adresse: string; block: string 
       if (/KI-Sperre/.test(String(x?.message))) break;
     }
   }
-  return { ergebnis, gesundheit, fehler, tokensEin, tokensAus, aufrufe };
+  return { ergebnis, fehler, tokensEin, tokensAus, aufrufe };
 }
 
 /**
@@ -212,16 +209,12 @@ export async function kontakteLernen(d: {
   const erstmals = new Map<string, string>();
   for (const [a, l] of gruppen) erstmals.set(a, l[l.length - 1].zeit);
   const bloecke: Array<{ adresse: string; block: string }> = [];
-  const gesundheitLokal: string[] = [];
   for (const a of ziel) {
     const g = gruppen.get(a)!;
     const ein = await d.eingang(a).catch(() => [] as Eingang[]);
-    /* Gesundheitssperre: Betreff/Titel mit Gesundheitsbefund oder Adresse einer Gesundheitsquelle → bleibt lokal. */
-    if ([...g.map((m) => m.betreff), ...ein.map((x) => x.titel)].some((t) => gesundheitImText({ titel: t, von: a }))) { gesundheitLokal.push(a); continue; }
     bloecke.push({ adresse: a, block: empfaengerBlock(a, g, ein) });
   }
-  const k = bloecke.length ? await einordnen(bloecke, d.ki, { kontaktNamen: d.kontaktNamen }) : { ergebnis: [], gesundheit: [] as string[], fehler: [] as string[], tokensEin: 0, tokensAus: 0, aufrufe: 0 };
-  k.gesundheit.unshift(...gesundheitLokal);
+  const k = bloecke.length ? await einordnen(bloecke, d.ki, { kontaktNamen: d.kontaktNamen }) : { ergebnis: [], fehler: [] as string[], tokensEin: 0, tokensAus: 0, aufrufe: 0 };
   const u = uebernehmen(d.relevanz, k.ergebnis, erstmals, zeit, { schreiben: d.schreiben });
   if (d.schreiben !== false) {
     for (const x of [...u.neu, ...u.ergaenzt]) if (!x.kontakt.vermutlich) speichereKorrektur(d.zustand, lernHinweis(x.kontakt, x.adresse, zeit));
@@ -234,7 +227,7 @@ export async function kontakteLernen(d: {
     }
   }
   d.log?.(`[kontakt-lernen] ${frisch.length} gesendete Mail(s), ${bloecke.length} Empfänger eingeordnet: ${u.neu.length} neu, ${u.ergaenzt.length} ergänzt, `
-    + `${u.widerspruch.length} Widerspruch, ${u.unsicher.length} unsicher, ${k.gesundheit.length} Gesundheit (lokal)${k.fehler.length ? `, Fehler: ${k.fehler[0]}` : ''}`);
-  return { mails: frisch.length, empfaenger: gruppen.size, angefragt: bloecke.length, ...u, gesundheit: k.gesundheit, fehler: k.fehler,
+    + `${u.widerspruch.length} Widerspruch, ${u.unsicher.length} unsicher${k.fehler.length ? `, Fehler: ${k.fehler[0]}` : ''}`);
+  return { mails: frisch.length, empfaenger: gruppen.size, angefragt: bloecke.length, ...u, fehler: k.fehler,
     tokensEin: k.tokensEin, tokensAus: k.tokensAus, aufrufe: k.aufrufe };
 }

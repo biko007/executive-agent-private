@@ -4,14 +4,12 @@
  * Modell: der bereits konfigurierte Anbieter Anthropic mit ANTHROPIC_MODEL
  * (seit 09.12.2026 `SEK_MODELL` claude-sonnet-5-5 nach Vergleichstest an 61 Mails, Owner „ja, umstellen“;
  * vorher claude-sonnet-4-6 wie Reise-Anreicherung und Trading). Kein neuer Anbieter.
- * Gesundheitspost erreicht diese Datei nie — der Vorfilter nimmt sie vorher
- * heraus, und `bewerteMitKi` prüft das noch einmal selbst.
+ * Gesundheitspost wird seit 22.12.2026 wie jede andere Post bewertet (Owner: Sperre aufgehoben).
  */
 
 import { ANTHROPIC_MODEL, fetchWithTimeout } from '../../shared/utils/index.js';
 import { SCHEMA_TEXT, pruefeBewertung, type Bewertung } from './schema.js';
-import { gesundheitImText, gmxAdressat, pruefeModellEingabe, type Element } from './element.js';
-import { maskiere, maskiere as maskiereIban } from '../mail-register/relevanz.js';
+import { gmxAdressat, type Element } from './element.js';
 import { abrechnungsSperre, vermerkeSperre, vermerkeErfolg, KiSperreFehler } from '../../shared/ki-sperre.js';
 
 export interface Kontext {
@@ -60,9 +58,6 @@ export const SEK_MODELL = 'claude-opus-5-5';
 /** `maxTokens`: Sonnet/Opus 5.x denken immer mit; 1500 reichte nur für Sonnet 4.6. */
 export function anthropicClient(apiKey: string, model = SEK_MODELL, maxTokens = 8000): KiClient {
   return async (system, nutzer) => {
-    /* Gemeinsame Gesundheitssperre vor JEDEM Modellaufruf (Owner-Freigabe 17.12.2026, Punkt 3) — Bewertung,
-       Kandidaten, Schritt, Aktenprüfung, Abschluss, Nachläufe: alle gehen durch diesen Client. */
-    pruefeModellEingabe(nutzer);
     const res = await fetchWithTimeout('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
@@ -162,19 +157,17 @@ export function nutzerPrompt(e: Element): string {
     e.quelle === 'gmx' ? `Adressat: ${gmxAdressat(e.kopf)} (Postfach der Eltern)` : '',
     `Datum: ${e.datum.slice(0, 16).replace('T', ' ')} UTC`,
     e.typ === 'mail' ? `Absender: ${e.vonName ? `${e.vonName} <${e.von}>` : e.von}` : `Ablageort: ${e.von}`,
-    `${e.typ === 'mail' ? 'Betreff' : 'Dateiname'}: ${ohneZugangsdaten(maskiere(e.titel))}`,
+    `${e.typ === 'mail' ? 'Betreff' : 'Dateiname'}: ${ohneZugangsdaten(e.titel)}`,
     e.anhaenge?.length ? `Anhänge: ${e.anhaenge.join(', ')}` : '',
     '',
-    /* IBAN und Kontonummern verlassen den Server nicht (C5). */
     /* KI-first (17.12.2026, Kosten kein Kriterium): bis KI_TEXT_MAX Zeichen Mailtext plus Inhalt der Anhänge; was darüber
        liegt, gilt als „nicht vollständig gelesen“ und wird nie still abgelegt (lauf.ts). */
-    e.text ? `Text${e.text.length > KI_TEXT_MAX ? ' (gekürzt)' : ''}, mit Inhalt der PDF-Anhänge:\n${ohneZugangsdaten(maskiere(e.text.slice(0, KI_TEXT_MAX)))}` : 'Text: (keiner lesbar)',
+    e.text ? `Text${e.text.length > KI_TEXT_MAX ? ' (gekürzt)' : ''}, mit Inhalt der PDF-Anhänge:\n${ohneZugangsdaten(e.text.slice(0, KI_TEXT_MAX))}` : 'Text: (keiner lesbar)',
   ].filter((z) => z !== '').join('\n');
 }
 
 /** Eine Neuheit bewerten. Ungültiges JSON → ein zweiter Versuch mit Hinweis. */
 export async function bewerteMitKi(e: Element, k: Kontext, client: KiClient, kandidaten: string[] = [], passende: string[] = [], beispiele: string[] = []): Promise<KiAntwort> {
-  if (gesundheitImText(e)) throw new Error('Gesundheitspost darf nicht an das Modell');
   const system = systemBloecke(k);
   /* Erledigte/ruhende Vorgänge mit gleicher Nummer (nummern.ts) — in der Nutzernachricht, der Systemteil bleibt im Cache. */
   const zusatz = kandidaten.length
@@ -233,18 +226,19 @@ export function ohneDropboxAblage(t: string): string {
   return t.replace(DROPBOX_ABLAGE, ABLAGE_ERSATZ);
 }
 
-/** Alles, was das Modell schreibt, geht in Report, Dropbox und Telegram — ohne volle IBAN (C5). */
+/** Alles, was das Modell schreibt, geht in Report, Dropbox und Telegram — ohne Zugangsdaten (Passwort, PIN, TAN, Code).
+    IBAN und Kontonummern im Klartext (Owner 22.12.2026: keine Maskierung). */
 export function maskiereBewertung(b: Bewertung): Bewertung {
-  const maskiere = (t: string) => ohneZugangsdaten(maskiereIban(t));
+  const z = (t: string) => ohneZugangsdaten(t);
   return {
     ...b,
-    begruendung: maskiere(b.begruendung),
-    vorgang: { ...b.vorgang, titel: maskiere(b.vorgang.titel), kurz: b.vorgang.kurz ? maskiere(b.vorgang.kurz) : null },
-    fakten: { ...b.fakten, nummern: b.fakten.nummern.map(maskiere), betraege: b.fakten.betraege.map((x) => ({ ...x, bezeichnung: maskiere(x.bezeichnung) })) },
-    erwartet: b.erwartet ? maskiere(b.erwartet) : null,
-    naechsterSchritt: ohneDropboxAblage(maskiere(b.naechsterSchritt)),
-    kurzfassung: b.kurzfassung ? maskiere(b.kurzfassung) : null,
-    ...(b.bezuege ? { bezuege: b.bezuege.map((x) => ({ ...x, titel: maskiere(x.titel), merkmal: x.merkmal ? maskiere(x.merkmal) : null })) } : {}),
+    begruendung: z(b.begruendung),
+    vorgang: { ...b.vorgang, titel: z(b.vorgang.titel), kurz: b.vorgang.kurz ? z(b.vorgang.kurz) : null },
+    fakten: { ...b.fakten, nummern: b.fakten.nummern.map(z), betraege: b.fakten.betraege.map((x) => ({ ...x, bezeichnung: z(x.bezeichnung) })) },
+    erwartet: b.erwartet ? z(b.erwartet) : null,
+    naechsterSchritt: ohneDropboxAblage(z(b.naechsterSchritt)),
+    kurzfassung: b.kurzfassung ? z(b.kurzfassung) : null,
+    ...(b.bezuege ? { bezuege: b.bezuege.map((x) => ({ ...x, titel: z(x.titel), merkmal: x.merkmal ? z(x.merkmal) : null })) } : {}),
   };
 }
 

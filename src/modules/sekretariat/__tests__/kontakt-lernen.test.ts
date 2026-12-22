@@ -1,6 +1,6 @@
 /**
  * Gesendete Antworten als Lernsignal (Owner-Freigabe 19.12.2026 06:28): KI-Einordnung je Empfänger, Vorrang bestehender
- * Kontakte, Widerspruch sichtbar, Gesundheitssperre, Merker, Hinweis in der Abruf-Lernschleife.
+ * Kontakte, Widerspruch sichtbar, Merker, Hinweis in der Abruf-Lernschleife.
  */
 import { describe, expect, test, beforeEach, afterAll } from 'bun:test';
 import fs from 'node:fs';
@@ -93,12 +93,12 @@ describe('kontakteLernen', () => {
     expect(gesehen.length).toBe(1);
   });
 
-  test('Gesundheitssperre: ein Empfängerblock mit Gesundheitsbezug geht nicht an die KI', async () => {
+  test('Empfänger mit Gesundheitsbezug gehen wie alle an die KI (Sperre aufgehoben 22.12.2026)', async () => {
     const { ki, gesehen } = attrappe({});
-    const r = await kontakteLernen({ zustand, relevanz, ki, eingang: async () => [],
+    await kontakteLernen({ zustand, relevanz, ki, eingang: async () => [],
       mails: [mail(['praxis@arzt.example'], 'Befund und Diagnose Ihrer Blutuntersuchung')] });
-    expect(r.gesundheit).toEqual(['praxis@arzt.example']);
-    expect(gesehen.length).toBe(0);
+    expect(gesehen.length).toBe(1);
+    expect(gesehen[0]).toContain('praxis@arzt.example');
   });
 
   test('Probe schreibt nichts; KI-Fehler setzt keinen Merker (nächster Lauf fragt erneut)', async () => {

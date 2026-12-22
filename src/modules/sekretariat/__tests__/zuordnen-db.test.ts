@@ -165,10 +165,12 @@ describe('Unwichtig und später', () => {
     expect(zu.ladeEntscheidungen(zustand).some((x) => x.element === 'm-0000aa06' && x.entscheidung.art === 'spaeter')).toBe(true);
   });
 
-  test('Gesundheitspost: Entscheidung gilt, aber keine Korrektur (Titel ginge an die KI)', async () => {
+  test('Gesundheitspost lernt wie jede Post (Sperre aufgehoben 22.12.2026)', async () => {
     await zu.elementEntscheiden(zustand, 'm-0000aa08', { art: 'unwichtig', grund: 'nur zur Kenntnis' }, 'dashboard:biko', jetzt);
-    expect(korr.ladeKorrekturen(zustand).some((k) => k.element === 'm-0000aa08')).toBe(false);
-    expect(zu.ladeEntscheidungen(zustand).find((x) => x.element === 'm-0000aa08')).toMatchObject({ gesundheit: true, ki: null });
+    expect(korr.ladeKorrekturen(zustand).some((k) => k.element === 'm-0000aa08')).toBe(true);
+    const ent = zu.ladeEntscheidungen(zustand).find((x) => x.element === 'm-0000aa08') as any;
+    expect(ent).toBeDefined();
+    expect(ent.gesundheit).toBeUndefined();
   });
 });
 

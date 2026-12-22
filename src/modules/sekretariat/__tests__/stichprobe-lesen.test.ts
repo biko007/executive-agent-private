@@ -1,6 +1,6 @@
 /**
  * Stichprobe stiller Ablagen (Owner-Screenshot 21.12.2026, W52 „2 von 410 geprüft · 2 unklar“): Lesen über das vollständige
- * Element, Bilderkennung für Bildschirmfotos, Metadaten statt Fehler bei verschwundenem Original, Gesundheitssperre,
+ * Element, Bilderkennung für Bildschirmfotos, Metadaten statt Fehler bei verschwundenem Original,
  * Owner-Knöpfe als Vermerk in stichprobe.json.
  */
 import { describe, expect, test } from 'bun:test';
@@ -15,7 +15,7 @@ function leser(over: Partial<StichprobeLeser> = {}): StichprobeLeser & { gesehen
   return { gesehen,
     ansicht: async (st) => { gesehen.push(st); return { text: 'Mailtext', anhaenge: [] }; },
     anhaengeText: async () => 'PDF-Anhang', datei: async () => ({ name: 'a.pdf', inhalt: new Uint8Array([1]) }), pdfText: () => 'PDF-Text mit genug Inhalt für die Prüfung hier.',
-    bildDatei: async () => 'Bildschirmfoto einer Banking-App: Überweisung 120 € an Stadtwerke', bildText: null, gesundheit: () => false, ...over };
+    bildDatei: async () => 'Bildschirmfoto einer Banking-App: Überweisung 120 € an Stadtwerke', bildText: null, ...over };
 }
 
 describe('stichprobeLesen', () => {
@@ -43,10 +43,11 @@ describe('stichprobeLesen', () => {
     const l = leser({ ansicht: async () => { throw new Error('Postfach vorübergehend nicht erreichbar'); } });
     await expect(stichprobeLesen(still('m-3'), { kennung: 'm-3', typ: 'mail' }, l)).rejects.toThrow('nicht erreichbar');
   });
-  test('Gesundheitssperre: nichts wird gelesen', async () => {
-    const l = leser({ gesundheit: () => true });
-    await expect(stichprobeLesen(still('d-2', 'dokument'), { kennung: 'd-2', typ: 'dokument' }, l)).rejects.toThrow('Gesundheitssperre');
-    expect(l.gesehen.length).toBe(0);
+  test('Gesundheitspost wird gelesen wie jede Post (Sperre aufgehoben 22.12.2026)', async () => {
+    const l = leser();
+    const t = await stichprobeLesen(still('m-9'), { kennung: 'm-9', typ: 'mail', titel: 'Ihr Arztbrief', von: 'info@praxis-muster.example' }, l);
+    expect(l.gesehen.length).toBe(1);
+    expect(t).toContain('Mailtext');
   });
   test('Prüfung mit Lesefunktion: Bildinhalt geht an die KI, Urteil „unwichtig“ statt „unklar“', async () => {
     let frage = '';

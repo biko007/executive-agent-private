@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   pruefeBewertung, vorfilter, istFamilie, passendeKorrekturen, zweitesNetz, bewerteMitKi, verarbeite, ladeSpeicher, vorgangsZeilen,
-  stundenReportSekretariat, telegramZeilen, mieterErsetzer, ohneZugangsdaten, vorgangsTabelle, wendeAn, speichereKorrektur,
+  stundenReportSekretariat, telegramZeilen, ohneZugangsdaten, vorgangsTabelle, wendeAn, speichereKorrektur,
   ladeKorrekturen, korrekturZeilen, type Element, type KiClient, type Bewertung,
 } from '../index.js';
 import { STANDARD_REGELN } from '../../mail-register/relevanz.js';
@@ -89,14 +89,14 @@ describe('Vorfilter — nur Offensichtliches', () => {
     expect(vorfilter(mail({ von: 'verein@historische-fahrraeder.de', titel: 'Der Vorstand informiert', text: '' }), R, D)).toBeNull();
     expect(vorfilter(mail({ von: 'order@hailo-shop.de', titel: 'Rechnung zur Bestellung 354258', text: '', ordner: 'Angebote' }), R, D)).toBeNull();
   });
-  test('Gesundheitspost raus bei eindeutigem Absender, Betreff oder Anhang', () => {
-    expect(vorfilter(mail({ von: 'info@email-zavamed.com', titel: 'Folgerezept' }), R, D)).toBe('Gesundheit');
-    expect(vorfilter(mail({ von: 'service@lkh.de', titel: 'Ihre Erstattung', text: '' }), R, D)).toBe('Gesundheit');
-    expect(vorfilter(mail({ von: 'info@praxis-dr-muster.de', titel: 'Termin', text: '' }), R, D)).toBe('Gesundheit');
-    expect(vorfilter(mail({ von: 'a@b.de', titel: 'Ihr Arztbrief', text: '' }), R, D)).toBe('Gesundheit');
-    expect(vorfilter(mail({ von: 'a@b.de', titel: 'Unterlagen', text: '', anhaenge: ['Laborbefund_2026.pdf'] }), R, D)).toBe('Gesundheit');
+  test('Gesundheitspost läuft wie jede Post (Owner 22.12.2026: Sperre aufgehoben)', () => {
+    expect(vorfilter(mail({ von: 'info@email-zavamed.com', titel: 'Folgerezept' }), R, D)).toBeNull();
+    expect(vorfilter(mail({ von: 'service@lkh.de', titel: 'Ihre Erstattung', text: '' }), R, D)).toBeNull();
+    expect(vorfilter(mail({ von: 'info@praxis-dr-muster.de', titel: 'Termin', text: '' }), R, D)).toBeNull();
+    expect(vorfilter(mail({ von: 'a@b.de', titel: 'Ihr Arztbrief', text: '' }), R, D)).toBeNull();
+    expect(vorfilter(mail({ von: 'a@b.de', titel: 'Unterlagen', text: '', anhaenge: ['Laborbefund_2026.pdf'] }), R, D)).toBeNull();
     expect(vorfilter({ typ: 'dokument', kennung: 'd-1', quelle: 'sharepoint', datum: '2026-10-27T00:00:00Z', titel: 'Krankenkasse Bescheid.pdf',
-      von: '/Scans', pfad: '/Scans/Krankenkasse Bescheid.pdf', text: '' }, R, D)).toBe('Gesundheit');
+      von: '/Scans', pfad: '/Scans/Krankenkasse Bescheid.pdf', text: '' }, R, D)).toBeNull();
   });
   test('„Befund" im Text einer Objektmail filtert nicht (Chat-Review 27.10.: Zähler-Mails Bauser)', () => {
     const e = mail({ von: 'matthias.bauser@bikolino.com', titel: 'AW: Zählerfragen MG24 und N24 – bitte prüfen',
@@ -133,11 +133,14 @@ describe('Zweites Netz — deterministisch', () => {
 });
 
 describe('KI-Aufruf', () => {
-  test('Gesundheitspost erreicht das Modell nie', async () => {
-    const ki = fakeKi([bew()]);
-    await expect(bewerteMitKi(mail({ titel: 'Ihr Rezept liegt in der Apotheke' }), { ...kontext, vorgaenge: [] }, ki)).rejects.toThrow('Gesundheit');
-    await expect(bewerteMitKi(mail({ von: 'praxis@arztpraxis-muster.de', titel: 'Termin' }), { ...kontext, vorgaenge: [] }, ki)).rejects.toThrow('Gesundheit');
-    expect(ki.aufrufe).toHaveLength(0);
+  test('Gesundheitspost geht wie jede Post an das Modell (Owner 22.12.2026)', async () => {
+    const ki = fakeKi([bew(), bew()]);
+    const a = await bewerteMitKi(mail({ titel: 'Ihr Rezept liegt in der Apotheke' }), { ...kontext, vorgaenge: [] }, ki);
+    const b = await bewerteMitKi(mail({ von: 'praxis@arztpraxis-muster.de', titel: 'Termin' }), { ...kontext, vorgaenge: [] }, ki);
+    expect(a.bewertung).not.toBeNull();
+    expect(b.bewertung).not.toBeNull();
+    expect(ki.aufrufe).toHaveLength(2);
+    expect(ki.aufrufe[0]).toContain('Ihr Rezept liegt in der Apotheke');
   });
   test('ungültiges JSON → ein zweiter Versuch, dann Fehler', async () => {
     const ki = fakeKi(['kein json', '{"relevant": "vielleicht"}']);
@@ -254,12 +257,13 @@ describe('Verarbeiten: Vorgänge, Netz, Ablage, Deckel, Statuskette', () => {
     expect(abl[0].beleg).toContain('m-00000001');
   });
 
-  test('Gesundheitspost: vorgefiltert, Modell nie gefragt', async () => {
+  test('Gesundheitspost: nicht vorgefiltert, KI bewertet', async () => {
     const z = tmp();
     const ki = fakeKi([bew()]);
     const e = await verarbeite([mail({ von: 'info@email-zavamed.com', titel: 'Folgerezept' })], deps(z, ki));
-    expect(e.zaehler.vorgefiltert).toBe(1);
-    expect(ki.aufrufe).toHaveLength(0);
+    expect(e.zaehler.vorgefiltert).toBe(0);
+    expect(e.zaehler.bewertet).toBe(1);
+    expect(ki.aufrufe).toHaveLength(1);
   });
 
   test('Deckel: über dem Limit wird gewartet, später nachgeholt', async () => {
@@ -375,12 +379,12 @@ describe('Verarbeiten: Vorgänge, Netz, Ablage, Deckel, Statuskette', () => {
     expect(r2.zaehler.wartet).toBe(1);
   });
 
-  test('IBAN verlässt den Server nicht und steht nicht in der Bewertung', async () => {
+  test('IBAN geht im Klartext an die KI und in die Bewertung (Owner 22.12.2026)', async () => {
     const z = tmp();
     const ki = fakeKi([bew({ begruendung: 'Zahlung an DE89 3704 0044 0532 0130 00' })]);
     await verarbeite([mail({ text: 'Bitte überweisen Sie auf DE89370400440532013000 bis 30.11.2026.' })], deps(z, ki));
-    expect(ki.aufrufe[0]).not.toContain('DE89370400440532013000');
-    expect(JSON.stringify(ladeSpeicher(z).elemente['m-00000001'].bewertung)).not.toMatch(/0532\s?0130/);
+    expect(ki.aufrufe[0]).toContain('DE89370400440532013000');
+    expect(JSON.stringify(ladeSpeicher(z).elemente['m-00000001'].bewertung)).toMatch(/0532\s?0130/);
   });
 
   test('Probe schreibt nichts', async () => {
@@ -409,19 +413,6 @@ describe('Bericht je Vorgang', () => {
     expect(r).not.toContain('Info Firma');
     const t = telegramZeilen({ ergebnis: e, elemente: s.elemente });
     expect(t.titel).toBe('Neu: 1 Vorgang/Vorgänge');
-  });
-});
-
-describe('Mieternamen', () => {
-  test('voller Name und Nachname; Owner, Behörde, Orte und Lieferanten bleiben', () => {
-    const weg = mieterErsetzer(['Erika Musterfrau — Mieter N24 W3', 'Koch Brennstoffe — Dienstleister/Lieferant (MG24)',
-      'Beispiel GmbH — Mieter MG24 G1', 'Jürgen Bickel — Mieter L19 W3', 'Anna Bickel — Mieter N24 W5', 'Stadt Tuttlingen — Mieter MG22 G3',
-      'Paul Koch — Mieter S28 W1'], ['Tuttlingen']);
-    expect(weg('Erika Musterfrau fragt; Musterfrau zahlt; Beispiel GmbH zahlt; WHG W3 Musterfrau')).toBe('Mieter N24 W3 fragt; Mieter N24 W3 zahlt; Mieter MG24 G1 zahlt; WHG W3 Mieter N24 W3');
-    expect(weg('Musterfrauenverein')).toBe('Musterfrauenverein');
-    expect(weg('Storz&Bickel GmbH, Herr Jürgen Bickel, Anna Bickel')).toBe('Storz&Bickel GmbH, Herr Jürgen Bickel, Mieter N24 W5');
-    expect(weg('Nachweis der Stadt Tuttlingen, 78532 Tuttlingen')).toBe('Nachweis der Stadt Tuttlingen, 78532 Tuttlingen');
-    expect(weg('Rechnung Koch Brennstoffe; Paul Koch zahlt')).toBe('Rechnung Koch Brennstoffe; Mieter S28 W1 zahlt');
   });
 });
 
@@ -518,7 +509,7 @@ describe('4a: Kostendeckel je Lauf und Zuordnungsfragen', () => {
     const z = tmp();
     const e = await verarbeite([mail({ kennung: 'm-9' })], deps(z, fakeKi([bew()])));
     expect(e.kostendeckel).toBeUndefined();
-    expect(VORBRIEFING_DECKEL_USD).toBe(1.5);
+    expect(VORBRIEFING_DECKEL_USD).toBe(20);
   });
   test('Fragen nur für offene Vorgänge mit Freigabebedarf, mit Freigabewort', () => {
     const v = (teil: any) => ({ kennung: 'v-1', kurz: 'MG24-EWaermeG-Stadt', titel: 't', objekt: 'MG24', status: 'offen', erstellt: '', aktualisiert: '',

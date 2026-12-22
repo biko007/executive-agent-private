@@ -21,7 +21,7 @@ import { ImapFlow } from 'imapflow';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import {
   kategorisiere, ausschluss, anhangsnamen, swtRechnungenAusText, zaehlernummer,
-  nummerGekuerzt, type KopfDaten, type Register, type SwtRechnung,
+  type KopfDaten, type Register, type SwtRechnung,
 } from '../src/modules/mail/index.js';
 
 const REGISTER: Register[] = [
@@ -182,7 +182,7 @@ async function main() {
   const banken = sortiert.filter((k) => kategorisiere(k).includes('banken'));
   writeFileSync(`${ziel}/yahoo-register-banken-gekuerzt.csv`,
     'datum;absender_adresse;betreff_gekuerzt;ordner\n'
-    + banken.map((k) => [k.datum.slice(0, 10), csv(k.adresse), csv(nummerGekuerzt(k.betreff)), csv(k.ordner)].join(';')).join('\n') + '\n');
+    + banken.map((k) => [k.datum.slice(0, 10), csv(k.adresse), csv(k.betreff), csv(k.ordner)].join(';')).join('\n') + '\n');
 
   const swtSortiert = rechnungen.sort((a, b) => a.rechnungsnummer.localeCompare(b.rechnungsnummer));
   writeFileSync(`${ziel}/yahoo-swt-index.csv`,
@@ -199,15 +199,14 @@ async function main() {
   writeFileSync(`${ziel}/yahoo-absender.csv`, 'absender;mails\n'
     + [...absender.entries()].sort((a, b) => b[1] - a[1]).map(([a, n]) => `${a};${n}`).join('\n') + '\n');
 
-  const aus = { gesundheit: 0, newsletter: 0, ohne: 0 };
+  const aus = { newsletter: 0, ohne: 0 };
   for (const k of sortiert) {
     const a = ausschluss(k);
-    if (a === 'gesundheit') aus.gesundheit++;
-    else if (a === 'newsletter') aus.newsletter++;
+    if (a === 'newsletter') aus.newsletter++;
     else if (kategorisiere(k).length === 0) aus.ohne++;
   }
   writeFileSync(`${ziel}/yahoo-ausgeschlossen.json`, JSON.stringify(aus, null, 1) + '\n');
-  console.error(`\nnicht ausgewertet: ${aus.gesundheit} Gesundheit, ${aus.newsletter} Rundschreiben, `
+  console.error(`\nnicht ausgewertet: ${aus.newsletter} Rundschreiben, `
     + `${aus.ohne} ohne Vertrags- oder Kostenbezug`);
 }
 

@@ -1203,26 +1203,12 @@ export default function (api: any) {
         const allFacts: Array<{ id: number; fact: string; category: string | null; sensitivity: string }> =
           cache.facts ?? [];
 
-        // Filter: normal always; sensitive only on keyword match
-        const promptLower = prompt.toLowerCase();
-        const filtered = allFacts.filter(f => {
-          if (f.sensitivity === 'never_inject') return false;
-          if (f.sensitivity === 'sensitive') {
-            // Simple keyword check: category name must appear in prompt
-            if (f.category && promptLower.includes(f.category)) return true;
-            // Also check for health-related keywords
-            if (f.category === 'health' && (
-              promptLower.includes('gesundheit') || promptLower.includes('health') ||
-              promptLower.includes('arzt') || promptLower.includes('krank')
-            )) return true;
-            return false;
-          }
-          return true; // normal sensitivity
-        });
+        // Alle Fakten außer Geheimnissen (never_inject) — auch Gesundheit/Beziehung (Owner 22.12.2026: keine Sonderbehandlung).
+        const filtered = allFacts.filter(f => f.sensitivity !== 'never_inject');
 
-        // Caps: max 50 facts AND max 4 KB
-        const MAX_FACTS = 50;
-        const MAX_BYTES = 4096;
+        // Grenze nur gegen ausufernden Kontext (großzügig, Owner 22.12.2026)
+        const MAX_FACTS = 500;
+        const MAX_BYTES = 64 * 1024;
         const injected: Array<{ id: number; fact: string }> = [];
         let totalBytes = 0;
         for (const f of filtered) {

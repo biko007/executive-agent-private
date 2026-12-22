@@ -7,8 +7,7 @@
  * Original (Mailtext und PDF-Anhänge) und fragt die KI unabhängig von der ersten Bewertung: Ist etwas für den Owner zu
  * tun oder zu wissen? Ergebnis im Dashboard („Stichprobe stille Ablagen“): Zahl geprüft, Verdachtsfälle mit Grund.
  *
- * Grenzen: Gesundheitspost wird nie gezogen (lokal, gemeinsame Sperre im KI-Client); eigene Ablagen und Artefakte auch
- * nicht. Eine KI-Zweitprüfung ist ein Warnindikator, kein Beweis (Gutachten §8) — Verdachtsfälle prüft der Owner.
+ * Grenzen: Eigene Ablagen und Artefakte werden nicht gezogen (Gesundheitspost seit 22.12.2026 wie jede Post). Eine KI-Zweitprüfung ist ein Warnindikator, kein Beweis (Gutachten §8) — Verdachtsfälle prüft der Owner.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -38,8 +37,8 @@ export function isoWoche(d: Date): string {
 /** Ist das Element eine stille Ablage im Sinne der Stichprobe? (rein) */
 export function istStill(e: { status?: string | null; vorgang?: string | null; vorfilter?: string | null; begruendung?: string | null }): boolean {
   if (e.status !== 'abgelegt' || e.vorgang) return false;
-  if (e.vorfilter && /^(Gesundheit|eigene Ablage|eigenes Artefakt)$/.test(e.vorfilter)) return false;
-  if (/^Eigene Ablage|^Eigenes Artefakt|^Gesundheit/i.test(String(e.begruendung ?? ''))) return false;
+  if (e.vorfilter && /^(eigene Ablage|eigenes Artefakt)$/.test(e.vorfilter)) return false;
+  if (/^Eigene Ablage|^Eigenes Artefakt/i.test(String(e.begruendung ?? ''))) return false;
   return true;
 }
 
@@ -112,8 +111,6 @@ export interface StichprobeLeser {
   bildDatei: ((bild: Buffer) => Promise<string>) | null;
   /** Abschrift für PDFs ohne Textebene. */
   bildText: ((pdf: Buffer) => Promise<string>) | null;
-  /** Gesundheitssperre vor jedem Lesen (lokal, nie an die KI). */
-  gesundheit: (st: any) => boolean;
 }
 
 const BILD = /\.(png|jpe?g|gif|webp|heic)$/i;
@@ -124,10 +121,10 @@ const NICHT_MEHR_DA = /nicht \(mehr\) gefunden|nicht mehr|not found|404/i;
 /**
  * Original einer stillen Ablage lesen (21.12.2026, Owner-Screenshot W52 „2 von 410 geprüft“): Mail mit Anhängen über das
  * vollständige Element (vorher fehlte die Quelle → „Quelle undefined ohne Mailzugriff“), Bilder über die Bilderkennung
- * (vorher „Datei ohne lesbaren Text“ → unklar). Gesundheit wird nie gelesen.
+ * (vorher „Datei ohne lesbaren Text“ → unklar).
  */
 export async function stichprobeLesen(e: StillElement, st: any, l: StichprobeLeser): Promise<string> {
-  if (!st || l.gesundheit(st)) throw new Error('Gesundheitssperre');
+  if (!st) throw new Error('Element fehlt');
   const metadaten = `(Original nicht mehr verfügbar — Bewertung nach Betreff, Absender und bisheriger Ablage: ${e.begruendung.slice(0, 300)})`;
   try {
     if ((st.typ ?? e.typ) === 'mail') {

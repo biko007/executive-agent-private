@@ -19,7 +19,7 @@
  * Lernschleife: Jede Entscheidung steht in `entscheidungen.jsonl` (Element, KI-Vorschlag, Owner-Entscheidung, Grund).
  * Zuordnung, Neuanlage und „unwichtig“ werden zusätzlich Owner-Korrekturen (`korrekturen.jsonl`): `passendeKorrekturen`
  * zieht sie bei ähnlicher Post in die Bewertung, und das Regressionsskript macht Fehlerbilder (KI lag daneben) zu Prüffällen.
- * „Später“ sagt nichts über die Bewertung und lernt deshalb nicht. Gesundheitspost lernt nie (Titel ginge an die KI, C5).
+ * „Später“ sagt nichts über die Bewertung und lernt deshalb nicht.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -114,7 +114,6 @@ export function pruefeEingabe(roh: any, heute: string): Entscheidung {
 }
 
 const istFamilie = (e: Pick<ElementStand, 'quelle'>) => e.quelle === 'gmx';
-const istGesundheit = (e: Partial<ElementStand>) => e.vorfilter === 'Gesundheit' || !!e.gesundheit;
 
 /** Text der Post für die Suche: was das Element ohne Postfachzugriff hergibt. */
 function suchText(e: ElementStand): string {
@@ -125,7 +124,7 @@ function suchText(e: ElementStand): string {
 /** Vorschlag der KI aus der gespeicherten Bewertung (kein neuer Modellaufruf) — für den Dialog „Neuer Vorgang“. */
 export function neuVorschlag(e: ElementStand): { titel: string; objekt: string | null; naechsterSchritt: string; vorschlag: Vorschlag; ausKi: boolean } {
   const b = e.bewertung;
-  if (b && !istGesundheit(e)) {
+  if (b) {
     return { titel: b.vorgang?.titel || e.titel.slice(0, 120), objekt: istFamilie(e) ? null : b.objekt ?? null,
       naechsterSchritt: b.naechsterSchritt || 'Post sichten und nächsten Schritt festlegen.', vorschlag: b.vorschlag ?? 'f', ausKi: true };
   }
@@ -167,18 +166,16 @@ export async function zuordnungsVorschlag(kennung: string, o: { zustand: string;
   const vorgaenge = vr.rows.map((r) => r.daten);
   const elemente: Record<string, ElementStand> = {};
   for (const r of er.rows) elemente[r.daten.kennung] = r.daten;
-  /* Gesundheitspost: nur Titel und Absender (lokal), nie Inhalt; der Vektordienst ist lokal (Ollama). Sonst wie im Stundenlauf
-     der Originaltext (Mail bzw. Datei) — ohne ihn findet die Suche nur über den Betreff (Probe 17.12.2026: nur „Text ähnlich 0.30“). */
-  let text = istGesundheit(e) ? '' : suchText(e);
-  if (!istGesundheit(e)) {
-    const original = await Promise.race([originalAnsicht(e as any).catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), o.zeitMs ?? 5000))]);
-    if (original?.text) text = `${String(original.text).slice(0, 2000)}\n${text}`;
-  }
+  /* Wie im Stundenlauf der Originaltext (Mail bzw. Datei) — ohne ihn findet die Suche nur über den Betreff (Probe
+     17.12.2026: nur „Text ähnlich 0.30“). Gesundheitspost ohne Sonderweg (22.12.2026). */
+  let text = suchText(e);
+  const original = await Promise.race([originalAnsicht(e as any).catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), o.zeitMs ?? 5000))]);
+  if (original?.text) text = `${String(original.text).slice(0, 2000)}\n${text}`;
   const kandidaten = await sucheKandidaten({ typ: e.typ, quelle: e.quelle, familie, titel: e.titel, von: e.von,
     text, nummern: e.bewertung?.fakten?.nummern },
     vorgaenge as any, elemente as any, { vektor: o.vektor ?? null, speicher: new VektorSpeicher(vektorDatei(o.zustand)), max: 3 }).catch(() => []);
   const nach = new Map(vorgaenge.map((v) => [v.kennung, v]));
-  const ki = e.bewertung && !istGesundheit(e) ? {
+  const ki = e.bewertung ? {
     relevant: e.bewertung.relevant, begruendung: e.bewertung.begruendung, bestehend: e.bewertung.vorgang?.bestehend ?? null,
   } : null;
   return {
@@ -247,10 +244,10 @@ export function ladeEntscheidungen(zustand: string): any[] {
 
 /**
  * Korrektur für die Lernschleife (rein, getestet). `art`: `fehler`, wenn die KI etwas anderes vorgeschlagen hatte
- * (Fehlerbild → Prüffall im Gate), sonst `bestaetigt`. Null bei „später“ und bei Gesundheitspost.
+ * (Fehlerbild → Prüffall im Gate), sonst `bestaetigt`. Null bei „später“.
  */
 export function korrekturAus(e: ElementStand, ent: Entscheidung, ziel: { kennung: string; titel: string; objekt?: string | null } | null, zeit: string): Korrektur | null {
-  if (ent.art === 'spaeter' || istGesundheit(e)) return null;
+  if (ent.art === 'spaeter') return null;
   const b = e.bewertung;
   const post = `Post „${e.titel.slice(0, 100)}“ von ${e.von || 'unbekannt'}`;
   let fehler: boolean;
@@ -375,8 +372,7 @@ export async function elementEntscheiden(zustand: string, kennung: string, roh: 
     fs.mkdirSync(zustand, { recursive: true });
     const b = e.bewertung;
     fs.appendFileSync(entscheidungenDatei(zustand), JSON.stringify({ zeit, element: kennung, von: actor, entscheidung: ent,
-      vorgang: ziel?.kennung ?? null, ki: b && !istGesundheit(e) ? { relevant: b.relevant, bestehend: b.vorgang?.bestehend ?? null, titel: b.vorgang?.titel ?? null, objekt: b.objekt ?? null } : null,
-      gesundheit: istGesundheit(e) }) + '\n');
+      vorgang: ziel?.kennung ?? null, ki: b ? { relevant: b.relevant, bestehend: b.vorgang?.bestehend ?? null, titel: b.vorgang?.titel ?? null, objekt: b.objekt ?? null } : null }) + '\n');
     const k = korrekturAus(e, ent, ziel ? { kennung: ziel.kennung, titel: ziel.titel, objekt: ziel.objekt ?? null } : null, zeit);
     if (k) speichereKorrektur(zustand, k);
   } catch (err: any) { console.error(`[sekretariat] Lernschleife ${kennung}: ${String(err?.message ?? err).slice(0, 120)}`); }
@@ -471,7 +467,7 @@ export function persoenlicheKontakteMerken(pfad: string, adressen: string[], nam
 /**
  * Owner-Knöpfe an der Stichprobe stiller Ablagen (Owner-Screenshot 21.12.2026): „Richtig abgelegt“ bestätigt die stille Ablage,
  * „Doch wichtig“ holt den Eintrag zurück in „Nicht zugeordnet“ (Status netz). Beides geht als Korrektur in die Lernschleife
- * (Gesundheit nie). Rücknahme: „Doch wichtig“ → in der Liste „Unwichtig“ wählen.
+ * Rücknahme: „Doch wichtig“ → in der Liste „Unwichtig“ wählen.
  */
 export async function stichprobeEntscheiden(zustand: string, kennung: string, roh: any, actor: string, jetzt = new Date()) {
   const urteil = roh?.urteil === 'richtig' || roh?.urteil === 'wichtig' ? roh.urteil as 'richtig' | 'wichtig' : null;
@@ -502,7 +498,7 @@ export async function stichprobeEntscheiden(zustand: string, kennung: string, ro
   } finally { c.release(); }
   await auditLog({ actor, module: 'sekretariat', action: `stichprobe.${urteil}`, entityType: 'element', entityId: kennung,
     before: { status: zurueck ? 'abgelegt' : e?.status ?? null }, after: { status: e?.status ?? null }, source: 'dashboard' });
-  if (!istGesundheit(e)) {
+  {
     try {
       speichereKorrektur(zustand, { zeit, quelle: 'dashboard stichprobe', art: urteil === 'wichtig' ? 'fehler' : 'bestaetigt', bezug: [kennung], element: kennung,
         befund: `Post „${String(e.titel ?? '').slice(0, 100)}“ von ${e.von || 'unbekannt'} ${urteil === 'wichtig' ? 'wurde zu Unrecht still abgelegt (Owner: doch wichtig)' : 'ist zu Recht still abgelegt (Owner bestätigt)'}.`,

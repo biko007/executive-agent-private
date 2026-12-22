@@ -9,7 +9,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { maskiere, type VorschlagCode } from '../mail-register/relevanz.js';
+import { type VorschlagCode } from '../mail-register/relevanz.js';
 
 /** Eine Zeile der Meldung — Mail oder Dokument. */
 export interface NeuheitZeile {
@@ -40,7 +40,7 @@ export const UTF8_BOM = Buffer.from([0xef, 0xbb, 0xbf]);
 export const dropboxText = (inhalt: string): Buffer =>
   Buffer.concat([UTF8_BOM, Buffer.from(inhalt.replace(/^\uFEFF/, ''), 'utf-8')]);
 
-export const zelle = (s: string) => maskiere(String(s ?? '')).replace(/\|/g, '/').replace(/\s+/g, ' ').trim();
+export const zelle = (s: string) => String(s ?? '').replace(/\|/g, '/').replace(/\s+/g, ' ').trim();
 export const datumKurz = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}. ${iso.slice(11, 16)}`;
 
 const sortiert = (z: NeuheitZeile[]) => [...z].sort((a, b) => a.datum.localeCompare(b.datum));

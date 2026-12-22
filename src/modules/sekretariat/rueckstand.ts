@@ -2,7 +2,7 @@
  * sekretariat/rueckstand — Rückstand „🔎 zu prüfen“ von der KI abarbeiten (Owner-Freigabe 19.12.2026 06:54:
  * „Freigegeben, bauen – Rückstand „zu prüfen“ von der KI abarbeiten, mir nur echt offene Fälle zeigen“).
  *
- * Je Eintrag (Original vollständig gelesen, Gesundheit nie an die KI) sieht die KI die Akte (Kandidaten-Vorgänge auch
+ * Je Eintrag (Original vollständig gelesen; Gesundheitspost seit 22.12.2026 wie jede Post) sieht die KI die Akte (Kandidaten-Vorgänge auch
  * erledigt/ruhend), passende Bankumsätze, gesendete Mails an den Absender, den Kontakt und passende Owner-Korrekturen
  * und ordnet ein:
  *   erledigt — überholt/erledigt mit Fundstelle (Vorgang weiter, Zahlung belegt, Antwort gesendet, Termin vorbei)
@@ -51,7 +51,7 @@ export const SYSTEM = [
   '- "offen": HEUTE (Datum unten) ist noch etwas zu tun: eine Frist läuft, eine Zahlung/Rechnung ist offen und nicht in den Umsätzen, eine Antwort oder Entscheidung steht aus. Gib dringlichkeit (1 = heute fällig/überfällig, 2 = innerhalb von 7 Tagen, 3 = später), wasTun (EIN Satz, konkret) und, wo eindeutig, "vorgang" (bestehender Vorgang aus den Kandidaten) oder "neuerVorgang" {titel "<Objekt> <Thema>", objekt}.',
   '- "unklar": Du kannst es nicht sicher einordnen (Inhalt nicht lesbar, Bezug unklar, widersprüchlich). Grund in begruendung.',
   'Grundsätze: Rechnungen, Mahnungen, Bescheide, Verträge, Fristen, Bank- und Behördenpost sind nie "still" — sie sind "erledigt" (nur mit Beleg) oder "offen"/"unklar". Im Zweifel "offen" oder "unklar", nie "still". Ein Termin in der Vergangenheit macht eine Einladung/Bestätigung zu "erledigt" (fundart "termin"). Eine Rechnung ist nur erledigt, wenn die Zahlung (Betrag) in den Umsätzen steht oder ein Vorgang sie als gebucht/bezahlt führt. Erfinde keine Belege: Nenne nur, was in den Abschnitten unten steht.',
-  'Gesundheit, Passwörter und Zugangsdaten gibst du nie wieder.',
+  'Passwörter und Zugangsdaten gibst du nie wieder.',
   'Antworte NUR mit JSON ohne Erklärtext: {"kategorie":"erledigt|still|offen|unklar","unterart":"werbung|newsletter|benachrichtigung|persoenlich|ueberholt|erledigt|frist|zahlung|antwort|entscheidung|sonstiges","begruendung":"ein bis zwei Sätze","fundart":"vorgang|zahlung|gesendet|termin|inhalt|keine","fundstelle":"kurz, z. B. v-1234abcd Stand … / 25.11.2026 −78,90 € Vodafone / gesendet 03.12.2026 „Re: …“","vorgang":"v-…|null","neuerVorgang":{"titel":"…","objekt":"MG24|null"}|null,"dringlichkeit":1|2|3|null,"wasTun":"…|null","frist":"JJJJ-MM-TT|null"}',
 ].join('\n');
 

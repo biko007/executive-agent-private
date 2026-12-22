@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ausModelltest, faelleAusKorrekturen, faelleAusOwnerEntscheidungen, pruefeAntwort, gate, kiStand, type Fall, type Lauf } from '../regression.js';
+import { ausModelltest, faelleAusKorrekturen, faelleAusOwnerEntscheidungen, nurOwnerFaelle, ORIGINAL_WEG, pruefeAntwort, gate, kiStand, type Fall, type Lauf } from '../regression.js';
 
 const s = {
   vorgaenge: [{ kennung: 'v-1', objekt: 'MG24', elemente: ['m-1', 'm-2', 'm-3'] }, { kennung: 'v-2', objekt: null, elemente: ['m-9'] }],
@@ -112,5 +112,34 @@ describe('Owner-Knöpfe „Nicht zugeordnet“ (17.12.2026): Fehlerbilder werden
     expect(faelleAusOwnerEntscheidungen(korr, s as any, new Set(['m-1'])).map((x) => x.kennung)).toEqual(['m-9']);
     const spaeter = [...korr, { art: 'bestaetigt', zeit: 'z5', befund: 'doch bestätigt', element: 'm-1', entscheidung: 'vorgang', sollVorgang: 'v-1', sollObjekt: 'MG24' }];
     expect(faelleAusOwnerEntscheidungen(spaeter, s as any, new Set()).map((x) => x.kennung)).toEqual(['m-9']);
+  });
+});
+
+describe('Nur Owner-Entscheidungen als Soll (22.12.2026)', () => {
+  const fall = (kennung: string, herkunft: any): Fall => ({ kennung, titel: 't', herkunft, zeit: 'z', soll: { vorgang: 'v-1', objekt: 'privat', ersteMail: false, relevant: true } });
+  test('Knopf-Fall mit cc-Entscheidung fällt heraus, Owner und andere Herkünfte bleiben', () => {
+    const f = [fall('m-1', 'dashboard'), fall('m-2', 'dashboard'), fall('m-3', 'pflicht'), fall('m-4', 'dashboard')];
+    const el = { 'm-1': { ownerEntscheidung: { von: 'cc-rueckstand' } }, 'm-2': { ownerEntscheidung: { von: 'dashboard:biko' } },
+      'm-3': { ownerEntscheidung: { von: 'cc' } }, 'm-4': {} };
+    expect(nurOwnerFaelle(f, el).map((x) => x.kennung)).toEqual(['m-2', 'm-3', 'm-4']);
+  });
+  test('nur „Mail nicht mehr gefunden“ lässt einen Pflichtfall entfallen', () => {
+    expect(ORIGINAL_WEG.test('Original: Mail im Postfach nicht (mehr) gefunden')).toBe(true);
+    expect(ORIGINAL_WEG.test('KI: Zeitüberschreitung')).toBe(false);
+    expect(ORIGINAL_WEG.test('Original: IMAP-Fehler')).toBe(false);
+  });
+});
+
+describe('Ergebnisspeicher je Fall (Prüfkosten, 22.12.2026)', () => {
+  test('gleicher Stand, Modell und Inhalt → wiederverwendet; anderer Stand oder Titel → neu', async () => {
+    const { ladeErgebnisse, merkeErgebnis, gespeichert, fallInhalt } = await import('../regression.js');
+    const fs = await import('node:fs'); const os = await import('node:os'); const path = await import('node:path');
+    const ablage = fs.mkdtempSync(path.join(os.tmpdir(), 'erg-'));
+    const f = { kennung: 'm-1', titel: 'Rechnung 1' };
+    merkeErgebnis({ stand: 's1', modell: 'm', kennung: 'm-1', inhalt: fallInhalt(f), objekt: 'N24', bestehend: 'v-1', relevant: true, zeit: 'z' }, ablage);
+    expect(gespeichert(ladeErgebnisse('s1', 'm', ablage), f)?.objekt).toBe('N24');
+    expect(gespeichert(ladeErgebnisse('s2', 'm', ablage), f)).toBeUndefined();
+    expect(gespeichert(ladeErgebnisse('s1', 'anderes', ablage), f)).toBeUndefined();
+    expect(gespeichert(ladeErgebnisse('s1', 'm', ablage), { kennung: 'm-1', titel: 'Rechnung 2' })).toBeUndefined();
   });
 });

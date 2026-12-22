@@ -8,15 +8,13 @@
  * Warum KI: Zahlungen stehen nur als Freitext im nächsten Schritt („Rechnung 26115817 bis 08.12.2026 an H. Maurer
  * überweisen: 274,81 €“); eine Wortsuche traf 17 Vorgänge, viele davon falsch („Zahlung 19.11. via PayPal“ = bezahlt).
  * Die KI liest einmal je Stand des Schritts (`hash`); gerechnet wird nie von der KI: ein Betrag zählt nur, wenn er
- * wörtlich im Schritt oder in den Belegbeträgen steht. Gesundheit geht nie an das Modell.
+ * wörtlich im Schritt oder in den Belegbeträgen steht.
  */
 import crypto from 'node:crypto';
 import { query } from '../../shared/db/index.js';
 import { aendereVorgang, schreibeAbbild } from './speicher.js';
 import { jsonAus } from './belegautomatik.js';
 import { kostenUsd, ohneZugangsdaten, type KiClient } from './ki.js';
-import { gesundheitImText } from './element.js';
-import { maskiere } from '../mail-register/relevanz.js';
 import { KARTEN_LASTSCHRIFT } from './bewegungen.js';
 import type { Vorgang } from './lauf.js';
 
@@ -54,13 +52,6 @@ Felder: betrag (Zahl in Euro, nur wenn er im Text steht, sonst null; bei mehrere
 empfaenger (Name), faellig (JJJJ-MM-TT oder null; „sofort fällig“ = Rechnungsdatum), konto (letzte 4 Ziffern des Kontos, von dem gezahlt wird, sonst null),
 zweck (Rechnungs- oder Vertragsnummer, sonst null), sicher (true nur, wenn Art und Betrag eindeutig sind), frage (ein kurzer Satz, was fehlt, sonst null).
 Antworte nur mit JSON: {"art": "...", "betrag": 0, "empfaenger": "...", "faellig": null, "konto": null, "zweck": null, "sicher": true, "frage": null}`;
-
-/* Strenger als gesundheitImText (das nur eindeutige Absender/Betreffe kennt): Hier liest das Modell den Schritt und den
-   Titel, dort stehen Wörter wie „Arztrechnung“ oder „Gesundheitskosten“ (Buchungsvorschlag DoktorABC). Im Zweifel draußen. */
-const GESUNDHEIT_VORGANG = /arzt|ärzt|aerzt|zahnarzt|klinik|krankenhaus|apothek|krankenkasse|krankenversicherung|\bpkv\b|\blkh\b|gesundheit|medizin|therapie|doktorabc|labor|rezept|patient/i;
-export function gesundheitsVorgang(v: Pick<Vorgang, 'titel' | 'naechsterSchritt' | 'kurz'> & { kurzfassung?: string | null }): boolean {
-  return GESUNDHEIT_VORGANG.test(`${v.titel ?? ''} ${v.kurz ?? ''} ${v.naechsterSchritt ?? ''} ${v.kurzfassung ?? ''}`) || gesundheitImText({ titel: v.titel });
-}
 
 const ARTEN: ZahlungsArt[] = ['ueberweisen', 'lastschrift', 'karte', 'erstattung', 'keine'];
 const cent = (b: number) => Math.round(Math.abs(b) * 100);
@@ -112,16 +103,12 @@ export async function zahlungsplaeneAktualisieren(o: PlanOptionen): Promise<{ ge
     /* Ohne Zahlwort im Schritt UND ohne Beleg mit Betrag: keine Zahlung (P08: ein Beleg mit Betrag geht an die KI). */
     if (!ZAHLWORT.test(text) && !belegBetraege.length) {
       plan = { hash, art: 'keine', betrag: null, empfaenger: null, faellig: null, konto: null, zweck: null, sicher: true, gelesen: zeit, quelle: 'regel' };
-    } else if (gesundheitsVorgang(v) || eigene.some((e) => gesundheitImText({ titel: e.titel ?? '', von: e.von ?? '' }))) {
-      /* Gesundheit nie an das Modell: als unklar zeigen, Owner entscheidet. */
-      plan = { hash, art: 'keine', betrag: null, empfaenger: null, faellig: null, konto: null, zweck: null, sicher: false, gelesen: zeit, quelle: 'regel',
-        frage: 'Gesundheitsvorgang — nicht automatisch gelesen; bitte selbst prüfen, ob eine Zahlung offen ist.' };
     } else {
       if (!o.ki) continue;
       if (kiAufrufe >= (o.max ?? 30)) continue;
       kiAufrufe++;
       try {
-        const nutzer = JSON.stringify({ titel: v.titel, objekt: v.objekt ?? v.mandant ?? null, naechsterSchritt: ohneZugangsdaten(maskiere(v.naechsterSchritt ?? '')),
+        const nutzer = JSON.stringify({ titel: v.titel, objekt: v.objekt ?? v.mandant ?? null, naechsterSchritt: ohneZugangsdaten(v.naechsterSchritt ?? ''),
           kurzfassung: v.kurzfassung ?? null, wartetAuf: v.wartetAuf ?? null, belegBetraege, frist: v.frist ?? null });
         const r = await o.ki(KI_SYSTEM, nutzer);
         kosten += kostenUsd(r.tokensEin, r.tokensAus, r.cacheLesen, r.cacheSchreiben);
@@ -295,7 +282,7 @@ export function bildeListe(vorgaenge: Vorgang[], heute: string, konten: Array<{ 
     if (istFamilie(v)) continue;
     if (p.hash !== planHash(v)) continue;   // veraltet: nächster Stundenlauf liest neu
     /* „keine“ vom Modell fällt heraus, auch wenn es unsicher ist (Erstlauf 09.12.2026: Leiber „bereits bezahlt“, I83 „Owner
-       erhält Geld“ standen sonst unter „unklar“). Nur die feste Regel (Gesundheit) bleibt als Frage stehen. */
+       erhält Geld“ standen sonst unter „unklar“). */
     if (p.art === 'keine' && (p.sicher || p.quelle === 'ki')) continue;
     /* Ohne Fälligkeit im Schritt: die Frist des Vorgangs (Owner 15.12.2026: nur 4 von 47 Plänen hatten ein Datum). */
     const faellig = p.faellig ?? v.frist ?? v.fristAbgelaufen ?? null;

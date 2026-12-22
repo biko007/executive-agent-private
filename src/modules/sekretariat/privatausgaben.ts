@@ -14,7 +14,6 @@
  *   - Erstattungen (Gutschrift mit Händlerregel) mindern die Kategorie des Ursprungs.
  *   - Gutschrift ohne Händlerregel ist ein Zufluss (z. B. Kartenabrechnung auf dem Kartenkonto, Einzahlung) — keine Ausgabe.
  *   - Burn Rate = Art „privat“. „investition“ (Runde 3: privat, aber Einmalausgabe) steht getrennt daneben.
- * Gesundheit (C5): nach außen nur Summen; Gesundheitshändler erscheinen nie in der Liste unbekannter Händler.
  */
 import fs from 'node:fs';
 import path from 'node:path';

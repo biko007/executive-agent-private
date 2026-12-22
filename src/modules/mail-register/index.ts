@@ -210,7 +210,7 @@ export function registerCsv(eintraege: RegisterEintrag[]): string {
  * Belegzeilen: Rechnungen, Versicherungen und Vertraege.
  *
  * Dieselbe Auswahl wie bei der Postfach-Vollanalyse — die drei Register, die
- * einen Kostenbezug tragen. Ausgeschlossene Post (Gesundheit, Rundschreiben)
+ * einen Kostenbezug tragen. Ausgeschlossene Post (Rundschreiben)
  * bleibt draussen.
  */
 export const BELEG_REGISTER = ['rechnungen', 'versicherungen', 'vertraege'] as const;

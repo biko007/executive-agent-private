@@ -21,7 +21,7 @@ export { pendingBookings, pendingTripSelections, pendingMeetings } from './comma
 // Inventar (Kopfdaten einsammeln und einordnen — rein lesend)
 export type { Register, Ausschluss, KopfDaten, SwtRechnung } from './inventar.js';
 export {
-  kategorisiere, ausschluss, nummerGekuerzt, swtRechnungenAusText,
+  kategorisiere, ausschluss, swtRechnungenAusText,
   betragLesen, zaehlernummer, anhangsnamen,
 } from './inventar.js';
 

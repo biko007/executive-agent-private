@@ -36,7 +36,11 @@ export interface Lauf { zeit: string; stand: string; modell: string; faelle: num
   /** Pflichtfälle mit Soll-Relevanz (seit 17.12.2026): geprüft und richtig. */
   relevanzFaelle?: number; relevanzOk?: number;
   /** Pflichtfälle mit Soll-Relevanz im Fallsatz: jeder muss geprüft sein (ein nicht lesbarer Pflichtfall ist nicht bestanden). */
-  pflichtSoll?: number }
+  pflichtSoll?: number;
+  /** Pflichtfälle, deren Mail nicht mehr im Postfach liegt (seit 22.12.2026, gemeldet, nicht in pflichtSoll). */
+  pflichtEntfallen?: number;
+  /** Seit 22.12.2026: aus dem Ergebnisspeicher übernommen bzw. vor dem Lauf geschätzte Kosten. */
+  wiederverwendet?: number; geschaetztUsd?: number }
 
 /** Hash der KI-relevanten Quelldateien (Reihenfolge fest). */
 export function kiStand(modulDir: string): string {
@@ -99,7 +103,7 @@ export function faelleAusKorrekturen(korr: { vorgang: string; herkunft: Herkunft
  * Owner-Knöpfe „Nicht zugeordnet“ (Owner-Freigabe 17.12.2026 23:27, „bestätigte Fehlerbilder als Prüffall ins Gate“):
  * Jede Owner-Entscheidung, bei der die KI danebenlag (Korrektur `art: 'fehler'` mit `element`), wird ein Fall mit genau
  * dem Soll des Owners — zu Vorgang/neu: relevant + Vorgang + Objekt; unwichtig: nicht relevant. Nur Mails (das Skript
- * bewertet nur Mails), keine Gesundheitspost (steht ohnehin nie als Korrektur), keine schon vorhandenen Kennungen (rein).
+ * bewertet nur Mails), keine schon vorhandenen Kennungen (rein).
  */
 export function faelleAusOwnerEntscheidungen(korr: Array<{ art: string; zeit: string; befund: string; element?: string; entscheidung?: string; sollVorgang?: string; sollObjekt?: string | null }>,
   s: { elemente: Record<string, Pick<StandE, 'kennung' | 'typ' | 'titel'> | undefined> }, vorhanden: Set<string>): Fall[] {
@@ -134,7 +138,6 @@ export function pruefeAntwort(f: Fall, a: { objekt: string | null; bestehend: st
  * Soll. Die Rechnungen sind die 41 Rechnungsmails vom 17.12.2026 (report-sekretariat-rechnungen-nie-newsletter-20261217-1420,
  * ohne die eine begründet abgelegte), zwei echte DATEV-Newsletter als Gegenprobe, die Krusche-Akte (Rücksendung), die
  * Verbandsmail der MG24-Fehlweckung und der Q05-Fall (Buchung mit Betrag > 100.000 in Fremdwährung und Frist).
- * Der Gesundheitsfall läuft nur mit künstlichem Inhalt als Unit-Test (ki-first.test.ts), nie gegen das Modell.
  */
 export const PFLICHT: Array<{ kennung: string; relevant: boolean; vorgang?: string; was: string }> = [
   ...['m-d7800e5a', 'm-e1e3ac0c', 'm-d6b94695', 'm-6875d3a5', 'm-74928026', 'm-a02a512b', 'm-4f8afaa6', 'm-9dd12125', 'm-245e5f82', 'm-a369cd89',
@@ -148,6 +151,46 @@ export const PFLICHT: Array<{ kennung: string; relevant: boolean; vorgang?: stri
   { kennung: 'm-ac668ce7', relevant: true, vorgang: 'v-cc9be6d1', was: 'Fehlweckung MG24 (Verbandsmail)' },
   { kennung: 'm-c09bfa33', relevant: true, vorgang: 'v-98bdd38e', was: 'Q05 (Betrag > 100.000 mit Frist)' },
 ];
+
+/**
+ * Nur Owner-Entscheidungen sind Soll (Befund 22.12.2026): Der cc-Rückstandslauf vom 21.12.2026 schrieb seine eigene
+ * Sortierung über denselben Weg wie die Dashboard-Knöpfe (Korrektur „dashboard nicht-zugeordnet“), z. B. Newsletter in den
+ * Sammelvorgang „Sichtprüfung“. Fälle aus Knöpfen, deren Element-Entscheidung von cc stammt (`von` = cc…), fallen heraus (rein).
+ */
+export function nurOwnerFaelle(faelle: Fall[], elemente: Record<string, { ownerEntscheidung?: { von?: string } } | undefined>): Fall[] {
+  return faelle.filter((f) => !(f.herkunft === 'dashboard' && /^cc\b/.test(String(elemente[f.kennung]?.ownerEntscheidung?.von ?? ''))));
+}
+
+/** Eine Mail, die im Postfach nicht mehr liegt, kann kein Lauf mehr lesen — der Fall entfällt (wird gemeldet), statt das Gate
+    dauerhaft zu sperren. Andere Lesefehler und KI-Fehler bleiben „nicht bestanden“ (22.12.2026). */
+export const ORIGINAL_WEG = /nicht \(mehr\) gefunden/;
+
+/**
+ * Ergebnis je Fall (Owner 22.12.2026 16:12, Prüfkosten): Die Antwort des Modells wird mit KI-Stand, Modell, Kennung und
+ * Fallinhalt (Titel) gespeichert. Ein späterer Lauf desselben Stands bewertet nur Fälle ohne gültiges Ergebnis neu;
+ * eine Korrektur am Prüfsatz (Soll) kostet so nichts, `pruefeAntwort` läuft mit dem aktuellen Soll erneut.
+ */
+export interface FallErgebnis { stand: string; modell: string; kennung: string; inhalt: string; objekt: string | null; bestehend: string | null; relevant?: boolean; zeit: string }
+export const fallInhalt = (f: Pick<Fall, 'kennung' | 'titel'>): string => crypto.createHash('sha256').update(`${f.kennung}\n${f.titel}`).digest('hex').slice(0, 12);
+export function ladeErgebnisse(stand: string, modell: string, ablage = REGRESSION_ABLAGE): Map<string, FallErgebnis> {
+  const m = new Map<string, FallErgebnis>();
+  try {
+    for (const z of fs.readFileSync(datei(ablage, 'ergebnisse.jsonl'), 'utf-8').split('\n')) {
+      if (!z.trim()) continue;
+      const e = JSON.parse(z) as FallErgebnis;
+      if (e.stand === stand && e.modell === modell) m.set(`${e.kennung}|${e.inhalt}`, e);
+    }
+  } catch { /* noch keine Ablage */ }
+  return m;
+}
+export function merkeErgebnis(e: FallErgebnis, ablage = REGRESSION_ABLAGE): void {
+  fs.mkdirSync(ablage, { recursive: true });
+  fs.appendFileSync(datei(ablage, 'ergebnisse.jsonl'), `${JSON.stringify(e)}\n`);
+}
+/** Gespeichertes Ergebnis für diesen Fall (rein bis auf die Map). */
+export const gespeichert = (m: Map<string, FallErgebnis>, f: Pick<Fall, 'kennung' | 'titel'>): FallErgebnis | undefined => m.get(`${f.kennung}|${fallInhalt(f)}`);
+/** Kosten je neu bewertetem Fall (Mittel der Volläufe 22.12.2026: 34,52 $ / 254). */
+export const KOSTEN_JE_FALL_USD = 0.136;
 
 /** Pflichtfälle aus dem Stand bilden (rein); Soll-Vorgang = heutiger Vorgang des Elements, falls nicht vorgegeben. */
 export function pflichtFaelle(s: { vorgaenge: StandV[]; elemente: Record<string, (StandE & { vorgang?: string | null }) | undefined> }, zeit: string): Fall[] {

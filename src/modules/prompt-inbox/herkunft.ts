@@ -14,7 +14,7 @@
  *                                  Reiter Sekretariat (Owner 13.12.2026;
  *                                  `JJJJMMTT-HHMM-hansdampf-<nr>.txt`, erste
  *                                  Zeile „Hans-Dampf-Auftrag <nr>“). Gilt wie
- *                                  das Terminal, aber ohne Code/Commit/Deploy.
+ *                                  das Terminal (seit 22.12.2026 auch Code/Deploy).
  *   QUELLE: Telegram-Owner         Auftrag des Owners an Hans Dampf in Telegram
  *                                  (Owner 15.12.2026 „Convenience is king“;
  *                                  `JJJJMMTT-HHMM-telegram-<nr>.txt`, erste Zeile
@@ -26,7 +26,7 @@
  * lokale Dateien). Direkte Terminal-Eingaben laufen nicht durch die Inbox.
  *
  * Die Regel dazu steht in ~/CLAUDE.md („Herkunft von Aufträgen“):
- * Chat-Aufträge mit wörtlichem Owner-Zitat dürfen DB-Schreiben, Code, Deploy und Push grüner Commits
+ * Chat-Aufträge (auch ohne Owner-Zitat, seit 22.12.2026) dürfen DB-Schreiben, Code, Deploy und Push grüner Commits
  * (Hürdenabbau 22.12.2026); ein eigenes Freigabewort nur für roten Pfad, Geld, Mailversand, endgültiges Löschen.
  *
  * FÄLSCHUNGSSCHUTZ: Die Herkunft entscheidet allein der Transportweg

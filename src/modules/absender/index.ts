@@ -103,11 +103,11 @@ export function persoenlicheNamen(kontakte: readonly string[]): string[] {
   for (const z of kontakte) {
     const m = /^(.+?) — (Mieter|Familie|Privat|persönlich)/i.exec(z);
     if (!m) continue;
-    const name = m[1].trim();
+    const name = m[1].replace(/\s*<[^>]*>\s*$/, '').trim();   // „Name <mail>“ (Mieter mit Mailadresse, 22.12.2026)
     /* Firmen, Behörden und der Owner selbst sind keine persönliche Beziehung (Review 28.11.2026). */
     if (FIRMA_ODER_EIGEN.test(name)) continue;
     out.add(name);
-    /* Nachname allein, wenn lang genug (wie mieterErsetzer). */
+    /* Nachname allein, wenn lang genug . */
     const teile = name.split(/\s+/);
     if (teile.length > 1 && teile[teile.length - 1].length >= 4) out.add(teile[teile.length - 1]);
   }

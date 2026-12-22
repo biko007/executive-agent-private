@@ -179,7 +179,7 @@ export function registerSekretariatHttpRoutes(api: any) {
         }
         if (methode === 'GET' && pfad === '/api/sekretariat/stichprobe') { json(res, 200, { stichproben: ladeStichproben(u.zustand).slice(0, 8) }); return true; }
         if (methode === 'GET' && pfad === '/api/sekretariat/bewegungen') { json(res, 200, await bewegungenOhneVorgang(u.zustand)); return true; }
-        /* Privatausgaben (Owner 10./11.12.2026): Regelwerk Runde 3, Monatssummen je Kategorie, Burn Rate. Gesundheit nur als Summe. */
+        /* Privatausgaben (Owner 10./11.12.2026): Regelwerk Runde 3, Monatssummen je Kategorie, Burn Rate. */
         if (methode === 'GET' && pfad === '/api/sekretariat/privatausgaben') {
           const jahr = Number(url.searchParams.get('jahr')) || new Date().getUTCFullYear();
           if (jahr < 2020 || jahr > 2100) { json(res, 400, { error: 'Jahr ungültig' }); return true; }

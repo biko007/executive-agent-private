@@ -12,7 +12,7 @@
  *
  * Reihenfolge der Entscheidung:
  *   1. eigene Mail des Owners             → nicht relevant
- *   2. Gesundheitspost                    → nicht relevant (immer)
+ *   2. (Gesundheitspost: seit 22.12.2026 kein Ausschluss mehr, Owner)
  *   3. Absender aus den Kontakten         → relevant (schlaegt 4)
  *   4. Newsletter, Paketstatus, System,
  *      Social, Bewerbung, Werbeordner     → nicht relevant
@@ -72,7 +72,6 @@ export interface Regelwerk {
    */
   privat: { absender: string; namen: string };
   ausschluss: {
-    gesundheitAbsender: string;
     paketAbsender: string;
     paketAusnahme: string;
     systemAbsender: string;
@@ -141,7 +140,6 @@ export const STANDARD_REGELN: Regelwerk = {
     namen: 'paypal|amazon|lieferando|computeruniverse|vodafone|midjourney|oura|yahoo|new york times|nytimes|starlink|zisch|reichenauer|weyer|wieland|vorwerk',
   },
   ausschluss: {
-    gesundheitAbsender: 'zavamed|doktorabc|medcanonestop|nordleaf|apotheke|doctolib|withings',
     paketAbsender: '(^|[.@])(dhl|dpd|gls-pakete|ups|deutschepost|cargoboard|cepra)\\.|^(shipment-tracking|versandbestaetigung|order-update)@amazon\\.',
     paketAusnahme: 'versp(ä|ae)tet|nicht zustellbar|unzustellbar',
     systemAbsender: 'swingerheim\\.com|clockin\\.de|solarlog-web\\.de|sophos\\.com|mailer-daemon|postmaster@',
@@ -263,14 +261,12 @@ function antwortIds(kopf: Record<string, string>): string[] {
 
 /**
  * Ausschluss allein aus dem Kopf — dann braucht es keinen Mailtext. Liefert
- * den Grund oder null. Gesundheit und eigene Mail kommen zuerst und gelten
- * immer; die uebrigen Gruende nur, wenn kein Kontakt passt.
+ * den Grund oder null. Eigene Mail kommt zuerst und gilt immer; die uebrigen
+ * Gruende nur, wenn kein Kontakt passt.
  */
 export function kopfAusschluss(m: BewertungsEingang, r: Regelwerk): string | null {
   const adresse = m.absender.toLowerCase().trim();
   if (r.ownerAdressen.some((a) => a.toLowerCase() === adresse)) return 'eigene Mail';
-  if (inventarAusschluss({ betreff: m.betreff, adresse, name: m.absenderName }) === 'gesundheit'
-    || re(r.ausschluss.gesundheitAbsender).test(adresse)) return 'Gesundheit';
   if (kontaktVon(adresse, r)) return null;
   const a = r.ausschluss;
   if (re(a.paketAbsender).test(adresse) && !re(a.paketAusnahme).test(m.betreff)) return 'Paketstatus';
@@ -398,15 +394,3 @@ export function kurzId(messageId: string): string {
   return 'm-' + crypto.createHash('sha1').update(messageId.trim().toLowerCase()).digest('hex').slice(0, 8);
 }
 
-/** IBAN und Kontonummern kuerzen: nur die letzten vier Stellen bleiben. */
-export function maskiere(text: string): string {
-  return String(text ?? '')
-    /* Mit Leer- oder Bindestrich nur Ziffern, sonst frisst das Muster das
-       naechste Wort; zusammengeschrieben auch Buchstaben (Laender mit BBAN-Buchstaben). */
-    .replace(/\b([A-Z]{2}\d{2})((?:[ -]?\d){10,30}|[0-9A-Z]{10,30})\b/gi, (_t, land: string, rest: string) => {
-      const z = rest.replace(/[\s-]/g, '');
-      return `${land.toUpperCase()}…${z.slice(-4)}`;
-    })
-    .replace(/((?:konto|kto|account)(?:\s?(?:nummer|nr|number|no))?\.?(?:-?nr\.?)?\s*:?\s*)(\d[\d -]{4,}\d)/gi,
-      (_t, vor: string, nr: string) => `${vor}…${nr.replace(/[\s-]/g, '').slice(-4)}`);
-}
