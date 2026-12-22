@@ -145,13 +145,13 @@ describe('Ergebnisspeicher je Fall (Prüfkosten, 22.12.2026)', () => {
 });
 
 describe('Prüfkosten Teil B (22.12.2026): Gate-Umfang und Tagesbudget', () => {
-  test('Pflichtfälle immer im Umfang, Rest als stabile Stichprobe um 30 %', async () => {
+  test('Pflichtfälle immer im Umfang, Rest als stabile Stichprobe um 25 %', async () => {
     const { imGateUmfang } = await import('../regression.js');
     expect(imGateUmfang({ kennung: 'm-x', soll: { relevant: false } } as any)).toBe(true);
     const rest = Array.from({ length: 1000 }, (_, i) => ({ kennung: `m-${i}`, soll: {} } as any));
     const a = rest.filter(imGateUmfang).map((f) => f.kennung);
-    expect(a.length).toBeGreaterThan(250);
-    expect(a.length).toBeLessThan(350);
+    expect(a.length).toBeGreaterThan(200);
+    expect(a.length).toBeLessThan(300);
     expect(rest.filter(imGateUmfang).map((f) => f.kennung)).toEqual(a);
   });
   test('Tagesbudget 40 $: über der Grenze kein Lauf, kostenlose Läufe immer', async () => {

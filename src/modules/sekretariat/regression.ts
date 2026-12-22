@@ -197,7 +197,7 @@ export const KOSTEN_JE_FALL_USD = 0.136;
  * eine feste Stichprobe aus dem Rest (Hash der Kennung, stabil über Läufe, damit der Ergebnisspeicher greift). Den vollen Satz
  * gibt es nur bei Modellwechsel oder mit `--voll`. Ziel: Gate-Lauf ≤ ca. 15 $.
  */
-export const STICHPROBE_PROZENT = 30;
+export const STICHPROBE_PROZENT = 25;
 export function imGateUmfang(f: Pick<Fall, 'kennung' | 'soll'>): boolean {
   if (typeof f.soll.relevant === 'boolean') return true;
   return parseInt(crypto.createHash('sha256').update(f.kennung).digest('hex').slice(0, 8), 16) % 100 < STICHPROBE_PROZENT;
