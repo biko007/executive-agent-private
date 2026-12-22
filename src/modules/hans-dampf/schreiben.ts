@@ -128,12 +128,37 @@ export async function mailEntwurf(p: P) {
 
 // ── Anhang ablegen ──────────────────────────────────────────────────────
 
-/** Nur Dateien, die OpenClaw aus Telegram empfangen hat (oder die Hans Dampf selbst bereitgelegt hat). */
-const ERLAUBTE_QUELLEN = [path.join(HOME, '.openclaw', 'media'), path.join(HOME, '.openclaw', 'workspace', 'artifacts', 'personal', 'hans-dampf')];
+/**
+ * Nur Dateien, die OpenClaw aus Telegram empfangen hat (oder die Hans Dampf selbst bereitgelegt hat).
+ * Befund 22.12.2026 (Mac-mini-Foto, Williams-Urkunde 17.12.): Der Agent sieht die Datei als Arbeitskopie unter
+ * `workspace/media/inbound/openclaw-staged-…/input-<id>.<endung>` („media attached“); das Original liegt unter
+ * `~/.openclaw/media/inbound/<id>.<endung>`. Nur das Original war erlaubt, deshalb scheiterte jede Ablage.
+ */
+export const ERLAUBTE_QUELLEN = [
+  path.join(HOME, '.openclaw', 'media'),
+  path.join(HOME, '.openclaw', 'workspace', 'media', 'inbound'),
+  path.join(HOME, '.openclaw', 'workspace', 'artifacts', 'personal', 'hans-dampf'),
+];
+
+/** Pfad aus der Nachricht → echte Datei. Arbeitskopie fehlt (aufgeräumt): Original gleichen Namens im Telegram-Eingang. */
+export function telegramDatei(pfad: string, quellen = ERLAUBTE_QUELLEN): string | null {
+  const roh = path.resolve(String(pfad ?? ''));
+  /* realpath: kein Ausweg über Verweise oder „..“ aus den erlaubten Ordnern. */
+  const echt = (p: string) => { try { return fs.realpathSync(p); } catch { return null; } };
+  const erlaubt = (p: string) => quellen.some((d) => { const e = echt(d) ?? d; return p.startsWith(e + path.sep); });
+  const direkt = echt(roh);
+  if (direkt && erlaubt(direkt) && fs.statSync(direkt).isFile()) return direkt;
+  const m = path.basename(roh).match(/^input-(.+)$/);
+  if (m && erlaubt(roh)) {
+    const original = echt(path.join(quellen[0], 'inbound', m[1]));
+    if (original && erlaubt(original) && fs.statSync(original).isFile()) return original;
+  }
+  return null;
+}
 
 export async function anhangAblegen(p: P) {
-  const quelle = path.resolve(String(p.pfad ?? ''));
-  if (!ERLAUBTE_QUELLEN.some((d) => quelle.startsWith(d + path.sep)) || !fs.existsSync(quelle)) return { fehler: 'pfad muss eine empfangene Telegram-Datei sein' };
+  const quelle = telegramDatei(String(p.pfad ?? ''));
+  if (!quelle) return { fehler: `pfad muss eine empfangene Telegram-Datei sein (erhalten: ${path.basename(String(p.pfad ?? '')).slice(0, 80) || 'leer'})` };
   const v = await vorgangKennung(String(p.kurz ?? ''));
   if (!v) return { fehler: `Kein Vorgang "${p.kurz}". Erst vorgang_suchen.` };
   const zugang = dropboxVollzugang((x) => process.env[x] ?? null);
@@ -157,10 +182,11 @@ export async function anhangAblegen(p: P) {
 // ── Auftrag an cc ───────────────────────────────────────────────────────
 
 export const TELEGRAM_REGEL =
-  'Regel (Owner 15.12.2026, „Convenience is king“): Auftrag direkt vom Owner aus Telegram über Hans Dampf. '
-  + 'Er gilt wie ein Auftrag aus dem Dashboard-Feld „Hans Dampf“: wie eine Owner-Anweisung am Terminal '
-  + '(auch DB-Schreiben und Sekretariat-Entscheidungen über mehrere Vorgänge), aber OHNE Codeänderung, Commit, Push oder Deploy – '
-  + 'dafür Report mit status: aktion. Keine Mail senden, keine Zahlung (C3 gilt unverändert).';
+  'Regel (Owner 15.12.2026, „Convenience is king“; Hürdenabbau 22.12.2026): Auftrag direkt vom Owner aus Telegram über Hans Dampf. '
+  + 'Er gilt wie eine Owner-Anweisung am Terminal: DB-Schreiben, Sekretariat-Entscheidungen über mehrere Vorgänge, '
+  + 'Codeänderung mit Test, Deploy und Push grüner Commits – ohne weiteres Freigabewort. '
+  + 'Ein eigenes Freigabewort braucht nur: roter Pfad (/arm), Zahlung oder Überweisung, Mailversand, endgültiges Löschen wesentlicher Daten. '
+  + 'Keine Mail senden, keine Zahlung (C3 gilt unverändert).';
 
 export function telegramDateiname(zeit: Date, nr: string): string {
   const s = zeit.toISOString();

@@ -28,9 +28,10 @@ export const HANS_DAMPF_MAX_ZEICHEN = 4000;
 
 /** Feste Regelzeile in jedem Auftrag aus dem Feld (Einschränkung 1). */
 export const HANS_DAMPF_REGEL =
-  'Regel (Owner 13.12.2026): Auftrag direkt vom Owner aus dem Dashboard-Feld „Hans Dampf“. '
-  + 'Er gilt wie eine Owner-Anweisung am Terminal (auch DB-Schreiben und Sekretariat-Entscheidungen über mehrere Vorgänge), '
-  + 'aber OHNE Codeänderung, Commit, Push oder Deploy – dafür Report mit status: aktion. '
+  'Regel (Owner 13.12.2026; Hürdenabbau 22.12.2026): Auftrag direkt vom Owner aus dem Dashboard-Feld „Hans Dampf“. '
+  + 'Er gilt wie eine Owner-Anweisung am Terminal: DB-Schreiben, Sekretariat-Entscheidungen über mehrere Vorgänge, '
+  + 'Codeänderung mit Test, Deploy und Push grüner Commits – ohne weiteres Freigabewort. '
+  + 'Ein eigenes Freigabewort braucht nur: roter Pfad (/arm), Zahlung oder Überweisung, Mailversand, endgültiges Löschen wesentlicher Daten. '
   + 'Keine Mail senden, keine Zahlung (C3 gilt unverändert).';
 
 export interface HansDampfSitzung { actor: string; sessionId: string }

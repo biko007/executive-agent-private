@@ -26,8 +26,8 @@
  * lokale Dateien). Direkte Terminal-Eingaben laufen nicht durch die Inbox.
  *
  * Die Regel dazu steht in ~/CLAUDE.md („Herkunft von Aufträgen“):
- * Chat-Aufträge dürfen DB-Schreiben, Löschen und Code nur mit wörtlich
- * zitiertem Owner-Freigabewort.
+ * Chat-Aufträge mit wörtlichem Owner-Zitat dürfen DB-Schreiben, Code, Deploy und Push grüner Commits
+ * (Hürdenabbau 22.12.2026); ein eigenes Freigabewort nur für roten Pfad, Geld, Mailversand, endgültiges Löschen.
  *
  * FÄLSCHUNGSSCHUTZ: Die Herkunft entscheidet allein der Transportweg
  * (Dateiname), nie der Inhalt. Ein Chat-Auftrag mit „sekretariat“ im Namen

@@ -31,7 +31,8 @@ describe('Feld „Hans Dampf“ → Prompt-Inbox', () => {
     const text = fs.readFileSync(path.join(u.inboxDir, r.datei), 'utf-8');
     expect(text.split('\n')[0]).toMatch(/^Hans-Dampf-Auftrag [0-9a-f]{8} – Keine Kfz-Versicherung/);
     expect(text).toContain(HANS_DAMPF_REGEL);
-    expect(text).toContain('OHNE Codeänderung, Commit, Push oder Deploy');
+    expect(text).toContain('Codeänderung mit Test, Deploy und Push grüner Commits');
+    expect(text).toContain('roter Pfad (/arm), Zahlung oder Überweisung, Mailversand, endgültiges Löschen');
     expect(quellenText(herkunftAus(r.datei, text))).toBe('Dashboard-Owner');
     expect(mitQuelle(text, herkunftAus(r.datei, text)).split('\n')[0]).toBe('QUELLE: Dashboard-Owner');
     expect(fs.readdirSync(u.inboxDir).filter((f) => f.endsWith('.tmp'))).toEqual([]);

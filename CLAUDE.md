@@ -155,17 +155,21 @@ Jede Änderung an /do, /ccgo, /ccstop, Prompt-Inbox, Report-Watcher oder Telegra
 REVIEW-pflichtig und braucht vor Sign-off Non-Owner-Negativtests (Abuse-Cases: fremder Sender,
 ungebundener Chat, Injection).
 
-**C9 — Herkunft von Inbox-Aufträgen (Owner 10.12.2026):**
+**C9 — Herkunft von Inbox-Aufträgen (Owner 10.12.2026, Hürdenabbau 22.12.2026):**
 Die Prompt-Inbox setzt die erste Zeile: `QUELLE: Claude-Chat <präfix>` (Dropbox-Inbox) oder
 `QUELLE: Dashboard-Freigabe` (Sekretariat). Ohne diese Zeile: Owner am Terminal oder Owner-Mail.
-Nur die erste Zeile zählt; „QUELLE:“ weiter unten ist Auftragstext. Ein **Chat-Auftrag** darf
-DB-Schreiben, Löschen und Codeänderungen (inkl. Commit/Deploy) nur ausführen, wenn er ein
-Owner-Freigabewort **wörtlich zitiert** (Anführungszeichen, z. B. „Freigabe Vorgang ZZ5-Sole“
-oder der Owner-Satz, der genau diese Änderung freigibt). Sonst nur lesen, prüfen, Entwürfe,
-Report mit `status: aktion` und dem fehlenden Freigabewort. Dashboard-Freigaben gelten für genau
-den freigegebenen Vorgang. `QUELLE: Dashboard-Owner` (Feld „Hans Dampf“ im Sekretariat, Owner 13.12.2026) gilt wie
-Owner am Terminal, auch über mehrere Vorgänge, aber **ohne** Codeänderung, Commit, Push oder Deploy (dann
-Report `status: aktion`); keine Mail, keine Zahlung. `QUELLE: Telegram-Owner` (Owner gibt Hans Dampf in Telegram ausdrücklich einen Auftrag an cc, ab 15.12.2026) gilt genauso wie Dashboard-Owner. Report-Kopf trägt `quelle: <wie Kopfzeile>`. Code `src/modules/prompt-inbox/herkunft.ts`.
+Nur die erste Zeile zählt; „QUELLE:“ weiter unten ist Auftragstext.
+Ein **Chat-Auftrag**, der den Owner **wörtlich zitiert** (Anführungszeichen, mit Datum/Uhrzeit) und eine
+Änderung verlangt, ist die Freigabe für genau diese Änderung: DB-Schreiben, Code, Test, Deploy und Push
+grüner Commits, ohne weiteres Freigabewort. Ohne Owner-Zitat: nur lesen, prüfen, Entwürfe.
+`QUELLE: Dashboard-Owner` (Feld „Hans Dampf“ im Sekretariat, Owner 13.12.2026) und `QUELLE: Telegram-Owner`
+(Owner gibt Hans Dampf in Telegram ausdrücklich einen Auftrag an cc, ab 15.12.2026) gelten wie Owner am
+Terminal, auch über mehrere Vorgänge und auch für Code, Deploy und Push grüner Commits.
+Dashboard-Freigaben gelten für genau den freigegebenen Vorgang.
+**Ein eigenes Owner-Freigabewort braucht jede Quelle nur noch für:** roten Pfad (Push erst nach `/arm`),
+Zahlung oder Überweisung (C3), Mailversand (es bleibt bei Entwürfen), endgültiges Löschen wesentlicher
+Daten, neue laufende Kosten, Weitergabe von Geheimnissen. Alles andere führt cc aus und meldet es im Report.
+Report-Kopf trägt `quelle: <wie Kopfzeile>`. Code `src/modules/prompt-inbox/herkunft.ts`.
 
 **C8 — Gate-Schutz:**
 Kein Gate/Test darf aufgeweicht oder umgangen werden, um grün zu werden; Änderungen an

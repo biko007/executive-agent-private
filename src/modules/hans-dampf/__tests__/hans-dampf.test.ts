@@ -14,6 +14,7 @@ import {
 } from '../index.js';
 import { herkunftAus, quellenText } from '../../prompt-inbox/index.js';
 import { nurLokal } from '../vermittler.js';
+import { telegramDatei, ERLAUBTE_QUELLEN } from '../schreiben.js';
 
 const DIR = path.join(import.meta.dir, '..');
 const quelle = (f: string) => fs.readFileSync(path.join(DIR, f), 'utf8');
@@ -79,6 +80,51 @@ describe('Grenzen der Werkzeuge', () => {
     expect(g).toContain('auch nicht umschrieben');
     expect(g).toContain('Opus bleibt');
   });
+  test('Grundinformation: Speichern sofort, kein „schicken Sie: …“; Wort nur für Freigabe und cc-Auftrag (22.12.2026)', () => {
+    const g = grundinformation({ datum: 'Dienstag, 22.12.2026', offen: 1, dringend: [], merken: [], leseRolle: 'hd_lesen',
+      ccAuftraege: [{ nr: 'b240b0f9', datum: '17.12. 08:25', report: 'report-telegram-williams-ablage-icloud-20261217-0740.md', gemeldet: true },
+        { nr: 'aaaabbbb', datum: '22.12. 07:00', report: null, gemeldet: false }] });
+    expect(g).toContain('tust du sofort');
+    expect(g).toContain('Keine Rückfrage, kein Angebot „Wenn Sie das wollen, schicken Sie: …“');
+    expect(g).toContain('nur für: Freigabe eines Vorgangsschritts (vorgang_freigeben), Auftrag an cc');
+    expect(g).toContain('Nie: Geld bewegen, Mail senden, endgültig löschen.');
+    expect(g).toContain('telegram-b240b0f9 (17.12. 08:25): Bericht report-telegram-williams-ablage-icloud-20261217-0740.md');
+    expect(g).toContain('telegram-aaaabbbb (22.12. 07:00): noch kein Bericht');
+  });
+});
+
+describe('Telegram-Datei ablegen: Pfadprüfung (Befund 22.12.2026)', () => {
+  const basis = () => {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'hd-media-'));
+    const media = path.join(d, 'media'); const staged = path.join(d, 'ws-inbound'); const fremd = path.join(d, 'fremd');
+    for (const x of [path.join(media, 'inbound'), path.join(staged, 'openclaw-staged-1'), fremd]) fs.mkdirSync(x, { recursive: true });
+    fs.writeFileSync(path.join(media, 'inbound', 'abc.jpg'), 'bild');
+    fs.writeFileSync(path.join(staged, 'openclaw-staged-1', 'input-abc.jpg'), 'bild');
+    fs.writeFileSync(path.join(fremd, 'geheim.txt'), 'x');
+    return { media, staged, fremd, quellen: [media, staged] };
+  };
+  test('Arbeitskopie aus „media attached“ wird angenommen', () => {
+    const b = basis();
+    expect(telegramDatei(path.join(b.staged, 'openclaw-staged-1', 'input-abc.jpg'), b.quellen)).toBe(fs.realpathSync(path.join(b.staged, 'openclaw-staged-1', 'input-abc.jpg')));
+  });
+  test('Arbeitskopie aufgeräumt → Original im Telegram-Eingang', () => {
+    const b = basis();
+    fs.unlinkSync(path.join(b.staged, 'openclaw-staged-1', 'input-abc.jpg'));
+    expect(telegramDatei(path.join(b.staged, 'openclaw-staged-1', 'input-abc.jpg'), b.quellen)).toBe(fs.realpathSync(path.join(b.media, 'inbound', 'abc.jpg')));
+  });
+  test('Negativfälle: fremder Ordner, „..“-Ausweg, Verweis nach außen, fehlende Datei → abgelehnt', () => {
+    const b = basis();
+    expect(telegramDatei(path.join(b.fremd, 'geheim.txt'), b.quellen)).toBeNull();
+    expect(telegramDatei(path.join(b.media, 'inbound', '..', '..', 'fremd', 'geheim.txt'), b.quellen)).toBeNull();
+    fs.symlinkSync(path.join(b.fremd, 'geheim.txt'), path.join(b.media, 'inbound', 'link.txt'));
+    expect(telegramDatei(path.join(b.media, 'inbound', 'link.txt'), b.quellen)).toBeNull();
+    expect(telegramDatei(path.join(b.media, 'inbound', 'fehlt.jpg'), b.quellen)).toBeNull();
+    expect(telegramDatei(path.join(b.fremd, 'input-abc.jpg'), b.quellen)).toBeNull();
+  });
+  test('echte Telegram-Pfade sind erlaubt', () => {
+    expect(ERLAUBTE_QUELLEN).toContain(path.join(os.homedir(), '.openclaw', 'workspace', 'media', 'inbound'));
+    expect(ERLAUBTE_QUELLEN).toContain(path.join(os.homedir(), '.openclaw', 'media'));
+  });
 });
 
 describe('Auftrag an cc (C7-Negativfälle)', () => {
@@ -118,7 +164,9 @@ describe('Auftrag an cc (C7-Negativfälle)', () => {
     const text = telegramAuftragText({ nr: 'a1b2c3d4', wortlaut: 'Mietvertrag prüfen', zeit: '2026-12-15T17:05:00Z' });
     expect(quellenText(herkunftAus(name, text))).toBe('Telegram-Owner');
     expect(text).toContain('auftrag: telegram-a1b2c3d4');
-    expect(text).toContain('OHNE Codeänderung, Commit, Push oder Deploy');
+    expect(text).toContain('Codeänderung mit Test, Deploy und Push grüner Commits');
+    expect(text).toContain('roter Pfad (/arm), Zahlung oder Überweisung, Mailversand, endgültiges Löschen');
+    expect(text).toContain('Keine Mail senden, keine Zahlung');
   });
 });
 
