@@ -11,7 +11,7 @@ import {
   RUBRIK, alsTelegramHtml, abendZeilen,
   morgenKurzZeilen, abendKurzZeilen, handelnAbschnitt, zuordnungKurz, ccHeuteZeilen,
   zeilenZahl, etappenAm, ccLoginKurz, bankingHandlungZeilen, istNkFrist, istInfoFrist, istCcFrist,
-  HANDELN_ZEILEN_MAX, FRISTEN_URL, SEKRETARIAT_URL, DASHBOARD_URL, MORGEN_ZEILEN_ZIEL, ABEND_ZEILEN_ZIEL,
+  HANDELN_ZEILEN_MAX, FRISTEN_URL, SEKRETARIAT_URL, FUER_SIE_URL, DASHBOARD_URL, MORGEN_ZEILEN_ZIEL, ABEND_ZEILEN_ZIEL,
 } from '../index.js';
 import type { HandelnFrist, MorgenKurzDaten, AbendKurzDaten, CcReport, NkFrist, VorbriefingStand } from '../index.js';
 
@@ -170,7 +170,7 @@ describe('Kurzfassung Morgen', () => {
     const viele = Array.from({ length: 8 }, (_, i) => ({ bereich: 'privat', titel: `Frist ${i}`, termin: '2026-11-15', tage: 0 }));
     const h = handelnAbschnitt(viele, []);
     expect(h.filter(z => z.startsWith('⚠️ ')).length).toBe(HANDELN_ZEILEN_MAX);
-    expect(h[h.length - 1]).toBe(`+ 3 weitere → ${FRISTEN_URL}`);
+    expect(h[h.length - 1]).toBe(`+ 3 weitere → ${FUER_SIE_URL}`);
   });
   test('Zuordnungsfragen nur als Zähler, keine Einzelliste (Telegram-Diät 29.11.2026); Quellenausfall eine Zeile', () => {
     expect(text).toContain(`📋 1 Entscheidung offen (1 neu) → ${SEKRETARIAT_URL}`);
@@ -186,9 +186,26 @@ describe('Kurzfassung Morgen', () => {
     expect(zuordnungKurz({ stand: viele, neu: 0 }, true).zeile).toBeNull();
     expect(zuordnungKurz({ stand: viele, neu: 2 }, true).zeile).toBe(`📋 2 neue Entscheidungen seit dem Morgen (19 offen) → ${SEKRETARIAT_URL}`);
   });
+  test('Für Sie aus dem Sekretariat (Owner 22.12.2026): Zahl wie im Dashboard, Vorlauf-Fragen zählen nicht', () => {
+    const viele = { ...VORBRIEFING, fragen: Array.from({ length: 19 }, (_, i) => ({ kurz: `K${i}`, frage: 'x', freigabe: 'y' })) };
+    expect(zuordnungKurz({ stand: viele, neu: 3, fuerSie: { offen: 13, faellig: 4, neu: 2 } }).zeile).toBe(`📋 Für Sie: 13 (4 fällig, 2 neu) → ${FUER_SIE_URL}`);
+    expect(zuordnungKurz({ stand: null, neu: null, fuerSie: { offen: 13, faellig: 0, neu: 0 } }).zeile).toBe(`📋 Für Sie: 13 → ${FUER_SIE_URL}`);
+    expect(zuordnungKurz({ stand: viele, neu: 3, fuerSie: { offen: 13, faellig: 4, neu: 0 } }, true).zeile).toBeNull();
+    expect(zuordnungKurz({ stand: viele, neu: 3, fuerSie: { offen: 13, faellig: 4, neu: 1 } }, true).zeile).toBe(`📋 Für Sie: 1 neu seit dem Morgen (13 insgesamt) → ${FUER_SIE_URL}`);
+    expect(zuordnungKurz({ stand: viele, neu: 0, fuerSie: { offen: 0, faellig: 0, neu: 0 } }).zeile).toBeNull();
+  });
+  test('Sekretariat-Punkte: einzeln, auch mit Objekt- oder NK-Stichwort, kein NK-Zähler', () => {
+    const h = handelnAbschnitt([
+      { bereich: 'N24', titel: 'N24 Kundenanlage PV energiekonzept', termin: '2026-12-23', tage: 1, sek: true, freigabe: 'Freigabe Vorgang N24-Kundenanlage' },
+      { bereich: 'Sekretariat', titel: 'Info: nur zur Kenntnis', termin: '2026-12-22', tage: 0, sek: true },
+    ], []);
+    expect(h.join('\n')).toContain('• N24 — N24 Kundenanlage PV energiekonzept: morgen (23.12.) → Freigabe Vorgang N24-Kundenanlage');
+    expect(h.join('\n')).toContain('⚠️ Sekretariat — Info: nur zur Kenntnis: heute');
+    expect(h.join('\n')).not.toContain('🏠 NK');
+  });
   test('ruhende Punkte nur als Zähler', () => {
-    expect(morgenKurzZeilen(morgenDaten({ ruhend: 5 })).join('\n')).toContain(`💤 5 ruhend → ${FRISTEN_URL}`);
-    expect(text).not.toContain('ruhend');
+    expect(morgenKurzZeilen(morgenDaten({ ruhend: 5 })).join('\n')).toContain(`💤 5 schon 3× gemeldet → ${FUER_SIE_URL}`);
+    expect(text).not.toContain('schon 3× gemeldet');
   });
   test('kein Banking, keine Gesundheit, kein Trading, keine cc-Aufträge, kein Posteingang ohne Anlass', () => {
     expect(text).not.toMatch(/Kontensumme|Konten mit Saldo|Gewicht|HRV|Readiness|Trading|cc-Aufträge|Posteingang|Entwürfe/);

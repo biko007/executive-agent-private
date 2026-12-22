@@ -125,3 +125,33 @@ describe('Powder Alerts', () => {
     for (const teil of ['Alarmalp', 'Schnee:', 'Verlässlichkeit', 'Anreise', 'Warum', '→ https://']) expect(text).toContain(teil);
   });
 });
+
+describe('Telegram nur bei außergewöhnlicher Anomalie (Owner 22.12.2026)', () => {
+  const { aussergewoehnlich } = require('../alarm.js');
+  const s = VORGABE.alarm;
+  const viel = kz({ n72: 80, n7: 120, jeModell: [{ modell: 'ecmwf_ifs025', n72: 80, f72: 10, f7: 10 }, { modell: 'gfs_seamless', n72: 78, f72: 10, f7: 10 }] });
+  const basis = { typ: 'gelegenheit', kennzahlen: viel, bewertung: { anomalie: 97, datenqualitaet: 80 } };
+
+  test('alle Bedingungen erfüllt → melden', () => {
+    expect(aussergewoehnlich(basis, s)).toBe(true);
+    expect(aussergewoehnlich({ ...basis, typ: 'bestaetigung' }, s)).toBe(true);
+  });
+  test('Frühwarnung und Änderung nie', () => {
+    expect(aussergewoehnlich({ ...basis, typ: 'fruehwarnung' }, s)).toBe(false);
+    expect(aussergewoehnlich({ ...basis, typ: 'aenderung' }, s)).toBe(false);
+  });
+  test('Anomalie 94 reicht nicht (Erciyes-Fall: hoch, aber wenig Schnee, ebenso nicht)', () => {
+    expect(aussergewoehnlich({ ...basis, bewertung: { anomalie: 94, datenqualitaet: 80 } }, s)).toBe(false);
+    expect(aussergewoehnlich({ ...basis, kennzahlen: kz({ n72: 26, n7: 30 }) }, s)).toBe(false);
+  });
+  test('viel Schnee ohne Anomalie (Madonna-Fall: 78 cm, Anomalie 67) → nicht melden', () => {
+    expect(aussergewoehnlich({ ...basis, bewertung: { anomalie: 67, datenqualitaet: 75 } }, s)).toBe(false);
+  });
+  test('nur eine Modellanalyse, keine Messung → nicht belegt', () => {
+    const k = kz({ n72: 80, n7: 120, jeModell: [{ modell: 'ecmwf_ifs025', n72: 80, f72: 10, f7: 10 }, { modell: 'gfs_seamless', n72: 5, f72: 10, f7: 10 }] });
+    expect(aussergewoehnlich({ ...basis, kennzahlen: k }, s)).toBe(false);
+  });
+  test('Datenqualität unter 60 → nicht melden', () => {
+    expect(aussergewoehnlich({ ...basis, bewertung: { anomalie: 97, datenqualitaet: 55 } }, s)).toBe(false);
+  });
+});

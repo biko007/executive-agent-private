@@ -77,6 +77,6 @@ describe('Eskalationsstaffel statt Verstummen', () => {
     expect(spaet.ruhend).toHaveLength(1);
     expect(spaet.wochen).toBe(STAFFEL_MONTAG_WOCHEN);
     const z = handelnAbschnitt(spaet.aktiv, [], { ruhend: spaet.ruhend.length, ruhendWochen: spaet.wochen });
-    expect(z.some((x) => x.startsWith('💤 1 ruhend, ältester seit 4 Wochen →'))).toBe(true);
+    expect(z.some((x) => x.startsWith('💤 1 schon 3× gemeldet, ältester seit 4 Wochen →'))).toBe(true);
   });
 });

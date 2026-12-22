@@ -45,7 +45,8 @@ import { wartetZeile } from "./src/modules/sekretariat/warten.js";
 import { bewegungenOhneVorgang } from "./src/modules/sekretariat/bewegungen.js";
 import { nichtZugeordnet, nichtZugeordnetZeile } from "./src/modules/sekretariat/nicht-zugeordnet.js";
 import { standardUmgebung } from "./src/modules/sekretariat/akte.js";
-import { registerSnowHttpRoutes, offeneBriefingZeile as snowBriefingZeile, markiereImMorgenbriefing as snowImMorgenbriefing } from "./src/modules/snow/index.js";
+import { briefingStand as sekBriefingStand } from "./src/modules/sekretariat/briefing-stand.js";
+import { registerSnowHttpRoutes, markiereImMorgenbriefing as snowImMorgenbriefing } from "./src/modules/snow/index.js";
 import { registerReiseteilnehmerHttpRoutes } from "./src/modules/reiseteilnehmer/index.js";
 import { registerPECommands } from "./src/modules/pe/index.js";
 import { registerCalendarCommands, initCalendarCommands, createCalendarEventDirect } from "./src/modules/calendar/index.js";
@@ -1752,30 +1753,24 @@ export default function (api: any) {
     return liste.sort((a, b) => a.sort - b.sort).map(x => x.t);
   }
 
-  /** Fristen aller Bereiche für „Jetzt handeln"; ausgefallene Quellen getrennt. */
-  async function kurzFristen(heute: string): Promise<{ fristen: HandelnFrist[]; ausfall: string[] }> {
-    const [rNk, rFp, rSek] = await Promise.allSettled([
-      leseNkFristen(HANDELN_TAGE),
-      checkDeadlines(),
-      Promise.resolve().then(() => leseSekretariatFristen(heute)),
-    ]);
-    const fristen: HandelnFrist[] = [];
-    const ausfall: string[] = [];
-    if (rNk.status === 'fulfilled') {
-      // Alles aus dem NK-Tageslauf (NK-Pflichten, Objektfristen) ist NK: nur als Zählerzeile (15.11.2026 22:50)
-      for (const f of rNk.value) fristen.push({ bereich: f.objekt, titel: f.bezeichnung, termin: f.termin, tage: f.tage, veraltet: f.veraltet, nk: true });
-    } else ausfall.push('NK-Fristen');
-    if (rFp.status === 'fulfilled') {
-      for (const w of rFp.value as any[]) {
-        if (!(w.severity === 'overdue' || w.daysLeft <= HANDELN_TAGE)) continue;
-        const label = w.field === 'tuev' ? pruefungLabel(w.vehicleType) : 'Versicherung';
-        fristen.push({ bereich: 'Fuhrpark', titel: `${vehicleIcon(w.vehicleType)} ${w.vehicleName} ${label}`, termin: String(w.date || ''), tage: Number(w.daysLeft) });
-      }
-    } else ausfall.push('Fuhrpark');
-    if (rSek.status === 'fulfilled') {
-      for (const f of rSek.value) fristen.push({ bereich: f.objekt, titel: f.bezeichnung, termin: f.termin, tage: f.tage, veraltet: f.veraltet, freigabe: f.freigabe, stand: f.stand });
-    } else ausfall.push('Sekretariat-Fristen');
-    return { fristen, ausfall };
+  /**
+   * „Jetzt handeln“ und Zählerzeile „Für Sie“ ausschließlich aus dem Sekretariat (Owner 22.12.2026 07:26: „Mir scheint
+   * hier der Zusammenhang mit dem Sekretariat irgendwo verloren gegangen zu sein“). Dieselbe Liste wie der Reiter
+   * Sekretariat → „Für Sie“ (`sekretariat/briefing-stand.ts`). Bis dahin kamen hier NK-Pflichten, Objektfristen,
+   * Fuhrpark, Integrationen und jede offene Frist aus dem Datei-Abbild zusammen — auch bei Vorgängen, die laut
+   * Sekretariat auf Dritte warten. Die übrigen Quellen bleiben in der Vollfassung (Dashboard).
+   */
+  async function kurzFristen(heute: string, neuSeit?: Date): Promise<{ fristen: HandelnFrist[]; ausfall: string[]; fuerSie: { offen: number; faellig: number; neu: number } | null }> {
+    try {
+      const st = await sekBriefingStand(heute, new Date(), neuSeit);
+      const fristen: HandelnFrist[] = st.punkte.map((p) => ({
+        bereich: p.bereich, titel: p.titel, termin: p.termin, tage: p.tage, veraltet: p.veraltet, freigabe: p.freigabe, stand: p.stand, sek: true,
+      }));
+      return { fristen, ausfall: [], fuerSie: { offen: st.fuerSie, faellig: st.faellig, neu: st.neu } };
+    } catch (e: any) {
+      api.logger.warn(`[briefing] Sekretariat nicht abrufbar: ${e?.message ?? e}`);
+      return { fristen: [], ausfall: ['Sekretariat'], fuerSie: null };
+    }
   }
 
   function kurzEtappen(tag: string): KurzEtappe[] {
@@ -1869,7 +1864,8 @@ export default function (api: any) {
     const ortsTagesbeginn = new Date(Date.parse(`${heute}T00:00:00Z`) - ortsOffsetMin(abendZone) * 60_000);
     const kurzVorab = Promise.allSettled([
       termineOrtstag(morgenTag, abendZone),
-      kurzFristen(heute),
+      /* „neu“ abends = seit dem Morgenbriefing (Telegram-Diät: Abend = Delta). */
+      kurzFristen(heute, (() => { try { const m = morgenVon(leseDiaet(), heute); return m ? new Date(m.zeit) : undefined; } catch { return undefined; } })()),
       getBestEffortLocationForBriefing(jetzt),
     ]);
     const [rCc, rTermine, rFuhrpark, rNk, rOffen, rSek, rErl] = await Promise.allSettled([
@@ -1887,12 +1883,13 @@ export default function (api: any) {
     const offen = wert(rOffen);
     if (rOffen.status === 'rejected') api.logger.warn(`[abendbriefing] offene Aktionen nicht prüfbar: ${rOffen.reason?.message || rOffen.reason}`);
     const [kTermine, kFristen, kOrt] = await kurzVorab;
-    const kf = kFristen.status === 'fulfilled' ? kFristen.value : { fristen: [], ausfall: ['Fristen'] };
+    const kf = kFristen.status === 'fulfilled' ? kFristen.value : { fristen: [], ausfall: ['Sekretariat'], fuerSie: null };
 
     /* ── TELEGRAM-DIÄT (Owner-Freigabe 29.11.2026 22:05): Abend = Delta ──
        Nur Termine morgen und was seit dem Morgenbriefing neu oder erledigt ist.
        Ausnahme auf Owner-Wunsch: Wetter morgen früh und Sonne/Mond morgen. */
-    const fristenAlle = [...await integrationOwnerFristen(), ...kf.fristen];
+    /* Seit 22.12.2026 nur Sekretariat-Punkte (kurzFristen); Integrationsstörungen stehen in der Vollfassung. */
+    const fristenAlle = kf.fristen;
     /* Grundstand auch hier, falls das erste zugestellte Briefing nach der Einführung ein Abendbriefing ist (Review). */
     const diaet = (() => {
       try { return diaetVorhanden() ? leseDiaet() : grundstandDiaet(fristenAlle, jetzt); }
@@ -1942,8 +1939,7 @@ export default function (api: any) {
       ccReports: rCcMorgen.status === 'fulfilled' ? rCcMorgen.value : null,
       ccSeitMorgen: !!seitMorgen,
       // Neue Vorgänge seit dem Morgen: nur als Zähler, nur wenn neu (Telegram-Diät)
-      zuordnung: { stand: vorbriefing, neu: vorbriefing ? zuordnungNeu(fragenKurz, diaet) : null, offen: (() => { try { return leseOffeneZuordnungen(); } catch { return null; } })(),
-        faellig: (() => { try { return leseFaelligeEntscheidungen(); } catch { return null; } })() },
+      zuordnung: { stand: vorbriefing, neu: vorbriefing ? zuordnungNeu(fragenKurz, diaet) : null, fuerSie: kf.fuerSie },
       ccLogin: kurzCcLogin(heute),
       // Monatszeile Familie nur am 1. (Vormonat); Fehler hier dürfen das Briefing nicht stoppen
       familie: heute.endsWith('-01')
@@ -2386,10 +2382,11 @@ export default function (api: any) {
 
     // ── KURZFASSUNG für Telegram (Auftrag 15.11.2026) ──
     const [kHeute, kMorgen, kFristen, kBanking] = await kurzVorab;
-    const kf = kFristen.status === 'fulfilled' ? kFristen.value : { fristen: [], ausfall: ['Fristen'] };
+    const kf = kFristen.status === 'fulfilled' ? kFristen.value : { fristen: [], ausfall: ['Sekretariat'], fuerSie: null };
     const tradingStatus = wert(rTrading);
     /* Telegram-Diät 29.11.2026: Zombies ruhen nach 3 Briefings, Zuordnungsfragen als Zähler. */
-    const fristenAlle = [...await integrationOwnerFristen(), ...kf.fristen];
+    /* Seit 22.12.2026 nur Sekretariat-Punkte (kurzFristen); Integrationsstörungen stehen in der Vollfassung. */
+    const fristenAlle = kf.fristen;
     /* Erstes Morgenbriefing nach der Einführung: Grundstand (Liste des 29.11. galt als 2× gezeigt, diaet.ts). */
     const diaet = (() => {
       try { return diaetVorhanden() ? leseDiaet() : grundstandDiaet(fristenAlle, now); }
@@ -2399,9 +2396,9 @@ export default function (api: any) {
     const { aktiv, ruhend, wochen: ruhendWochen } = zombieAuswahl(fristenAlle, diaet, { jetzt: now, morgen: true });
     const vorbriefing = leseVorbriefing();
     const fragenKurz = (vorbriefing?.fragen ?? []).map(f => f.kurz);
-    /* Snow Monitor (30.11.2026): an Berichtstagen eine Zeile, wenn das Snow Briefing
-       der letzten 24 h noch in keinem Morgenbriefing stand. Fehler → ohne Zeile. */
-    const snow = await snowBriefingZeile().catch(() => null);
+    /* Snow Monitor: seit 22.12.2026 keine Zeile mehr im Telegram-Briefing (Owner 07:26: „Ich wollte nur eine
+       Schnee-Seite und die haben wir ja“). Das Snow Briefing steht weiter im Reiter Snow Monitor. */
+    const snow = null as { id: number; zeile: string } | null;
     /* Zahlungslauf (Owner 09.12.2026): montags die Woche, sonst nur bei fälligen Überweisungen. Fehler → ohne Zeile. */
     const zahlungenZeile = await zahlungsliste(now)
       .then((l) => zahlungsZeile(l, wochentagBerlin(now), 'https://app.bikobickel.de/dashboard/?tab=sekretariat&ansicht=zahlungen'))
@@ -2448,8 +2445,7 @@ export default function (api: any) {
       ruhend: ruhend.length,
       ruhendWochen,
       fristAusfall: kf.ausfall,
-      zuordnung: { stand: vorbriefing, neu: vorbriefing ? zuordnungNeu(fragenKurz, diaet) : null, offen: (() => { try { return leseOffeneZuordnungen(); } catch { return null; } })(),
-        faellig: (() => { try { return leseFaelligeEntscheidungen(); } catch { return null; } })() },
+      zuordnung: { stand: vorbriefing, neu: vorbriefing ? zuordnungNeu(fragenKurz, diaet) : null, fuerSie: kf.fuerSie },
       banking: kBanking.status === 'fulfilled' ? kBanking.value : [ausfallZeile('Banking')],
       gesundheit: gesundheitKurz,
       // Trading nur bei Fehler oder fehlender Verbindung
@@ -2537,16 +2533,6 @@ export default function (api: any) {
   // ── Private Equity → src/modules/pe/commands.ts ──────────────────────────
   registerPECommands(api);
 
-  /* „Jetzt handeln“: gestörte Integration mit Owner-Aktion (Zugang neu verbinden), mit
-     Anleitung (Owner-Auftrag 29.11.2026, Teil C). Fällt die Prüfung aus, entfällt die Zeile. */
-  async function integrationOwnerFristen() {
-    try {
-      const heuteTag = berlinDate(0);
-      return (await pruefeIntegrationen(standardZugriff(dbQuery as any)))
-        .filter((b) => b.status === 'down' && b.ownerAktion)
-        .map((b) => ({ bereich: 'System', titel: `${b.name} gestört – ${b.ownerAktion}`, termin: heuteTag, tage: 0 }));
-    } catch { return []; }
-  }
 
   // ── Trading ─────────────────────────────────────────────────────────────────
 

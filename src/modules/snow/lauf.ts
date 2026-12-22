@@ -14,7 +14,7 @@
  */
 import { auswerten, type Tageswert } from './aggregation.js';
 import { bewerte, type Kennzahlen, type Bewertung } from './bewertung.js';
-import { alarmZeilen, pruefeAlarme, type AlarmKandidat } from './alarm.js';
+import { alarmZeilen, aussergewoehnlich, pruefeAlarme, type AlarmKandidat } from './alarm.js';
 import { ladeEinstellungen, type SnowEinstellungen } from './einstellungen.js';
 import { holeAlle, MODELLE, type Ort } from './quellen/openmeteo.js';
 import { jmaDaten, slfDaten, snotelDaten, type Messwert } from './quellen/messnetz.js';
@@ -390,12 +390,22 @@ async function kennzahlen(
  * drei Gebieten (beste Travel Scores zuerst), Tageslimit aus den Einstellungen.
  */
 export async function versendeAlarme(laufId: number | null, alarme: AlarmKandidat[], e: SnowEinstellungen, o: { ohneVersand: boolean; test?: boolean; log?: (z: string) => void }): Promise<{ gesendet: number }> {
+  /* Telegram nur bei wirklich außergewöhnlicher Anomalie (Owner 22.12.2026 07:26: „Ich brauche höchstens bei wirklich
+     außergewöhnlicher Anomalie eine Meldung, aber nicht, wenn es irgendwo auf der Welt geschneit hat“; Schwelle
+     `aussergewoehnlich` in alarm.ts). Alles andere bleibt als Eintrag im Snow Monitor (Dashboard), ungesendet.
+     Test-Alarme (Knopf im Dashboard) prüfen weiter den Versandweg. */
+  if (!o.test) {
+    for (const a of alarme) {
+      if (!a.unterdrueckt && !aussergewoehnlich(a, e.alarm)) a.unterdrueckt = 'nur Dashboard: keine außergewöhnliche Anomalie (Owner 22.12.2026)';
+    }
+  }
   const offen = alarme.filter((a) => !a.unterdrueckt).sort((x, y) => y.bewertung.travel - x.bewertung.travel);
   const heute = o.test ? 0 : await store.alarmNachrichtenHeute();
-  const limitErreicht = !o.test && heute >= e.alarm.maxNachrichtenProTag;
+  /* Höchstens eine Meldung je Tag, auch wenn die Einstellung mehr erlaubt (Owner 22.12.2026). */
+  const limitErreicht = !o.test && heute >= Math.min(e.alarm.maxNachrichtenProTag, 1);
   const senden = limitErreicht ? [] : offen.slice(0, 3);
   for (const a of offen) {
-    if (!senden.includes(a)) a.unterdrueckt = limitErreicht ? `Tageslimit ${e.alarm.maxNachrichtenProTag} Nachrichten erreicht` : 'mehr als drei Gebiete im Lauf (im Dashboard)';
+    if (!senden.includes(a)) a.unterdrueckt = limitErreicht ? `Tageslimit ${Math.min(e.alarm.maxNachrichtenProTag, 1)} Nachricht erreicht` : 'mehr als drei Gebiete im Lauf (im Dashboard)';
   }
   let ok = false;
   if (senden.length && !o.ohneVersand) {

@@ -135,6 +135,31 @@ export function pruefeAlarme(p: {
   return out;
 }
 
+/**
+ * Enge Schwelle für eine Telegram-Meldung (Owner 22.12.2026). ALLE Bedingungen müssen gelten:
+ *   1. Art „Reisegelegenheit“ oder „Bestätigt“ — keine Frühwarnung (Modelle uneins), keine Änderungsmeldung;
+ *   2. Snow Anomaly Score ≥ AUSSERGEWOEHNLICH.anomalieMin (95: Schneelage am obersten Rand dessen, was die Region
+ *      in 30 Jahren ERA5 kennt);
+ *   3. der Schnee ist GEFALLEN und zweifach belegt (Messstation oder ≥ 2 Modellanalysen, `gefallenBelegt`) —
+ *      eine Prognose allein reicht nicht;
+ *   4. die gefallene Menge liegt beim Anderthalbfachen der Alarmschwelle: ≥ 75 cm in 72 h oder ≥ 150 cm in 7 Tagen
+ *      (bei den Vorgaben 50/100 cm);
+ *   5. Datenqualität ≥ 60.
+ * Probe am Bestand 01.–22.12.2026: 43 gesendete Meldungen, davon hätte keine diese Schwelle erreicht (Erciyes:
+ * Anomalie 97, aber 26 cm; Madonna di Campiglio: 78 cm, aber Anomalie 67).
+ */
+export const AUSSERGEWOEHNLICH = { anomalieMin: 95, mengenFaktor: 1.5, datenqualitaetMin: 60 } as const;
+
+export function aussergewoehnlich(a: Pick<AlarmKandidat, 'typ' | 'bewertung' | 'kennzahlen'>, s: SnowEinstellungen['alarm']): boolean {
+  if (a.typ !== 'gelegenheit' && a.typ !== 'bestaetigung') return false;
+  const { bewertung: b, kennzahlen: k } = a;
+  if ((b.anomalie ?? 0) < AUSSERGEWOEHNLICH.anomalieMin) return false;
+  if (b.datenqualitaet < AUSSERGEWOEHNLICH.datenqualitaetMin) return false;
+  const viel = (k.modell.n72 ?? 0) >= AUSSERGEWOEHNLICH.mengenFaktor * s.neuschnee72Cm
+    || (k.modell.n7 ?? 0) >= AUSSERGEWOEHNLICH.mengenFaktor * s.neuschnee7Cm;
+  return viel && gefallenBelegt(k, s).ja;
+}
+
 export const TYP_TEXT: Record<AlarmTyp, string> = {
   fruehwarnung: '🌨️ Frühwarnung',
   gelegenheit: '❄️ Reisegelegenheit',

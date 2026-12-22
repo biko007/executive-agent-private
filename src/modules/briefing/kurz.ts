@@ -33,6 +33,8 @@ export const DASHBOARD_URL = 'https://app.bikobickel.de/dashboard/';
 export const FRISTEN_URL = `${DASHBOARD_URL}?tab=heute`;
 /** Reiter „Sekretariat“ (Owner-Entscheidung 03.12.2026): dort werden Entscheidungen bearbeitet und freigegeben. */
 export const SEKRETARIAT_URL = `${DASHBOARD_URL}?tab=sekretariat`;
+/** Liste „Für Sie“ im Sekretariat — dieselbe Liste wie „Jetzt handeln“ (Owner 22.12.2026). */
+export const FUER_SIE_URL = `${SEKRETARIAT_URL}&ansicht=fuer-sie`;
 export const BANKING_URL = `${DASHBOARD_URL}?tab=banking`;
 
 /* ── Daten ───────────────────────────────────────────────────────────────── */
@@ -68,6 +70,12 @@ export interface HandelnFrist {
   nk?: boolean;
   /** Fingerabdruck für Statusänderung/Owner-Interaktion (z. B. Vorgangsstatus + aktualisiert) — reaktiviert ruhende Punkte (diaet.ts) */
   stand?: string;
+  /**
+   * Punkt aus dem Sekretariat (Owner 22.12.2026, `sekretariat/briefing-stand.ts`): schon nach den Regeln von „Für Sie“
+   * ausgewählt. Die Textregeln für NK-, Info- und cc-Fristen gelten dafür nicht — ein N24-Vorgang zur Freigabe ist
+   * keine NK-Timeline, sondern eine Owner-Entscheidung.
+   */
+  sek?: boolean;
 }
 
 /** Schlüssel eines „Jetzt handeln"-Punkts über Briefings hinweg (Telegram-Diät 29.11.2026). */
@@ -147,6 +155,11 @@ export interface ZuordnungZaehler {
   offen?: number | null;
   /** davon fällig: Frist ≤ 2 Tage oder abgelaufen (Owner 03.12.2026) */
   faellig?: number | null;
+  /**
+   * Stand „Für Sie“ aus dem Sekretariat (Owner 22.12.2026). Ist er da, zählt allein er — gleiche Zahl wie das Dashboard,
+   * unabhängig von der Vorlauf-Suche. Die Vorlauf-Suche liefert dann nur noch die Zeile „Quellen nicht abrufbar“.
+   */
+  fuerSie?: { offen: number; faellig: number; neu: number } | null;
 }
 
 export interface MorgenKurzDaten {
@@ -262,9 +275,10 @@ export function handelnFaellig(fristen: HandelnFrist[]): { faellig: HandelnFrist
   const rang = (f: HandelnFrist) => (f.veraltet ? 3 : f.tage === 0 ? 0 : f.tage < 0 ? 1 : 2);
   /* NK nie einzeln, Info nie (Owner-Vorgabe 15.11.2026: NK-Timelines nur als Link). */
   /* Nur Owner-Handlungen: Info- und cc-Prüffristen nie (Nachträge 2 und 3). */
-  const imFenster = fristen.filter(f => f.tage <= HANDELN_TAGE && !istInfoFrist(f.titel) && !istCcFrist(f.titel));
-  const nk = imFenster.filter(f => f.nk || istNkFrist(f));
-  const faellig = imFenster.filter(f => !(f.nk || istNkFrist(f)))
+  const imFenster = fristen.filter(f => f.tage <= HANDELN_TAGE && (f.sek || (!istInfoFrist(f.titel) && !istCcFrist(f.titel))));
+  const istNk = (f: HandelnFrist) => !f.sek && (f.nk || istNkFrist(f));
+  const nk = imFenster.filter(istNk);
+  const faellig = imFenster.filter(f => !istNk(f))
     .sort((a, b) => rang(a) - rang(b) || (a.tage < 0 && b.tage < 0 ? b.tage - a.tage : a.tage - b.tage)
       || a.bereich.localeCompare(b.bereich));
   return { faellig, nk };
@@ -293,12 +307,14 @@ export function handelnAbschnitt(fristen: HandelnFrist[], ausfall: string[], o: 
   const faellig = o.ohne ? alle.filter(f => !o.ohne!.has(handelnSchluessel(f))) : alle;
   const zeilen = faellig.slice(0, HANDELN_ZEILEN_MAX).map(handelnZeile);
   const mehr = faellig.length - HANDELN_ZEILEN_MAX;
-  if (mehr > 0) zeilen.push(`+ ${mehr} weitere → ${FRISTEN_URL}`);
+  if (mehr > 0) zeilen.push(`+ ${mehr} weitere → ${FUER_SIE_URL}`);
   if (nk.length && o.nkZeile !== false) {
     const ueber = nk.filter(f => f.tage < 0).length;
     zeilen.push(`🏠 NK: ${nk.length} offen${ueber ? ` (${ueber} überfällig)` : ''} → ${FRISTEN_URL}`);
   }
-  if (o.ruhend) zeilen.push(`💤 ${o.ruhend} ruhend${o.ruhendWochen ? `, ältester seit ${o.ruhendWochen} Woche${o.ruhendWochen === 1 ? '' : 'n'}` : ''} → ${FRISTEN_URL}`);
+  /* Telegram-Diät: schon dreimal gezeigte Punkte nur als Zähler. Nicht „ruhend“ nennen — das ist im Sekretariat
+     ein eigener Status (Owner 22.12.2026: Zahlen wie im Dashboard). */
+  if (o.ruhend) zeilen.push(`💤 ${o.ruhend} schon 3× gemeldet${o.ruhendWochen ? `, ältester seit ${o.ruhendWochen} Woche${o.ruhendWochen === 1 ? '' : 'n'}` : ''} → ${FUER_SIE_URL}`);
   if (ausfall.length) zeilen.push(ausfallZeile(ausfall.join(', ')));
   if (!zeilen.length) return [];
   return ['', `${RUBRIK}${o.titel ?? '⚡ Jetzt handeln'}`, ...zeilen];
@@ -330,6 +346,19 @@ function tagAbschnitt(titel: string, termine: KurzTermin[] | null, etappen: Kurz
  */
 export function zuordnungKurz(z: ZuordnungZaehler, nurNeu = false): { zeile: string | null; quellenZeile: string | null } {
   const st = z.stand;
+  if (z.fuerSie) {
+    const fehlend = st ? (st.quellen ?? []).filter(q => !q.ok).map(q => q.name) : [];
+    if (st?.abbruch) fehlend.push(`Vorlauf-Suche (${st.abbruch})`);
+    const { offen, faellig, neu } = z.fuerSie;
+    const quellenZeile = fehlend.length ? `⚠️ Quellen nicht abrufbar: ${fehlend.join(', ')}` : null;
+    if (!offen || (nurNeu && !neu)) return { zeile: null, quellenZeile };
+    const zusatz = [faellig ? `${faellig} fällig` : '', neu ? `${neu} neu` : ''].filter(Boolean).join(', ');
+    return {
+      zeile: nurNeu ? `📋 Für Sie: ${neu} neu seit dem Morgen (${offen} insgesamt) → ${FUER_SIE_URL}`
+        : `📋 Für Sie: ${offen}${zusatz ? ` (${zusatz})` : ''} → ${FUER_SIE_URL}`,
+      quellenZeile,
+    };
+  }
   if (!st) return { zeile: null, quellenZeile: ausfallZeile('Vorlauf-Suche') };
   const fehlend = (st.quellen ?? []).filter(q => !q.ok).map(q => q.name);
   if (st.abbruch) fehlend.push(`Vorlauf-Suche (${st.abbruch})`);

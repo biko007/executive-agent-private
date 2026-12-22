@@ -132,7 +132,7 @@ Voraussetzung: in Saison, Daten ≤ 18 h, Datenqualität ≥ 45. Schwellen (eins
 | Bestätigung | nach gemeldeter Frühwarnung/Gelegenheit (10 Tage): gefallen über Schwelle und belegt (Station oder ≥ 2 Modellanalysen) |
 | Änderung | gemeldete Gelegenheit: Travel < Schwelle − 15 oder Prognose < 50 % der gemeldeten Menge |
 
-Dublettenschutz: je Gebiet und Typ eine Meldung in `sperrTage` (5), außer die Menge ändert sich um ≥ 50 %. Je Lauf **eine** Nachricht (max. 3 Gebiete), je Tag max. 2 Nachrichten (Telegram-Diät). Testalarme (`--test-alarm`) sind als TEST markiert und zählen nicht für den Dublettenschutz. Alle geprüften Alarme stehen mit Grund im Dashboard.
+Dublettenschutz: je Gebiet und Typ eine Meldung in `sperrTage` (5), außer die Menge ändert sich um ≥ 50 %. Je Lauf **eine** Nachricht (max. 3 Gebiete), je Tag max. 2 Nachrichten (Telegram-Diät). **Seit 22.12.2026 (Owner): Telegram nur bei außergewöhnlicher Anomalie** (`alarm.ts` `aussergewoehnlich`: Reisegelegenheit/Bestätigt, Anomalie ≥ 95, Schnee gefallen und zweifach belegt, ≥ 1,5 × Alarmschwelle, Datenqualität ≥ 60) und höchstens 1 Nachricht je Tag; alle anderen Kandidaten stehen ungesendet mit Grund „nur Dashboard“ im Reiter. Testalarme (`--test-alarm`) sind als TEST markiert und zählen nicht für den Dublettenschutz. Alle geprüften Alarme stehen mit Grund im Dashboard.
 
 ## 6. Snow Briefing
 
@@ -140,7 +140,7 @@ Montag und Donnerstag (einstellbar) im Morgenlauf 05:15. Inhalt A–G laut Auftr
 
 | Wert | Wirkung |
 |---|---|
-| `briefing` (Vorgabe) | eine Zeile „❄️ Snow: …" im nächsten Morgenbriefing von Hans Dampf (innerhalb 24 h, genau einmal, Vermerk erst nach Zustellung), voller Bericht im Dashboard. Begründung: Projektregel 15.11.2026 und Telegram-Diät – Übersichten ins Dashboard |
+| `briefing` (Vorgabe) | seit 22.12.2026 nur noch im Dashboard (Owner: „Ich wollte nur eine Schnee-Seite“); bis dahin eine Zeile „❄️ Snow: …" im nächsten Morgenbriefing von Hans Dampf (innerhalb 24 h, genau einmal, Vermerk erst nach Zustellung), voller Bericht im Dashboard. Begründung: Projektregel 15.11.2026 und Telegram-Diät – Übersichten ins Dashboard |
 | `telegram` | eigene Telegram-Nachricht (≤ 3.600 Zeichen) |
 | `beide` / `aus` | beides / nur Dashboard |
 
