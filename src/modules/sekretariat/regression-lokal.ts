@@ -7,8 +7,8 @@
  * - dieselben Prompts wie beim Opus-Lauf (`bewerteMitKi` baut sie; die Systemblöcke werden nur aneinandergehängt,
  *   weil Ollama keine Cache-Blöcke kennt);
  * - Denkmodus je Anfrage ausdrücklich gesetzt (Ollama `/api/chat`, Feld `think`; Doku docs.ollama.com/capabilities/thinking);
- * - Kontext wird nicht verändert (keine `num_ctx`-Vorgabe); `prompt_eval_count` und `done_reason` je Fall werden
- *   festgehalten, damit nichts still abgeschnitten wird.
+ * - Kontext wird nur mit `--lokal-ctx` gesetzt (`num_ctx` je Anfrage), sonst gilt die Voreinstellung des Mac;
+ *   `prompt_eval_count` und `done_reason` je Fall werden festgehalten, damit nichts still abgeschnitten wird.
  * Adresse: `--lokal-url` oder `config/ki-mac.json` (keine env-/Secret-Datei).
  */
 import fs from 'node:fs';
@@ -21,6 +21,9 @@ export const LOKAL_ZEIT_MS = 15 * 60_000;
 export const LOKAL_VERSUCHE = 2;
 /** Ausgabegrenze wie beim Opus-Lauf (max_tokens 8000). */
 export const LOKAL_MAX_AUSGABE = 8000;
+/** Mit Denken zählt Ollama die Denk-Tokens in num_predict mit; 8000 würde die Antwort abschneiden (Auftrag
+    ki-mac-fehleranalyse-hebel, 23.12.2026). */
+export const LOKAL_MAX_AUSGABE_DENKEN = 32768;
 
 export class MacNichtErreichbar extends Error {
   constructor(m: string) { super(`Mac nicht erreichbar: ${m}`); this.name = 'MacNichtErreichbar'; }
@@ -28,13 +31,16 @@ export class MacNichtErreichbar extends Error {
 
 export const istLokal = (modell: string): boolean => modell.startsWith(LOKAL_PRAEFIX);
 
-/** `lokal:gruendlich` → { name: 'gruendlich', denken: false }; `lokal:gruendlich+denken` → denken: true. */
-export function lokalModell(modell: string): { name: string; denken: boolean } {
-  const rest = modell.slice(LOKAL_PRAEFIX.length);
+/** `lokal:gruendlich` → { name: 'gruendlich', denken: false }; `lokal:gruendlich+denken` → denken: true.
+    `#<marke>` am Ende (z. B. `lokal:frei#2`) trennt einen Wiederholungslauf im Ergebnisspeicher, ändert das Modell nicht. */
+export function lokalModell(modell: string): { name: string; denken: boolean; marke: string | null } {
+  let rest = modell.slice(LOKAL_PRAEFIX.length);
+  const m = rest.match(/#([\w-]+)$/);
+  if (m) rest = rest.slice(0, -m[0].length);
   const denken = rest.endsWith('+denken');
   const name = denken ? rest.slice(0, -'+denken'.length) : rest;
   if (!/^[\w.:/-]+$/.test(name)) throw new Error(`ungültiger lokaler Modellname: ${rest}`);
-  return { name, denken };
+  return { name, denken, marke: m ? m[1] : null };
 }
 
 /** Adresse aus Parameter, sonst aus config/ki-mac.json. */
@@ -69,13 +75,16 @@ export async function pruefeMac(url: string, f: Fetch = fetch as any): Promise<s
  * `beiAntwort` bekommt je Anfrage die Messwerte.
  */
 export function lokalClient(url: string, modell: string, beiAntwort: (a: LokalAntwort) => void, f: Fetch = fetch as any,
-  zeitMs = LOKAL_ZEIT_MS): KiClient {
+  zeitMs = LOKAL_ZEIT_MS, opt: { ctx?: number } = {}): KiClient {
   const { name, denken } = lokalModell(modell);
+  /* `ctx`: Kontext je Anfrage (num_ctx), nur wenn ausdrücklich gesetzt (z. B. Bibliotheksmodell ohne Voreinstellung). */
+  const options: Record<string, number> = { num_predict: denken ? LOKAL_MAX_AUSGABE_DENKEN : LOKAL_MAX_AUSGABE };
+  if (opt.ctx) options.num_ctx = opt.ctx;
   return async (system, nutzer) => {
     const systemText = (Array.isArray(system) ? system : [system]).filter((b) => b.trim()).join('\n\n');
     const body = JSON.stringify({
       model: name, stream: false, think: denken, keep_alive: '30m',
-      options: { num_predict: LOKAL_MAX_AUSGABE },
+      options,
       messages: [{ role: 'system', content: systemText }, { role: 'user', content: nutzer }],
     });
     const start = Date.now();

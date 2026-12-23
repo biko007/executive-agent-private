@@ -28,6 +28,7 @@ import { ladeKontext } from '../src/modules/sekretariat/kontext.js';
 import { ladeRegeln } from '../src/modules/mail-register/relevanz.js';
 import { regelnMitEigenenAdressen } from '../src/modules/neuheiten/mail-lauf.js';
 import { query, closePool } from '../src/shared/db/index.js';
+import { vergleichsClient, vergleichsKosten, vergleichsModell } from '../src/modules/sekretariat/regression-cloud.js';
 import { istLokal, lokalClient, lokalUrl, lokalModell, pruefeMac, MacNichtErreichbar, FREMDE_SCHRIFT, englischeEinsprengsel, type LokalAntwort } from '../src/modules/sekretariat/regression-lokal.js';
 import {
   REGRESSION_ABLAGE, ladeFaelle, speichereFaelle, ausModelltest, faelleAusKorrekturen, faelleAusOwnerEntscheidungen, pflichtFaelle, nurOwnerFaelle, ORIGINAL_WEG, ladeErgebnisse, merkeErgebnis, gespeichert, fallInhalt, KOSTEN_JE_FALL_USD, imGateUmfang, hintergrundAuswahl, HINTERGRUND_JE_TAG, ladePruefkosten, merkePruefkosten, berlinDatum, summePruefkosten, pruefeAntwort, kiStand, haengeLauf, gate, ladeLaeufe,
@@ -84,7 +85,11 @@ async function nachziehen(s: any): Promise<Fall[]> {
 /* Testadapter „lokal“ (Auftrag ki-mac-regression-lokal, 22.12.2026): `--modell lokal:<name>[+denken]` misst gegen den KI-Mac.
    Strikt nacheinander, kein Cloud-Ausweichen, kein Gate-Eintrag, keine Prüfkosten; Messwerte je Fall in lokal-messung.jsonl. */
 const LOKAL = istLokal(MODELL);
+const VERGLEICH = !LOKAL && MODELL !== SEK_MODELL && (MODELL.includes('@') || vergleichsKosten(MODELL, 0, 0) !== null);
 const NUR_MESSEN = process.argv.includes('--nur-messen');
+/* `--nur-messen --prompt-ablage <dir>` (Auftrag ki-mac-fehleranalyse-hebel, 23.12.2026): den vollständigen Prompt je Fall
+   als <kennung>.txt ablegen, ohne Modellaufruf — Grundlage der Fehleranalyse (stand der richtige Vorgang im Prompt?). */
+const PROMPT_ABLAGE = NUR_MESSEN ? arg('--prompt-ablage') : undefined;
 const LOKAL_URL = LOKAL ? lokalUrl(arg('--lokal-url'), path.join(import.meta.dir, '..')) : '';
 
 async function main() {
@@ -118,12 +123,23 @@ async function main() {
   const groessen: { kennung: string; system: number; nutzer: number }[] = [];
   let aktuell = '';
   const ki = NUR_MESSEN
-    ? (async (sys: string | string[], nutzer: string) => { groessen.push({ kennung: aktuell, system: (Array.isArray(sys) ? sys.join('\n\n') : sys).length, nutzer: nutzer.length }); throw new Error('nur messen'); }) as any
-    : LOKAL ? lokalClient(LOKAL_URL, MODELL, (a) => antworten.push(a)) : anthropicClient(env('ANTHROPIC_API_KEY'), MODELL, 8000);
+    ? (async (sys: string | string[], nutzer: string) => {
+      const sysText = Array.isArray(sys) ? sys.join('\n\n') : sys;
+      groessen.push({ kennung: aktuell, system: sysText.length, nutzer: nutzer.length });
+      if (PROMPT_ABLAGE) { fs.mkdirSync(PROMPT_ABLAGE, { recursive: true }); fs.writeFileSync(path.join(PROMPT_ABLAGE, `${aktuell}.txt`), `${sysText}\n\n=====NUTZER=====\n\n${nutzer}`); }
+      throw new Error('nur messen'); }) as any
+    : LOKAL ? lokalClient(LOKAL_URL, MODELL, (a) => antworten.push(a), undefined, undefined, { ctx: arg('--lokal-ctx') ? Number(arg('--lokal-ctx')) : undefined })
+      /* Modellvergleich mit Aufwand (`<modell>@<aufwand>`) oder Modell ohne Preis in ki.ts (ki-mac-fehleranalyse-hebel). */
+      : VERGLEICH ? vergleichsClient(env('ANTHROPIC_API_KEY'), MODELL, 8000) : anthropicClient(env('ANTHROPIC_API_KEY'), MODELL, 8000);
   let macAusfaelle = 0, macAbbruch = '';
   const messung = (z: Record<string, unknown>) => { if (LOKAL && !NUR_MESSEN) fs.appendFileSync(path.join(REGRESSION_ABLAGE, 'lokal-messung.jsonl'), `${JSON.stringify({ zeit: new Date().toISOString(), modell: MODELL, stand, ...z })}\n`); };
   const korrekturen = ladeKorrekturen(Z);
-  const vektorSpeicher = new VektorSpeicher(vektorDatei(Z));
+  /* `--ohne-eigenes` (nur mit --prompt-ablage): Kandidaten so suchen, als wäre die Mail noch keinem Vorgang zugeordnet —
+     wie beim ersten Eintreffen im Stundenlauf. Vektorcache dann als Kopie in der Prompt-Ablage (Betriebsdatei bleibt). */
+  const OHNE_EIGENES = !!PROMPT_ABLAGE && process.argv.includes('--ohne-eigenes');
+  const vektorPfad = OHNE_EIGENES ? path.join(PROMPT_ABLAGE!, 'vektoren-kopie.json') : vektorDatei(Z);
+  if (OHNE_EIGENES && !fs.existsSync(vektorPfad) && fs.existsSync(vektorDatei(Z))) { fs.mkdirSync(PROMPT_ABLAGE!, { recursive: true }); fs.copyFileSync(vektorDatei(Z), vektorPfad); }
+  const vektorSpeicher = new VektorSpeicher(vektorPfad);
   const objekte = ((basis as any).objekte ?? []).map((o: any) => o.kuerzel);
 
   let kosten = 0, objektOk = 0, vorgangOk = 0, bewertet = 0, fehler = 0, relevanzFaelle = 0, relevanzOk = 0;
@@ -164,15 +180,17 @@ async function main() {
       text: `${String(ans.text ?? '')}${pdf ? `\n\n${pdf}` : ''}`.slice(0, KI_TEXT_MAX), anhaenge: ans.anhaenge.map((a: any) => a.name), messageId: st.messageId, threadIds: st.threadIds };
     try {
       /* Kandidaten wie im Stundenlauf (lauf.ts): Nummer, Gegenüber, Hybridsuche über alle Vorgänge, passende Korrekturen. */
-      const kNummer = kandidatenNachNummer(e, s.vorgaenge as any, s.elemente as any);
-      const passend = kandidatenNachGegenueber(e, s.vorgaenge as any, s.elemente as any, objekte);
+      const vg: any[] = OHNE_EIGENES ? s.vorgaenge.map((x: any) => (x.elemente.includes(f.kennung) ? { ...x, elemente: x.elemente.filter((k: string) => k !== f.kennung) } : x)) : s.vorgaenge;
+      const kNummer = kandidatenNachNummer(e, vg as any, s.elemente as any);
+      const passend = kandidatenNachGegenueber(e, vg as any, s.elemente as any, objekte);
       const gesehen = new Set([...kNummer, ...passend].map((z) => z.split(' | ')[0].trim()));
-      const hybrid = (await sucheKandidaten({ typ: e.typ, quelle: e.quelle, titel: e.titel, von: e.von, text: e.text }, s.vorgaenge as any, s.elemente as any,
+      const hybrid = (await sucheKandidaten({ typ: e.typ, quelle: e.quelle, titel: e.titel, von: e.von, text: e.text }, vg as any, s.elemente as any,
         { vektor: async (t) => (await einbetten(t))?.vektoren ?? null, speicher: vektorSpeicher })).filter((k) => !gesehen.has(k.kennung)).map((k) => k.zeile);
       const beispiele = passendeKorrekturen(korrekturen, { titel: e.titel, text: e.text, von: e.von });
       antworten = []; aktuell = f.kennung;
       const a: any = await bewerteMitKi(e, kontext as any, ki, kNummer, [...passend, ...hybrid], beispiele);
-      if (!LOKAL) kosten += kostenUsd(a.tokensEin, a.tokensAus, a.cacheLesen ?? 0, a.cacheSchreiben ?? 0, MODELL);
+      if (!LOKAL) kosten += (VERGLEICH ? vergleichsKosten(vergleichsModell(MODELL).modell, a.tokensEin, a.tokensAus, a.cacheLesen ?? 0, a.cacheSchreiben ?? 0) : null)
+        ?? kostenUsd(a.tokensEin, a.tokensAus, a.cacheLesen ?? 0, a.cacheSchreiben ?? 0, MODELL);
       if (LOKAL) {
         const b: any = a.bewertung;
         const frei = b ? [b.begruendung, b.naechsterSchritt, b.kurzfassung, b.erwartet, b.vorgang?.titel].filter(Boolean).join(' ') : '';
@@ -211,14 +229,14 @@ async function main() {
     pflichtSoll: faelle.filter((f) => typeof f.soll.relevant === 'boolean').length - entfallen.length, pflichtEntfallen: entfallen.length, wiederverwendet, geschaetztUsd, umfang: (hintergrund ? 'hintergrund' : voll ? 'voll' : 'pflicht') as 'voll' | 'pflicht' | 'hintergrund', imUmfang: faelle.length };
   if (kosten > 0) merkePruefkosten({ zeit: lauf.zeit, datum: berlinDatum(), usd: lauf.kostenUsd, art: hintergrund ? 'hintergrund' : 'regression', auftrag: AUFTRAG });
   if (NUR_MESSEN) {
-    fs.writeFileSync(path.join(REGRESSION_ABLAGE, 'lokal-promptgroessen.json'), JSON.stringify(groessen));
+    if (!PROMPT_ABLAGE) fs.writeFileSync(path.join(REGRESSION_ABLAGE, 'lokal-promptgroessen.json'), JSON.stringify(groessen));
     const z = groessen.map((g2) => g2.system + g2.nutzer).sort((x, y) => x - y);
     console.log(JSON.stringify({ nurMessen: true, faelle: groessen.length, medianZeichen: z[Math.floor(z.length / 2)] ?? 0, maxZeichen: z.at(-1) ?? 0 }));
     return;
   }
   if (LOKAL) {
     /* Lokal: eigene Laufzeile, nie laeufe.jsonl (Gate), nie Prüfkosten. */
-    fs.appendFileSync(path.join(REGRESSION_ABLAGE, 'lokal-laeufe.jsonl'), `${JSON.stringify({ ...lauf, vollstaendig: n >= faelle.length && !macAbbruch, macAbbruch: macAbbruch || null, url: LOKAL_URL, denken: lokalModell(MODELL).denken })}\n`);
+    fs.appendFileSync(path.join(REGRESSION_ABLAGE, 'lokal-laeufe.jsonl'), `${JSON.stringify({ ...lauf, vollstaendig: n >= faelle.length && !macAbbruch, macAbbruch: macAbbruch || null, url: LOKAL_URL, denken: lokalModell(MODELL).denken, ctx: arg('--lokal-ctx') ? Number(arg('--lokal-ctx')) : null })}\n`);
     console.log(JSON.stringify({ ...lauf, macAbbruch: macAbbruch || null }));
     return;
   }

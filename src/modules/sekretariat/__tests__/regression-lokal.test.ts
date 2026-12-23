@@ -5,7 +5,7 @@
 import { describe, test, expect } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { lokalClient, lokalModell, pruefeMac, MacNichtErreichbar, istLokal, englischeEinsprengsel, FREMDE_SCHRIFT, LOKAL_MAX_AUSGABE } from '../regression-lokal.js';
+import { lokalClient, lokalModell, pruefeMac, MacNichtErreichbar, istLokal, englischeEinsprengsel, FREMDE_SCHRIFT, LOKAL_MAX_AUSGABE, LOKAL_MAX_AUSGABE_DENKEN } from '../regression-lokal.js';
 
 const antwort = (d: any) => ({ ok: true, status: 200, json: async () => d, text: async () => JSON.stringify(d) });
 
@@ -13,8 +13,11 @@ describe('regression-lokal', () => {
   test('Modellname und Denkmodus', () => {
     expect(istLokal('lokal:gruendlich')).toBe(true);
     expect(istLokal('claude-opus-5-5')).toBe(false);
-    expect(lokalModell('lokal:gruendlich')).toEqual({ name: 'gruendlich', denken: false });
-    expect(lokalModell('lokal:gruendlich+denken')).toEqual({ name: 'gruendlich', denken: true });
+    expect(lokalModell('lokal:gruendlich')).toEqual({ name: 'gruendlich', denken: false, marke: null });
+    expect(lokalModell('lokal:gruendlich+denken')).toEqual({ name: 'gruendlich', denken: true, marke: null });
+    /* Wiederholungslauf (ki-mac-fehleranalyse-hebel): Marke trennt nur den Ergebnisspeicher. */
+    expect(lokalModell('lokal:frei#2')).toEqual({ name: 'frei', denken: false, marke: '2' });
+    expect(lokalModell('lokal:qwen3.8:27b-q4_K_M')).toEqual({ name: 'qwen3.8:27b-q4_K_M', denken: false, marke: null });
     expect(() => lokalModell('lokal:a b')).toThrow();
   });
 
@@ -36,6 +39,12 @@ describe('regression-lokal', () => {
     const mitDenken: any[] = [];
     await lokalClient('http://mac:11434', 'lokal:gruendlich+denken', () => {}, (async (_u: string, init: any) => { mitDenken.push(JSON.parse(init.body)); return antwort({ message: { content: '' } }); }) as any)('S', 'N');
     expect(mitDenken[0].think).toBe(true);
+    expect(mitDenken[0].options).toEqual({ num_predict: LOKAL_MAX_AUSGABE_DENKEN });
+    /* num_ctx nur, wenn ausdrücklich gesetzt; Marke geht nicht an Ollama. */
+    const mitCtx: any[] = [];
+    await lokalClient('http://mac:11434', 'lokal:frei#2', () => {}, (async (_u: string, init: any) => { mitCtx.push(JSON.parse(init.body)); return antwort({ message: { content: '' } }); }) as any, undefined, { ctx: 65536 })('S', 'N');
+    expect(mitCtx[0].model).toBe('frei');
+    expect(mitCtx[0].options).toEqual({ num_predict: LOKAL_MAX_AUSGABE, num_ctx: 65536 });
   });
 
   test('ein Wiederholungsversuch; Netzfehler zweimal → MacNichtErreichbar, kein anderer Dienst', async () => {
