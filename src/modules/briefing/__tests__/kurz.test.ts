@@ -203,9 +203,12 @@ describe('Kurzfassung Morgen', () => {
     expect(h.join('\n')).toContain('⚠️ Sekretariat — Info: nur zur Kenntnis: heute');
     expect(h.join('\n')).not.toContain('🏠 NK');
   });
-  test('ruhende Punkte nur als Zähler', () => {
-    expect(morgenKurzZeilen(morgenDaten({ ruhend: 5 })).join('\n')).toContain(`💤 5 schon 3× gemeldet → ${FUER_SIE_URL}`);
-    expect(text).not.toContain('schon 3× gemeldet');
+  test('„Jetzt handeln“ entfernt (Owner 23.12.2026 12:35): kein Block, kein Zähler, keine Fristzeile im Morgenbriefing', () => {
+    const t = morgenKurzZeilen(morgenDaten({ ruhend: 5 })).join('\n');
+    expect(t).not.toContain('Jetzt handeln');
+    expect(t).not.toContain('schon 3× gemeldet');
+    expect(t).not.toContain('🏠 NK');
+    expect(text).not.toContain('⚡');
   });
   test('kein Banking, keine Gesundheit, kein Trading, keine cc-Aufträge, kein Posteingang ohne Anlass', () => {
     expect(text).not.toMatch(/Kontensumme|Konten mit Saldo|Gewicht|HRV|Readiness|Trading|cc-Aufträge|Posteingang|Entwürfe/);
@@ -242,7 +245,7 @@ describe('Kurzfassung Morgen', () => {
     const html = alsTelegramHtml(zeilen);
     expect(html.startsWith('<b>☀️ Morgenbriefing So 15.11.</b>')).toBe(true);
     expect(html.length).toBeLessThan(4096);
-    expect(zeilen.some(z => z.startsWith(RUBRIK + '⚡ Jetzt handeln'))).toBe(true);
+    expect(zeilen.some(z => z.startsWith(RUBRIK + '⚡ Jetzt handeln'))).toBe(false);
   });
 });
 

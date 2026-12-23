@@ -105,10 +105,11 @@ describe('Abend = Delta', () => {
     const text = abendKurzZeilen(basis()).join('\n');
     expect(text).not.toContain('Steuer A');
     expect(text).not.toContain('Antwort B');
-    expect(text).toContain('⚡ Neu seit dem Morgen');
-    expect(text).toContain('Neue Frist D');
+    /* „Jetzt handeln“/„Neu seit dem Morgen“ entfernt (Owner 23.12.2026 12:35): abends keine Fristzeilen mehr. */
+    expect(text).not.toContain('⚡ Neu seit dem Morgen');
+    expect(text).not.toContain('Neue Frist D');
     expect(text).not.toContain('🏠 NK');
-    expect(abendKurzZeilen(basis({ nkMorgen: 0 })).join('\n')).toContain('🏠 NK: 1 offen');
+    expect(abendKurzZeilen(basis({ nkMorgen: 0 })).join('\n')).not.toContain('🏠 NK');
   });
 
   test('nichts Neues → kein „Jetzt handeln"-Abschnitt; Zuordnungsfragen nur bei neuen', () => {
@@ -141,10 +142,10 @@ describe('Abend = Delta', () => {
     expect(abendKurzZeilen(basis({ ccLogin: '⚠️ cc-Login nicht abrufbar' })).join('\n')).toContain('cc-Login nicht abrufbar');
   });
 
-  test('ohne Morgenstand: wie bisher alle Fristen', () => {
+  test('ohne Morgenstand: auch dann kein „Jetzt handeln“ (Owner 23.12.2026)', () => {
     const text = abendKurzZeilen(basis({ morgenGezeigt: null })).join('\n');
-    expect(text).toContain('⚡ Jetzt handeln');
-    expect(text).toContain('Steuer A');
+    expect(text).not.toContain('⚡ Jetzt handeln');
+    expect(text).not.toContain('Steuer A');
   });
 
   test('morgenVon nur für denselben Briefingtag', () => {

@@ -415,7 +415,8 @@ export function morgenKurzZeilen(d: MorgenKurzDaten): string[] {
     : `morgen: ${d.termineMorgen === 0 ? 'keine Termine' : `${d.termineMorgen} Termin${d.termineMorgen === 1 ? '' : 'e'}`}`;
   zeilen.push(...tagAbschnitt('📆 Heute', d.termineHeute, d.etappenHeute, morgen));
 
-  zeilen.push(...handelnAbschnitt(d.fristen, d.fristAusfall, { ruhend: d.ruhend, ruhendWochen: d.ruhendWochen }));
+  /* „⚡ Jetzt handeln“ ersatzlos entfernt (Owner 23.12.2026 12:35: Inhalt falsch, nicht mehr zeigen). `handelnAbschnitt`
+     bleibt als Funktion bestehen; die Vollfassung im Dashboard ist davon nicht berührt. */
 
   const z = zuordnungKurz(d.zuordnung);
 
@@ -460,15 +461,8 @@ export function abendKurzZeilen(d: AbendKurzDaten): string[] {
   if (d.wetterMorgen !== undefined) zeilen.push(wetterMorgenZeile(d.wetterMorgen));
   zeilen.push(...tagAbschnitt('📆 Morgen', d.termineMorgen, d.etappenMorgen));
 
+  /* „⚡ Neu seit dem Morgen“ bzw. „⚡ Jetzt handeln“ abends ersatzlos entfernt (Owner 23.12.2026 12:35). */
   const delta = Array.isArray(d.morgenGezeigt);
-  if (delta) {
-    const nkJetzt = handelnFaellig(d.fristen).nk.length;
-    zeilen.push(...handelnAbschnitt(d.fristen, d.fristAusfall, {
-      ohne: new Set(d.morgenGezeigt), nkZeile: d.nkMorgen == null || nkJetzt !== d.nkMorgen, titel: '⚡ Neu seit dem Morgen',
-    }));
-  } else {
-    zeilen.push(...handelnAbschnitt(d.fristen, d.fristAusfall));
-  }
 
   const sonstiges: string[] = [];
   const e = d.erledigtSeitMorgen;
