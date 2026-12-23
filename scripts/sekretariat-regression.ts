@@ -28,6 +28,7 @@ import { ladeKontext } from '../src/modules/sekretariat/kontext.js';
 import { ladeRegeln } from '../src/modules/mail-register/relevanz.js';
 import { regelnMitEigenenAdressen } from '../src/modules/neuheiten/mail-lauf.js';
 import { query, closePool } from '../src/shared/db/index.js';
+import { varianteClient, VARIANTEN } from '../src/modules/sekretariat/regression-varianten.js';
 import { vergleichsClient, vergleichsKosten, vergleichsModell } from '../src/modules/sekretariat/regression-cloud.js';
 import { istLokal, lokalClient, lokalUrl, lokalModell, pruefeMac, MacNichtErreichbar, FREMDE_SCHRIFT, englischeEinsprengsel, type LokalAntwort } from '../src/modules/sekretariat/regression-lokal.js';
 import {
@@ -85,6 +86,11 @@ async function nachziehen(s: any): Promise<Fall[]> {
 /* Testadapter „lokal“ (Auftrag ki-mac-regression-lokal, 22.12.2026): `--modell lokal:<name>[+denken]` misst gegen den KI-Mac.
    Strikt nacheinander, kein Cloud-Ausweichen, kein Gate-Eintrag, keine Prüfkosten; Messwerte je Fall in lokal-messung.jsonl. */
 const LOKAL = istLokal(MODELL);
+/* `--variante <name>` (ki-mac-cloud-laeufe-folgepost): Zusatzgrundsatz nur im Messlauf; Kennung `<modell>~<name>` trennt
+   Ergebnisspeicher und Laufzeile vom unveränderten Prompt — das Gate zählt nur die Kennung SEK_MODELL. */
+const VARIANTE = arg('--variante');
+if (VARIANTE && !VARIANTEN[VARIANTE]) throw new Error(`unbekannte Variante: ${VARIANTE}`);
+const KENNUNG = VARIANTE ? `${MODELL}~${VARIANTE}` : MODELL;
 const VERGLEICH = !LOKAL && MODELL !== SEK_MODELL && (MODELL.includes('@') || vergleichsKosten(MODELL, 0, 0) !== null);
 const NUR_MESSEN = process.argv.includes('--nur-messen');
 /* `--nur-messen --prompt-ablage <dir>` (Auftrag ki-mac-fehleranalyse-hebel, 23.12.2026): den vollständigen Prompt je Fall
@@ -106,9 +112,9 @@ async function main() {
      `--hintergrund` (Timer regression-hintergrund, täglich): 25 übrige Fälle ohne Ergebnis für den KI-Stand; zählt nicht
      fürs Gate, hält kein Ausrollen auf, Report nur bei Abweichungen. */
   const hintergrund = process.argv.includes('--hintergrund');
-  const voll = !hintergrund && (process.argv.includes('--voll') || MODELL !== SEK_MODELL);
+  const voll = !hintergrund && (process.argv.includes('--voll') || KENNUNG !== SEK_MODELL);
   const stand = kiStand(path.join(import.meta.dir, '../src/modules/sekretariat'));
-  const speicher = process.argv.includes('--alle-neu') ? new Map() : ladeErgebnisse(stand, MODELL);
+  const speicher = process.argv.includes('--alle-neu') ? new Map() : ladeErgebnisse(stand, KENNUNG);
   const faelle = hintergrund ? hintergrundAuswahl(alleFaelle, speicher, Number(arg('--anzahl') ?? HINTERGRUND_JE_TAG))
     : voll ? alleFaelle : alleFaelle.filter(imGateUmfang);
   const AUFTRAG = arg('--auftrag');
@@ -122,7 +128,7 @@ async function main() {
   let antworten: LokalAntwort[] = [];
   const groessen: { kennung: string; system: number; nutzer: number }[] = [];
   let aktuell = '';
-  const ki = NUR_MESSEN
+  const kiRoh = NUR_MESSEN
     ? (async (sys: string | string[], nutzer: string) => {
       const sysText = Array.isArray(sys) ? sys.join('\n\n') : sys;
       groessen.push({ kennung: aktuell, system: sysText.length, nutzer: nutzer.length });
@@ -131,8 +137,9 @@ async function main() {
     : LOKAL ? lokalClient(LOKAL_URL, MODELL, (a) => antworten.push(a), undefined, undefined, { ctx: arg('--lokal-ctx') ? Number(arg('--lokal-ctx')) : undefined })
       /* Modellvergleich mit Aufwand (`<modell>@<aufwand>`) oder Modell ohne Preis in ki.ts (ki-mac-fehleranalyse-hebel). */
       : VERGLEICH ? vergleichsClient(env('ANTHROPIC_API_KEY'), MODELL, 8000) : anthropicClient(env('ANTHROPIC_API_KEY'), MODELL, 8000);
+  const ki = VARIANTE ? varianteClient(kiRoh, VARIANTE) : kiRoh;
   let macAusfaelle = 0, macAbbruch = '';
-  const messung = (z: Record<string, unknown>) => { if (LOKAL && !NUR_MESSEN) fs.appendFileSync(path.join(REGRESSION_ABLAGE, 'lokal-messung.jsonl'), `${JSON.stringify({ zeit: new Date().toISOString(), modell: MODELL, stand, ...z })}\n`); };
+  const messung = (z: Record<string, unknown>) => { if (LOKAL && !NUR_MESSEN) fs.appendFileSync(path.join(REGRESSION_ABLAGE, 'lokal-messung.jsonl'), `${JSON.stringify({ zeit: new Date().toISOString(), modell: KENNUNG, stand, ...z })}\n`); };
   const korrekturen = ladeKorrekturen(Z);
   /* `--ohne-eigenes` (nur mit --prompt-ablage): Kandidaten so suchen, als wäre die Mail noch keinem Vorgang zugeordnet —
      wie beim ersten Eintreffen im Stundenlauf. Vektorcache dann als Kopie in der Prompt-Ablage (Betriebsdatei bleibt). */
@@ -205,7 +212,7 @@ async function main() {
       }
       if (!a.bewertung) { nicht('keine Bewertung'); return; }
       const antwort = { objekt: a.bewertung.objekt ?? null, bestehend: a.bewertung.vorgang?.bestehend ?? null, relevant: a.bewertung.relevant };
-      merkeErgebnis({ stand, modell: MODELL, kennung: f.kennung, inhalt: fallInhalt(f), ...antwort, zeit: new Date().toISOString() });
+      merkeErgebnis({ stand, modell: KENNUNG, kennung: f.kennung, inhalt: fallInhalt(f), ...antwort, zeit: new Date().toISOString() });
       auswerten(antwort);
     } catch (x: any) {
       if (LOKAL) {
@@ -225,7 +232,7 @@ async function main() {
       await eine(faelle[n++]);
     }
   }));
-  const lauf = { zeit: new Date().toISOString(), stand, modell: MODELL, faelle: faelle.length, bewertet, objektOk, vorgangOk, kostenUsd: Math.round(kosten * 100) / 100, fehler, relevanzFaelle, relevanzOk,
+  const lauf = { zeit: new Date().toISOString(), stand, modell: KENNUNG, faelle: faelle.length, bewertet, objektOk, vorgangOk, kostenUsd: Math.round(kosten * 100) / 100, fehler, relevanzFaelle, relevanzOk,
     pflichtSoll: faelle.filter((f) => typeof f.soll.relevant === 'boolean').length - entfallen.length, pflichtEntfallen: entfallen.length, wiederverwendet, geschaetztUsd, umfang: (hintergrund ? 'hintergrund' : voll ? 'voll' : 'pflicht') as 'voll' | 'pflicht' | 'hintergrund', imUmfang: faelle.length };
   if (kosten > 0) merkePruefkosten({ zeit: lauf.zeit, datum: berlinDatum(), usd: lauf.kostenUsd, art: hintergrund ? 'hintergrund' : 'regression', auftrag: AUFTRAG });
   if (NUR_MESSEN) {
@@ -243,12 +250,12 @@ async function main() {
   /* Abgebrochener Lauf zählt nicht als Lauf für das Gate. */
   if (!hintergrund && n >= faelle.length && kosten <= MAX_USD) haengeLauf(lauf);
   const g = gate(ladeLaeufe(), stand, MODELL);
-  const offenDanach = hintergrundAuswahl(alleFaelle, ladeErgebnisse(stand, MODELL), Number.MAX_SAFE_INTEGER).length;
+  const offenDanach = hintergrundAuswahl(alleFaelle, ladeErgebnisse(stand, KENNUNG), Number.MAX_SAFE_INTEGER).length;
   if (hintergrund) {
     console.error(`Hintergrund: ${faelle.length} Fälle, ${abweichungen.length} Abweichungen, ${lauf.kostenUsd} $, noch offen ${offenDanach}`);
     if (!abweichungen.length) { console.log(JSON.stringify({ ...lauf, offenDanach })); return; }
   }
-  const name = `report-sekretariat-regression-${MODELL === SEK_MODELL ? '' : 'vergleich-'}${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '').replace(/^(\d{8})(\d{4})$/, '$1-$2')}.md`;
+  const name = `report-sekretariat-regression-${KENNUNG === SEK_MODELL ? '' : 'vergleich-'}${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '').replace(/^(\d{8})(\d{4})$/, '$1-$2')}.md`;
   /* `--ablage`: Report nur in die Regressionsablage (z. B. Modellvergleich innerhalb eines Auftrags, der selbst berichtet). */
   const ziel = process.argv.includes('--ablage') ? REGRESSION_ABLAGE : path.join(os.homedir(), 'bikosoc-spec');
   fs.writeFileSync(path.join(ziel, name), [
@@ -256,7 +263,7 @@ async function main() {
     `status: ${hintergrund ? 'hinweis' : g.ok ? 'ok' : 'fehler'}`,
     hintergrund ? `aufgabe: Hintergrundprüfung übriger Regressionsfälle (${faelle.length} heute, noch ${offenDanach} offen), zählt nicht fürs Gate`
       : 'aufgabe: Regressionslauf über die Pflichtfälle aus Owner-Entscheidungen (Punkt 7)',
-    `ergebnis: [ "Objekt ${objektOk}/${bewertet}, Vorgang ${vorgangOk}/${bewertet}, Pflicht-Relevanz ${relevanzOk}/${relevanzFaelle}", "${faelle.length}/${alleFaelle.length} Fälle (${hintergrund ? 'Hintergrund' : voll ? 'voll' : 'nur Pflichtfälle'}, ${wiederverwendet} aus dem Ergebnisspeicher), ${fehler} nicht prüfbar, ${lauf.kostenUsd} $ (geschätzt ${geschaetztUsd} $)", "KI-Stand ${stand}, Modell ${MODELL}" ]`,
+    `ergebnis: [ "Objekt ${objektOk}/${bewertet}, Vorgang ${vorgangOk}/${bewertet}, Pflicht-Relevanz ${relevanzOk}/${relevanzFaelle}", "${faelle.length}/${alleFaelle.length} Fälle (${hintergrund ? 'Hintergrund' : voll ? 'voll' : 'nur Pflichtfälle'}, ${wiederverwendet} aus dem Ergebnisspeicher), ${fehler} nicht prüfbar, ${lauf.kostenUsd} $ (geschätzt ${geschaetztUsd} $)", "KI-Stand ${stand}, Modell ${KENNUNG}" ]`,
     'aktion: keine', `tests: ${g.ok ? 'ok' : 'fehler'}`, 'rote_zone: nein', 'dauer_min: 6', '---',
     '# Sekretariat-Regressionslauf', '', `AUTO · Fälle in \`${REGRESSION_ABLAGE}\``, '', `Gate: ${g.grund}`, '',
     '## Abweichungen', '', ...(abweichungen.length ? abweichungen.map((x) => `- ${x}`) : ['- keine']), '',
