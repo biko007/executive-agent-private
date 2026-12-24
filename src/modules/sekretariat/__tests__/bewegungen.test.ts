@@ -94,7 +94,7 @@ describe('Liste und Zuordnung', () => {
     const l = await bw.bewegungenOhneVorgang(zustand, JETZT);
     expect(l.offen.map((x) => x.id).sort()).toEqual([1, 2]);
     expect(l.zaehler['eigene-konten']).toBe(1);
-    expect(l.offen.find((x) => x.id === 1)!.ibanGegen).toBe('…00FA');
+    expect(l.offen.find((x) => x.id === 1)!.ibanGegen).toBe('DE00FA');   // Klartext seit 24.12.2026
   });
   test('„ohne Vorgang“ braucht Grund; mit Grund verschwindet sie aus der Liste', async () => {
     await expect(bw.bewegungZuordnen(zustand, 2, { grund: '' }, 'owner', JETZT)).rejects.toMatchObject({ code: 'GRUND_FEHLT' });

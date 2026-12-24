@@ -64,27 +64,25 @@ describe('pruefeReise — Pflichtfelder', () => {
 
 // ── Ausweis- und Kartendaten ───────────────────────────────────────────────
 
-describe('verbotene Felder', () => {
-  test('findet Passnummer in der Tiefe', () => {
-    const treffer = verboteneFelder({ a: { b: [{ passnummer: 'X' }] } });
-    expect(treffer).toEqual(['a.b[0].passnummer']);
+describe('verbotene Felder (nur Zahlungs-Zugangsdaten, Owner 24.12.2026)', () => {
+  test('findet Kartennummer in der Tiefe', () => {
+    const treffer = verboteneFelder({ a: { b: [{ kartennummer: 'X' }] } });
+    expect(treffer).toEqual(['a.b[0].kartennummer']);
   });
 
   test('erkennt die weiteren Schreibweisen', () => {
-    const treffer = verboteneFelder({
-      passport: 1, ausweisnummer: 2, kartennummer: 3, card_number: 4, iban: 5, cvv: 6,
-    });
-    expect(treffer.length).toBe(6);
+    expect(verboteneFelder({ kartennummer: 3, card_number: 4, cvv: 6, pin: 7, sim_pin: 8 }).length).toBe(5);
   });
 
-  test('harmlose Felder bleiben unberuehrt', () => {
-    expect(verboteneFelder({ ticket: 'x', code: 'y', karte_letzte4: '3542' })).toEqual([]);
+  test('Pass, Ausweis, IBAN und harmlose Felder sind erlaubt', () => {
+    expect(verboteneFelder({ passnummer: 'C01', passport: 1, ausweisnummer: 2, iban: 'DE00', ticket: 'x', karte_letzte4: '3542', shipping: 1 })).toEqual([]);
   });
 
-  test('eine Reise mit Passnummer wird nicht uebernommen', () => {
-    const b = pruefeReise({ ...minimal(), reisende: [{ passnummer: 'C01X00T47' }] });
+  test('eine Reise mit Passnummer wird übernommen, eine mit Kartennummer nicht', () => {
+    expect(pruefeReise({ ...minimal(), reisende: [{ passnummer: 'C01X00T47' }] }).ok).toBe(true);
+    const b = pruefeReise({ ...minimal(), reisende: [{ kartennummer: '4111111111111111' }] });
     expect(b.ok).toBe(false);
-    expect(b.fehler.join(' ')).toContain('Ausweis-, Karten- oder Kontodaten');
+    expect(b.fehler.join(' ')).toContain('Kartennummer, Prüfnummer oder PIN');
   });
 });
 

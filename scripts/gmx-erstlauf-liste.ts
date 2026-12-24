@@ -1,7 +1,7 @@
 /**
  * gmx-erstlauf-liste — nach dem ersten Abruf des GMX-Postfachs der Eltern (Owner-Auftrag 08.12.2026):
  * Liste der erkannten Vorgänge (Betreff-Kurzform, Absender, Datum) als Report nach ~/bikosoc-spec/.
- * Nur lesend; löst keine Freigabe aus. Gesundheitspost erscheint nur als Anzahl (C5), IBAN maskiert.
+ * Nur lesend; löst keine Freigabe aus. Nicht relevante Post erscheint nur als Anzahl; Gesundheit und IBAN im Klartext wie alle Daten (seit 24.12.2026).
  *
  *   bun run scripts/gmx-erstlauf-liste.ts
  */

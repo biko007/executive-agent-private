@@ -54,8 +54,9 @@ export const DROPBOX_REISEN_DONE = `${DROPBOX_REISEN}/done`;
 /** Unterordner in der Dokumentenablage des Dashboards. */
 export const DOKUMENTE_KATEGORIE = 'reise';
 
-/** Feldnamen, die niemals in einer Reisedatei stehen duerfen. */
-const VERBOTEN = /(pass(nummer|nr|port)|ausweisnummer|kartennummer|card_?number|iban|cvv|pin)/i;
+/** Feldnamen, die niemals in einer Reisedatei stehen duerfen: nur Zahlungs-Zugangsdaten (volle Kartennummer, Prüfnummer,
+    PIN). Pass-, Ausweisnummer und IBAN sind seit 24.12.2026 erlaubt (Owner: persönliche Dokumente wie alle Daten). */
+const VERBOTEN = /(kartennummer|card_?number|cvv|cvc|(^|_)pin($|_))/i;
 
 const ISO_DATUM = /^\d{4}-\d{2}-\d{2}$/;
 /** HH:MM, 00:00–23:59 (Buchungsfelder zeit_von/zeit_bis, 02.11.2026). */
@@ -119,7 +120,7 @@ export function pruefeReise(roh: unknown): Pruefbefund {
 
   const verboten = verboteneFelder(roh);
   if (verboten.length) {
-    fehler.push('Felder mit Ausweis-, Karten- oder Kontodaten sind nicht erlaubt: '
+    fehler.push('Felder mit Kartennummer, Prüfnummer oder PIN sind nicht erlaubt: '
       + verboten.join(', '));
   }
 

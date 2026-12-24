@@ -736,7 +736,7 @@ function statusErklaerung(status: ContractStatus): string {
  * Die Zahlen kommen aus `banking_sync_runs` — also aus dem Protokoll, das auch
  * das Dashboard liest, nicht aus einer zweiten Zaehlung im Speicher.
  *
- * Keine Kontonummern, keine IBAN, keine Namen im Text (C5).
+ * Konten und Namen im Klartext (Owner 24.12.2026).
  */
 export async function runWeeklySyncWithReport(options?: {
   runPhase?: 'scheduled' | 'manual';

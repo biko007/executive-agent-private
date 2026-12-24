@@ -9,9 +9,9 @@
  * Grundsatz: Eine Lücke wird als `FEHLT` ausgewiesen und nicht geschätzt. Ein
  * leeres Feld im Portal fällt auf, ein erfundener Wert nicht.
  *
- * Die erzeugte Datei enthält Mieternamen. Sie liegt deshalb in einem
- * Unterordner von ~/bikosoc-spec/, den der Report-Watcher nicht liest (der
- * sieht nur report-*.md direkt im Ordner), und gehört NICHT in einen Report.
+ * Die erzeugte Datei liegt in einem Unterordner von ~/bikosoc-spec/, den der Report-Watcher nicht liest (der
+ * sieht nur report-*.md direkt im Ordner) — damit sie nicht als Report zugestellt wird, nicht aus Datenschutz
+ * (Mieternamen im Klartext, Owner 24.12.2026).
  *
  * ERLAUBT seit der Owner-Entscheidung vom 11.10.2026: eine Kopie im privaten
  * App-Ordner des Owners unter `/Apps/bikosoc-reports/.../transfer/casameta/`.
@@ -224,10 +224,7 @@ export async function erzeugeEingabeblatt(
   z.push('');
   z.push(`Erzeugt am ${new Date().toLocaleString('de-DE')} aus bikosoc.`);
   z.push('');
-  z.push('**Diese Datei enthält Mieternamen.** Sie ist eine interne Arbeitsdatei und gehört');
-  z.push('nicht in einen Report. Zulässiger Ablageort außerhalb des Servers ist allein der');
-  z.push('private App-Ordner des Owners: `/Apps/bikosoc-reports/.../transfer/casameta/`');
-  z.push('(Owner-Entscheidung 11.10.2026).');
+  z.push('Ablage: `/Apps/bikosoc-reports/.../transfer/casameta/`. Mieternamen stehen im Klartext (Owner 24.12.2026).');
   z.push('');
   z.push('Felder mit `FEHLT` sind in bikosoc nicht vorhanden und im Portal bewusst zu setzen.');
   z.push('In der Belegspalte steht `Bestandsbuchung`, wo es bauartbedingt keinen Beleg eines');
@@ -602,7 +599,7 @@ export async function erzeugeEingabeblatt(
     jahr,
     erzeugt_am: new Date().toISOString(),
     /* Dieselbe Warnung wie im Blatt: die Datei fuehrt Mieternamen. */
-    hinweis: 'Interne Arbeitsdatei mit Mieternamen. Nicht in Reports, nicht in Telegram.',
+    hinweis: 'Arbeitsdatei für das Casameta-Portal (Mieternamen im Klartext).',
     kennzahlen: {
       wohnungen: einheiten.length,
       nutzerzeitraeume: vertraege.length,

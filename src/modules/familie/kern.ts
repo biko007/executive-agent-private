@@ -18,7 +18,8 @@
  * banking_accounts (aktiv) und wird hier nur ANGEZEIGT (`quelle: 'jb-konto'`).
  *
  * Später wandert das 1:1 in die geplanten Tabellen `mandanten` (Personen) und Konten
- * (SYSTEMHANDBUCH 5.2). IBANs stehen hier nur mit Endziffern (C5).
+ * (SYSTEMHANDBUCH 5.2). Die Stammdatei führt Endziffern als Kennung; angezeigt wird die volle IBAN aus banking_accounts,
+ * wo das Konto verknüpft ist (Owner 24.12.2026: Klartext).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -45,7 +46,7 @@ export interface FamKonto {
   person: string;
   art: KontoArt;
   bezeichnung: string;
-  /** nur Endziffern (C5) */
+  /** Endziffern als Kennung der Stammdatei */
   endziffern: string;
   /** fints = Abruf nach „Bank verbinden“; manuell = aus Online-Banking übernommen; jb-konto = Konto des Owners, hier nur Anzeige */
   quelle: 'fints' | 'manuell' | 'jb-konto';
@@ -157,6 +158,8 @@ export interface KontoMonat {
   kennung: string;
   bezeichnung: string;
   endziffern: string;
+  /** volle IBAN zur Anzeige, wenn das Konto mit banking_accounts verknüpft ist */
+  iban?: string;
   art: KontoArt;
   quelle: FamKonto['quelle'];
   saldo: number | null;
@@ -232,7 +235,7 @@ const MONATE = ['Jan.', 'Feb.', 'März', 'Apr.', 'Mai', 'Juni', 'Juli', 'Aug.', 
 /**
  * Familienzeilen für das Abendbriefing — nur am 1. eines Monats, für den Vormonat
  * (Owner: „monatlich mit dem Monatsabschluss“; einen Monatsabschluss im Code gibt es noch
- * nicht, der Monatswechsel ist der Stichtag). Eine Zeile je Person, nur Endziffern, keine IBAN.
+ * nicht, der Monatswechsel ist der Stichtag). Eine Zeile je Person (Summen je Person; Konten stehen im Reiter Familie).
  */
 export function familieMonatszeilen(heute: string, uebersicht: PersonMonat[] | null): string[] {
   if (!heute.endsWith('-01') || !uebersicht) return [];

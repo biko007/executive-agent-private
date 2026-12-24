@@ -28,10 +28,9 @@ export function tauglicheMerkmale(merkmale: string[]): string[] {
   return merkmale.filter((m) => !m.includes('…') && !m.startsWith('@') && kern(m).length >= 6);
 }
 
-/** „5627980708“ → „…0708“, „133224-339065“ → „…9065“ (Reports, Vermerke; C5-Stil). */
+/** Merkmal für Reports und Vermerke — seit 24.12.2026 im Klartext (Owner; vorher nur die letzten vier Ziffern). */
 export function kurzMerkmal(m: string): string {
-  const k = kern(m);
-  return k.length > 4 ? `…${k.slice(-4)}` : m;
+  return m;
 }
 
 /**

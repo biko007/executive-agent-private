@@ -162,7 +162,7 @@ describe('Schutzschranken', () => {
     expect(findeSecretMuster('sk-kurz')).toBeNull();
   });
 
-  test('markierte und verdaechtige Dateien werden nicht hochgeladen', async () => {
+  test('verdaechtige Dateien werden nicht hochgeladen, sensitive-markierte schon (Owner 24.12.2026)', async () => {
     const root = tempDir();
     const indexPath = path.join(tempDir(), 'index.json');
     schreibe(root, 'CLAUDE.md', '# ok\n');
@@ -176,14 +176,12 @@ describe('Schutzschranken', () => {
       logger: { info: () => {}, warn: (m) => warnungen.push(m) },
     });
 
-    expect(uploads.map((u) => u.path)).toEqual([`${DROPBOX_DOCS_BASE}/testrepo/CLAUDE.md`]);
+    expect(uploads.map((u) => u.path).sort()).toEqual([`${DROPBOX_DOCS_BASE}/testrepo/CLAUDE.md`, `${DROPBOX_DOCS_BASE}/testrepo/docs/GEHEIM.md`]);
     expect(res.skipped.map((s) => [s.relPath, s.grund])).toEqual([
-      ['docs/GEHEIM.md', 'sensitive'],
       ['docs/LECK.md', 'secret_muster'],
     ]);
-    // Beides wird sichtbar protokolliert, nicht still verschluckt.
-    expect(warnungen.length).toBe(2);
-    expect(warnungen.some((w) => w.includes('sensitive'))).toBe(true);
+    // Sichtbar protokolliert, nicht still verschluckt.
+    expect(warnungen.length).toBe(1);
     expect(warnungen.some((w) => w.includes('openai/anthropic-key'))).toBe(true);
   });
 });

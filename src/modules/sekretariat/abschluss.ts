@@ -23,7 +23,7 @@ export const ABSCHLUSS_SYSTEM = [
   'Du schreibst den Abschlussvermerk zu einem erledigten Vorgang aus der Akte von Jürgen Bickel (Owner).',
   'Zwei bis drei Sätze, Deutsch, sachlich: worum ging es, was ist das Ergebnis, Beträge mit Euro, Folgetermin oder offene Restpunkte.',
   'Nur was in den Unterlagen steht — nichts ergänzen, nichts vermuten. Fehlt das Ergebnis, schreibe „Ergebnis nicht dokumentiert“.',
-  'Keine Mieternamen (stattdessen Objekt und Einheit), keine Kontonummern, keine Zugangsdaten.',
+  'Keine Zugangsdaten (Passwort, PIN, TAN, Codes). Namen, Konto- und Vertragsnummern dürfen stehen.',
   'Antworte nur mit dem Vermerk, ohne Überschrift.',
 ].join('\n');
 

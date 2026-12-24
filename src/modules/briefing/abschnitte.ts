@@ -9,8 +9,8 @@
  * Morgenbriefing seit 14.10.2026, damit ein „<" in einem Termintitel die
  * Nachricht nicht zerreisst.
  *
- * Datenschutz (C5): Konten erscheinen nur als Summe, ohne IBAN; Reports nur
- * mit Titel und Owner-Aktion aus dem Kopfblock.
+ * Kürze (Telegram-Diät, Owner 29.11.2026): Konten erscheinen als Summe; Reports
+ * mit Titel und Owner-Aktion aus dem Kopfblock. Kein Datenschutzgrund mehr (Owner 24.12.2026).
  */
 
 import { AKTION_TAGE, AKTION_TEXT_MAX, AKTION_ZEILEN_MAX } from './aktionen.js';

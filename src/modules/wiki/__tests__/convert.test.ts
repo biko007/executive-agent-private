@@ -273,11 +273,16 @@ describe('detectSensitive', () => {
     expect(detectSensitive('Router', 'Das Passwort lautet geheim')).toBe(true);
   });
 
-  test('erkennt PIN, WLAN-Schlüssel, IBAN und API-Key', () => {
+  test('erkennt PIN, WLAN-Schlüssel und API-Key', () => {
     expect(detectSensitive('Karte', 'PIN 1234')).toBe(true);
     expect(detectSensitive('Netz', 'WLAN-Schlüssel steht am Router')).toBe(true);
-    expect(detectSensitive('Bank', 'IBAN DE00 0000')).toBe(true);
     expect(detectSensitive('Dienst', 'API-Key im Portal')).toBe(true);
+  });
+
+  test('Finanzdaten allein sperren nicht (Owner 24.12.2026)', () => {
+    expect(detectSensitive('Bank', 'IBAN DE00 0000, BIC GENODES1VBT, Kontonummer 123')).toBe(false);
+    expect(detectSensitive('Kreditkartenakzeptanz L19', 'GiroCockpit gekündigt')).toBe(false);
+    expect(detectSensitive('Karte', 'Kreditkarte, CVV 123')).toBe(true);
   });
 
   test('erkennt Muster auch nur im Titel', () => {

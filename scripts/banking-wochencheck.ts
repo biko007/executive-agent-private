@@ -13,8 +13,8 @@
  *     Checks und die Anfangswerte der Saldenprobe). Ohne sie ließe sich
  *     „seit dem letzten Check" und eine Verschiebung des Saldos nicht erkennen.
  *
- * Datenschutz (C5): keine vollen IBANs, keine Namen von Privatpersonen,
- * keine Gesundheitsdaten — Gegenparteien laufen durch `gegenparteiAnzeige`.
+ * IBAN, Gegenparteien (auch Privatpersonen und Gesundheit) und Verwendungszweck stehen im Klartext
+ * (Owner 22./24.12.2026: keine Maskierung).
  *
  * Aufruf:
  *   bun scripts/banking-wochencheck.ts                 → Report + Merkdatei
@@ -35,8 +35,8 @@ import path from 'node:path';
 import { query } from '../src/shared/db/index.js';
 import { offeneAbweichungen, markiereGemeldet, inhaberAnzeige } from '../src/modules/banking/inhaber.js';
 import {
-  anfangswert, ausgebliebeneSerien, euro, faelligeAbschlaege, gegenparteiAnzeige,
-  kontoKurz, offeneAbschlaege, saldenUrteil, zweckAnzeige, zweckErlaubt, erinnerungsUrteil, type Umsatz,
+  anfangswert, ausgebliebeneSerien, euro, faelligeAbschlaege, gegenparteiAnzeige, istPrivatperson,
+  kontoKurz, offeneAbschlaege, saldenUrteil, zweckAnzeige, erinnerungsUrteil, type Umsatz,
 } from '../src/modules/banking-wochencheck/logik.js';
 
 const LAUFZEIT = Date.now();
@@ -357,11 +357,9 @@ async function main() {
       const anzeige = gegenparteiAnzeige(u.g);
       const karte = /mc hauptkarte|kartenzahlung|girocard|debitk/i.test(u.z);
       const vorschlag = karte ? 'Kartenzahlung — Händler prüfen'
-        : anzeige === 'Privatperson' ? 'Ihre Zuordnung (Überweisung an Privatperson)' : 'Regel für diese Gegenpartei ergänzen';
-      /* Bei Privatpersonen, Gesundheit und unbekannter Gegenpartei steht im
-         Zweck oft ein Name — dann kein Zweck im Report. Kartenumsätze zeigen
-         nur Datum und Kartenart. */
-      z(`| ${datum(u.booking_date)} | ${kontoKurz(konten.find((k: any) => Number(k.id) === Number(u.account_id))?.iban)} | ${euro(Number(u.amount))} | ${anzeige} | ${zweckErlaubt(anzeige) || karte ? zweckAnzeige(u.z, 50) : '–'} | ${vorschlag} |`);
+        : istPrivatperson(u.g) ? 'Ihre Zuordnung (Überweisung an Privatperson)' : 'Regel für diese Gegenpartei ergänzen';
+      /* Zweck immer im Klartext (Owner 24.12.2026), auch bei Privatpersonen und Gesundheit. */
+      z(`| ${datum(u.booking_date)} | ${kontoKurz(konten.find((k: any) => Number(k.id) === Number(u.account_id))?.iban)} | ${euro(Number(u.amount))} | ${anzeige} | ${zweckAnzeige(u.z, 50) || '–'} | ${vorschlag} |`);
     }
   }
   z();
@@ -406,7 +404,7 @@ async function main() {
     z('|---|---|---:|---|---|');
     for (const g of gross) {
       const anzeige = gegenparteiAnzeige(g.g);
-      z(`| ${datum(g.booking_date)} | ${kontoKurz(g.iban)} | ${euro(Number(g.amount))} | ${anzeige} | ${zweckErlaubt(anzeige) ? zweckAnzeige(g.z, 50) : '–'} |`);
+      z(`| ${datum(g.booking_date)} | ${kontoKurz(g.iban)} | ${euro(Number(g.amount))} | ${anzeige} | ${zweckAnzeige(g.z, 50) || '–'} |`);
     }
   }
   z();

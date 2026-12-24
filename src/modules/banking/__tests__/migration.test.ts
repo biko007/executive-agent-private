@@ -243,23 +243,23 @@ describe('V027 Banking Schema — Rollback + Re-Apply', () => {
 });
 
 describe('V027 Banking Schema — Audit Whitelist', () => {
-  it('should tail-mask iban field', async () => {
+  it('iban im Klartext (Owner 24.12.2026)', async () => {
     const { maskSensitiveFields } = await import('../../../shared/audit/index.js');
     const result = maskSensitiveFields({ iban: 'DE89370400440532013000', display_name: 'Test' });
-    expect(result.iban).toBe('***3000');
+    expect(result.iban).toBe('DE89370400440532013000');
     expect(result.display_name).toBe('Test');
   });
 
-  it('should tail-mask account_number field', async () => {
+  it('account_number im Klartext', async () => {
     const { maskSensitiveFields } = await import('../../../shared/audit/index.js');
     const result = maskSensitiveFields({ account_number: '0532013000' });
-    expect(result.account_number).toBe('***3000');
+    expect(result.account_number).toBe('0532013000');
   });
 
-  it('should tail-mask counterparty_iban field', async () => {
+  it('counterparty_iban im Klartext', async () => {
     const { maskSensitiveFields } = await import('../../../shared/audit/index.js');
     const result = maskSensitiveFields({ counterparty_iban: 'DE27100777770209299700' });
-    expect(result.counterparty_iban).toBe('***9700');
+    expect(result.counterparty_iban).toBe('DE27100777770209299700');
   });
 
   it('should strip encrypted fields entirely', async () => {

@@ -72,12 +72,9 @@ const SAFE_FIELDS = new Set([
   'fints_lib_version', 'session_expires_at', 'last_success_at',
 ]);
 
-/** Fields where only the last 4 characters are shown, rest masked as ***. */
-const TAIL_MASK_FIELDS = new Set([
-  'vin', 'policy_number',
-  // Banking (Sprint 7b)
-  'iban', 'account_number', 'counterparty_iban',
-]);
+/** Seit 24.12.2026 (Owner: Finanz- und Personendaten im Klartext) werden IBAN, Kontonummer, Fahrgestell- und
+    Policennummer nicht mehr gekürzt; die Liste bleibt leer, die Prüfung unten bleibt für spätere Owner-Vorgaben. */
+const TAIL_MASK_FIELDS = new Set<string>([]);
 
 /** Fields stripped entirely from audit payloads (encrypted data — never logged, not even masked). */
 const STRIP_FIELDS = new Set([
@@ -86,31 +83,16 @@ const STRIP_FIELDS = new Set([
 ]);
 
 /** Patterns that indicate a sensitive value regardless of field name. */
+/* Nur Zugangsdaten (Token, Schlüssel). IBAN und BIC stehen seit 24.12.2026 im Klartext (Owner). */
 const SENSITIVE_PATTERNS = [
-  /\b[A-Z]{2}\d{2}[A-Z0-9]{4}\d{7}([A-Z0-9]?){0,16}\b/,  // IBAN
-  /\b[A-Z]{6}[A-Z2-9][A-NP-Z0-9]([A-Z0-9]{3})?\b/,       // BIC/SWIFT
   /\bBearer\s+[a-zA-Z0-9._\-]+/i,                          // Bearer token
   /\b[a-f0-9]{32,}\b/,                                      // hex tokens/hashes (32+ chars)
 ];
 
-/* IBAN innerhalb eines freigegebenen Textes (23.10.2026): Bankkonten hießen
-   bis dahin oft wie ihre IBAN, und `display_name` steht in SAFE_FIELDS — so
-   landeten volle IBANs im Audit. Gekürzt wird nur, was die Prüfziffer
-   (Modulo 97) besteht; Vertrags- oder Rechnungsnummern bleiben stehen. */
-const IBAN_IM_TEXT = /\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?\b/g;
-
-function istIban(roh: string): boolean {
-  const s = roh.replace(/ /g, '');
-  if (s.length < 15 || s.length > 34 || (s.startsWith('DE') && s.length !== 22)) return false;
-  const umgestellt = (s.slice(4) + s.slice(0, 4)).replace(/[A-Z]/g, c => String(c.charCodeAt(0) - 55));
-  let rest = 0;
-  for (const ziffer of umgestellt) rest = (rest * 10 + Number(ziffer)) % 97;
-  return rest === 1;
-}
-
-/** Volle IBANs in einem Text auf „…1234" kürzen. */
+/** Früher: volle IBANs im Text auf „…1234" gekürzt (23.10.2026). Seit 24.12.2026 Klartext (Owner); bleibt als
+    unveränderte Durchreichung, weil ein Wartungsskript die Funktion einbindet. */
 export function kuerzeIbansImText(text: string): string {
-  return text.replace(IBAN_IM_TEXT, m => istIban(m) ? '…' + m.replace(/ /g, '').slice(-4) : m);
+  return text;
 }
 
 function isSensitiveValue(val: unknown): boolean {
@@ -134,7 +116,7 @@ export function maskSensitiveFields(obj: Record<string, unknown>): Record<string
     } else if (typeof val === 'object' && !Array.isArray(val)) {
       result[key] = maskSensitiveFields(val as Record<string, unknown>);
     } else if (SAFE_FIELDS.has(key)) {
-      result[key] = typeof val === 'string' ? kuerzeIbansImText(val) : val;
+      result[key] = val;
     } else if (isSensitiveValue(val)) {
       result[key] = '***';
     } else {

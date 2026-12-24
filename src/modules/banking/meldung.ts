@@ -4,8 +4,8 @@
  *
  * ANLASS: Der Montagslauf meldete bei der Volksbank nur „IMPORT_FAILED. Der
  * Abruf ist fehlgeschlagen." — ohne Grund, ohne Weg, aber mit voller IBAN und
- * rohem Sidecar-JSON in den Einzelzeilen (C5). Jetzt: Bankcode mit Klartext,
- * Endziffern statt IBAN, bei Instituten, deren Abgleich ohne App-Freigabe
+ * rohem Sidecar-JSON in den Einzelzeilen. Jetzt: Bankcode mit Klartext,
+ * Endziffern als Kurzbezeichnung (lesbar, kein Schutz), bei Instituten, deren Abgleich ohne App-Freigabe
  * nachweislich nicht geht, der Hinweis auf „Bank verbinden".
  */
 import { unterstuetzteBank } from './banken.js';
@@ -13,15 +13,16 @@ import { unterstuetzteBank } from './banken.js';
 /** Dashboard-Seite „Bank verbinden" — derselbe Link wie bei re_auth_required. */
 export const BANK_VERBINDEN_LINK = 'https://app.bikobickel.de/dashboard/?tab=banking-connect';
 
-/** Nur Endziffern, nie die volle Kontonummer (C5). */
+/** Kurzbezeichnung „…1234“ für Meldungszeilen — lesbare Standardanzeige, kein Schutz (Owner 24.12.2026,
+    Klarstellung Lesbarkeit); die volle IBAN steht im Banking-Reiter. */
 export function kontoKurz(iban: string | null | undefined): string {
   const ziffern = String(iban ?? '').replace(/\s+/g, '');
   return ziffern ? `…${ziffern.slice(-4)}` : '…????';
 }
 
-/** Lange Ziffernfolgen und IBANs aus freiem Text entfernen (C5). */
+/** Freier Fehlertext im Klartext; IBAN und Nummern werden seit 24.12.2026 nicht mehr entfernt (Owner). */
 export function ohneKontonummern(t: string): string {
-  return String(t).replace(/[A-Z]{2}\d{2}(?:\s?\d){8,}/g, '[IBAN]').replace(/\d{6,}/g, (m) => '…' + m.slice(-4));
+  return String(t);
 }
 
 const KLARTEXT: Record<string, string> = {

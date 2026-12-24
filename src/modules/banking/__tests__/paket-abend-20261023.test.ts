@@ -174,7 +174,7 @@ describe('c) Neu gemeldete Konten', () => {
     const e = await rufeUmsaetzeNachVerbindenAb(sitzung.id, inst.id);
     expect(letzteAnfrage.ausschliessen_ibans).toEqual([neu.iban]);
     expect(e!.map(x => `${x.konto}:${x.status}`)).toEqual(['…0028:ok', '…4413:neu']);
-    expect(abrufMeldung('Testbank', e)).toContain('…4413: neu – Zuordnung offen');
+    expect(abrufMeldung('Testbank', e)).toContain('DE00630000020000004413: neu – Zuordnung offen');   // volle IBAN seit 24.12.2026
     const { query } = await import('../../../shared/db/index.js');
     const { rows } = await query('SELECT count(*)::int AS n FROM banking_transactions WHERE account_id = $1', [neu.id]);
     expect(rows[0].n).toBe(0);

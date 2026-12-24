@@ -346,28 +346,12 @@ describe('Fleet Store — Formatting', () => {
   });
 });
 
-describe('Fleet Store — Audit Masking', () => {
-  it('should mask VIN with tail-only visibility', () => {
-    const masked = auditModule.maskSensitiveFields({
-      vin: 'WVWZZZ3CZWE901132',
-      vehicle_code: 'FZG-TEST',
-    });
-    expect(masked.vin).toBe('***1132');
+describe('Fleet Store — Audit im Klartext (Owner 24.12.2026)', () => {
+  it('VIN und Policennummer stehen ungekürzt im Audit', () => {
+    const masked = auditModule.maskSensitiveFields({ vin: 'WVWZZZ3CZWE901132', vehicle_code: 'FZG-TEST', policy_number: 'POL-2026-3613' });
+    expect(masked.vin).toBe('WVWZZZ3CZWE901132');
+    expect(masked.policy_number).toBe('POL-2026-3613');
     expect(masked.vehicle_code).toBe('FZG-TEST');
-  });
-
-  it('should mask policy_number with tail-only visibility', () => {
-    const masked = auditModule.maskSensitiveFields({
-      policy_number: 'POL-2026-3613',
-      company: 'Gothaer',
-    });
-    expect(masked.policy_number).toBe('***3613');
-    expect(masked.company).toBe('Gothaer');
-  });
-
-  it('should mask short VIN completely', () => {
-    const masked = auditModule.maskSensitiveFields({ vin: 'AB12' });
-    expect(masked.vin).toBe('***');
   });
 });
 

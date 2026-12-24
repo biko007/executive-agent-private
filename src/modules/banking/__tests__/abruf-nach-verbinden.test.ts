@@ -58,7 +58,7 @@ describe('Abruf nach dem Verbinden', () => {
     }] };
     const e = await rufeUmsaetzeNachVerbindenAb(sitzung.id, inst.id);
     expect(letzteAnfrage.ausschliessen_ibans).toEqual([fremd.iban]);
-    expect(e).toEqual([{ konto: '…0028', status: 'ok', ab: '2015-01-01', umsaetze: 2, neu: 2, umgeschluesselt: 0, pdfVerknuepft: 0, abrufprobe: 0, saldenprobe: 0 }]);
+    expect(e).toEqual([{ konto: '…0028', iban: eigen.iban, status: 'ok', ab: '2015-01-01', umsaetze: 2, neu: 2, umgeschluesselt: 0, pdfVerknuepft: 0, abrufprobe: 0, saldenprobe: 0 }]);
   });
 
   test('erneuter Abruf derselben Umsätze: nichts doppelt', async () => {
@@ -111,7 +111,7 @@ describe('Abruf nach dem Verbinden', () => {
     }
   });
 
-  test('Telegram-Text nennt nur Endziffern', async () => {
+  test('Telegram-Text bei stimmigem Konto: eine Zeile je Bank', async () => {
     const { abrufMeldung } = await import('../abruf-nach-verbinden.js');
     const t = abrufMeldung('Volksbank', [{ konto: '…0028', status: 'ok', umsaetze: 10, neu: 3, umgeschluesselt: 0, pdfVerknuepft: 3, saldenprobe: 0 }]);
     // Telegram-Diät 29.11.2026: stimmiges Konto ohne Kontozeile, eine Zeile je Bank
@@ -155,16 +155,14 @@ describe('Abruf nach dem Verbinden', () => {
     const e = await rufeUmsaetzeNachVerbindenAb(sitzung.id, inst.id);
     expect(e!.map(x => x.status)).toEqual(['uebersprungen', 'unbekannt']);
     const t = abrufMeldung('Testbank', e);
-    expect(t).toContain('…0028: nicht angefragt');
-    expect(t).toContain('…9999: neu gemeldetes Konto');
+    expect(t).toContain(`…${eigen.iban.replace(/\s/g, '').slice(-4)}: nicht angefragt`);   // bekanntes Konto: Kurzbezeichnung
+    expect(t).toContain('DE00700000080000009999: neu gemeldetes Konto');
   });
 
-  test('Fehlertext für Telegram ohne volle Konto- oder Kundennummern', async () => {
+  test('Fehlertext für Telegram im Klartext (Owner 24.12.2026)', async () => {
     const { maskiereFehlertext } = await import('../abruf-nach-verbinden.js');
     const t = maskiereFehlertext('Konto DE00643901300034840028 / Kunde 1234567890 abgelehnt');
-    expect(t).not.toMatch(/\d{6,}/);
-    expect(t).toContain('[IBAN]');
-    expect(t).toContain('…7890');
+    expect(t).toBe('Konto DE00643901300034840028 / Kunde 1234567890 abgelehnt');
   });
 });
 
@@ -229,19 +227,17 @@ describe('Kontobezeichnung und Audit ohne volle IBAN (23.10.2026)', () => {
     expect(wieder.displayName).toBe('Volksbank …0001');
   });
 
-  test('Audit kürzt IBANs in freigegebenen Textfeldern und in der Kennung', async () => {
+  test('Audit führt IBANs im Klartext (Owner 24.12.2026), Konto-ID als Kennung', async () => {
     const auditModul = await import('../../../shared/audit/index.js');
     const m = auditModul.maskSensitiveFields({
       display_name: 'DE89370400440532013000',
       reference: 'DE96 7016 0000 0000 1435 00 Vertrag AL-1439683480 01.08.26',
       notes: 'Rechnung 2600619218',
     });
-    expect(m.display_name).toBe('…3000');
-    expect(m.reference).toBe('…3500 Vertrag AL-1439683480 01.08.26');
-    expect(m.notes).toBe('Rechnung 2600619218');   // keine IBAN: unverändert
-    expect(auditModul.kuerzeIbansImText('Dritte – nicht auswerten (DE89370400440532013000)')).toBe('Dritte – nicht auswerten (…3000)');
-    // Ziffernfolge in IBAN-Form, aber mit falscher Prüfziffer: bleibt
-    expect(auditModul.kuerzeIbansImText('DE00370400440532013000')).toBe('DE00370400440532013000');
+    expect(m.display_name).toBe('DE89370400440532013000');
+    expect(m.reference).toBe('DE96 7016 0000 0000 1435 00 Vertrag AL-1439683480 01.08.26');
+    expect(m.notes).toBe('Rechnung 2600619218');
+    expect(auditModul.kuerzeIbansImText('Dritte (DE89370400440532013000)')).toBe('Dritte (DE89370400440532013000)');
 
     const { upsertInstitution, upsertAccount } = await import('../store.js');
     const { query } = await import('../../../shared/db/index.js');
@@ -249,13 +245,11 @@ describe('Kontobezeichnung und Audit ohne volle IBAN (23.10.2026)', () => {
     const konto = await upsertAccount(inst.id, 'DE89370400440532013000', 'DE89370400440532013000', {});
     const { rows } = await query(
       "SELECT entity_id, after_jsonb::text AS a FROM audit_log WHERE action = 'account.upsert' ORDER BY id DESC LIMIT 1");
-    expect(rows[0].entity_id).toBe(String(konto.id));   // Konto-ID statt IBAN
-    expect(rows[0].a).not.toMatch(/DE89370400440532013000/);
+    expect(rows[0].entity_id).toBe(String(konto.id));   // Konto-ID als Kennung
 
-    // Eine Kennung mit IBAN (andere Aufrufer) wird ebenfalls gekürzt
     await auditModul.log({ module: 'test', action: 'kennung', entityType: 'x', entityId: 'DE89370400440532013000' });
     const k = await query("SELECT entity_id FROM audit_log WHERE action = 'kennung' ORDER BY id DESC LIMIT 1");
-    expect(k.rows[0].entity_id).toBe('…3000');
+    expect(k.rows[0].entity_id).toBe('DE89370400440532013000');
   });
 });
 

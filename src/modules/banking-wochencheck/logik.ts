@@ -6,53 +6,38 @@
  * ruft diese Funktionen auf.
  */
 
-/** Letzte vier Stellen einer Kontokennung — nie die volle IBAN (C5). */
+/** Kurzbezeichnung „…1234“: lesbare Standardanzeige und Schlüssel für bekannte Anfangswerte und Mieterstrom-Konten.
+    Kein Schutz (Owner 24.12.2026, Klarstellung Lesbarkeit) — die volle IBAN steht in der Detailansicht. */
 export function kontoKurz(kennung: string | null | undefined): string {
   const s = String(kennung || '').replace(/\s+/g, '');
   return s.length > 4 ? '…' + s.slice(-4) : (s || '–');
 }
 
-/* Gesundheit zuerst (C5): Krankenkassen, Praxen, Apotheken, Abrechnungsstellen
-   erscheinen nie mit Namen — auch nicht, wenn sie eine Rechtsform tragen. */
-const GESUNDHEIT = /apothek|praxis|klinik|klinikum|\bmvz\b|\bpvs\b|verrechnungsstelle|\barzt|ärzt|zahn|physio|kranken|\baok\b|\bikk\b|knappschaft|\bbkk\b|\bdak\b|techniker krankenkasse|therap|labor|optik|hörgerät|orthop|sanitätshaus|pflegedienst|pflegeheim/i;
+/** Gegenpartei im Klartext, auch Privatpersonen und Gesundheit (Owner 22./24.12.2026: keine Sonderbehandlung). */
+export function gegenparteiAnzeige(name: string | null | undefined): string {
+  const s = String(name || '').replace(/\s+/g, ' ').trim();
+  return s ? s.slice(0, 60) : '(ohne Gegenpartei)';
+}
 
-/* Gegenparteien, die erkennbar keine Privatperson sind. Alles andere wird im
-   Report als „Privatperson" ausgegeben — keine Namen Dritter im Report.
+/* Gegenparteien, die erkennbar keine Privatperson sind — nur für den Vorschlag „Ihre Zuordnung“, nicht für die Anzeige.
    Alle Begriffe mit Wortgrenze, damit „Bankowski" keine Bank ist. */
 const FIRMA = new RegExp(
   '\\b(gmbh|mbh|ag|kg|ohg|se|ug|e\\.?\\s?v\\.?|e\\.?\\s?k\\.?|gbr|ltd|limited|inc|llc|s\\.?a\\.?r\\.?l|'
   + 'b\\.?v\\.?|oy|ab|srl|spa|s\\.?p\\.?a\\.?|plc|sa|nv|d\\.?d\\.?|eg)\\b|'
   + '\\b(stadt|landkreis|gemeinde|finanzamt|bundeskasse|landesoberkasse|zollamt|'
   + 'sparkasse|volksbank|bank|versicherung|stadtwerke|paypal|amazon|apple|google|telekom|vodafone|'
-  + 'energie|rundfunk)\\b',
+  + 'energie|rundfunk|apothek|praxis|klinik|krankenkasse)\\b',
   'i',
 );
-
-export const GESUNDHEIT_ANZEIGE = 'Gesundheit (privat)';
-
-export function gegenparteiAnzeige(name: string | null | undefined): string {
-  const s = String(name || '').replace(/\s+/g, ' ').trim();
-  if (!s) return '(ohne Gegenpartei)';
-  if (/\d{10,}|[A-Z]{2}\d{2}[\d ]{12,}/.test(s)) return '(Kennung entfernt)';
-  if (GESUNDHEIT.test(s)) return GESUNDHEIT_ANZEIGE;
-  return FIRMA.test(s) ? s.slice(0, 40) : 'Privatperson';
+/** Sieht die Gegenpartei nach einer Privatperson aus (kein Firmen- oder Behördenwort)? */
+export function istPrivatperson(name: string | null | undefined): boolean {
+  const s = String(name || '').trim();
+  return !!s && !FIRMA.test(s) && !/\d{6,}/.test(s);
 }
 
-/** Darf der Verwendungszweck neben dieser Gegenpartei im Report stehen? */
-export function zweckErlaubt(anzeige: string): boolean {
-  return !['Privatperson', '(Kennung entfernt)', '(ohne Gegenpartei)', GESUNDHEIT_ANZEIGE].includes(anzeige);
-}
-
-/** Verwendungszweck ohne IBAN und lange Ziffernfolgen, gekürzt. */
+/** Verwendungszweck im Klartext, nur Leerraum zusammengezogen und gekürzt (Tabellenbreite). */
 export function zweckAnzeige(zweck: string | null | undefined, max = 70): string {
-  return String(zweck || '')
-    .replace(/\s+/g, ' ')
-    .replace(/(?<![A-Z0-9])[A-Z]{2}\d{2}[\d ]{8,}\d/g, '(IBAN entfernt)')
-    .replace(/\d{10,}/g, '(Nr. entfernt)')
-    // Steuernummern („021/101/55659") gehören in keinen Report (stehende Regel 8)
-    .replace(/\b\d{2,3}\s?\/\s?\d{3,4}\s?\/\s?\d{4,5}\b/g, '(Steuernr. entfernt)')
-    .trim()
-    .slice(0, max);
+  return String(zweck || '').replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
 export function euro(n: number): string {

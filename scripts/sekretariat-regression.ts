@@ -28,7 +28,6 @@ import { ladeKontext } from '../src/modules/sekretariat/kontext.js';
 import { ladeRegeln } from '../src/modules/mail-register/relevanz.js';
 import { regelnMitEigenenAdressen } from '../src/modules/neuheiten/mail-lauf.js';
 import { query, closePool } from '../src/shared/db/index.js';
-import { varianteClient, VARIANTEN } from '../src/modules/sekretariat/regression-varianten.js';
 import { vergleichsClient, vergleichsKosten, vergleichsModell } from '../src/modules/sekretariat/regression-cloud.js';
 import { istLokal, lokalClient, lokalUrl, lokalModell, pruefeMac, MacNichtErreichbar, FREMDE_SCHRIFT, englischeEinsprengsel, type LokalAntwort } from '../src/modules/sekretariat/regression-lokal.js';
 import {
@@ -86,11 +85,9 @@ async function nachziehen(s: any): Promise<Fall[]> {
 /* Testadapter „lokal“ (Auftrag ki-mac-regression-lokal, 22.12.2026): `--modell lokal:<name>[+denken]` misst gegen den KI-Mac.
    Strikt nacheinander, kein Cloud-Ausweichen, kein Gate-Eintrag, keine Prüfkosten; Messwerte je Fall in lokal-messung.jsonl. */
 const LOKAL = istLokal(MODELL);
-/* `--variante <name>` (ki-mac-cloud-laeufe-folgepost): Zusatzgrundsatz nur im Messlauf; Kennung `<modell>~<name>` trennt
-   Ergebnisspeicher und Laufzeile vom unveränderten Prompt — das Gate zählt nur die Kennung SEK_MODELL. */
-const VARIANTE = arg('--variante');
-if (VARIANTE && !VARIANTEN[VARIANTE]) throw new Error(`unbekannte Variante: ${VARIANTE}`);
-const KENNUNG = VARIANTE ? `${MODELL}~${VARIANTE}` : MODELL;
+/* Die Messvariante `--variante folgepost` (23.12.2026) ist seit 24.12.2026 Grundsatz 6 im produktiven Prompt und entfällt;
+   die gemessenen Kennungen `<modell>~folgepost` bleiben im Ergebnisspeicher. */
+const KENNUNG = MODELL;
 const VERGLEICH = !LOKAL && MODELL !== SEK_MODELL && (MODELL.includes('@') || vergleichsKosten(MODELL, 0, 0) !== null);
 const NUR_MESSEN = process.argv.includes('--nur-messen');
 /* `--nur-messen --prompt-ablage <dir>` (Auftrag ki-mac-fehleranalyse-hebel, 23.12.2026): den vollständigen Prompt je Fall
@@ -137,7 +134,7 @@ async function main() {
     : LOKAL ? lokalClient(LOKAL_URL, MODELL, (a) => antworten.push(a), undefined, undefined, { ctx: arg('--lokal-ctx') ? Number(arg('--lokal-ctx')) : undefined })
       /* Modellvergleich mit Aufwand (`<modell>@<aufwand>`) oder Modell ohne Preis in ki.ts (ki-mac-fehleranalyse-hebel). */
       : VERGLEICH ? vergleichsClient(env('ANTHROPIC_API_KEY'), MODELL, 8000) : anthropicClient(env('ANTHROPIC_API_KEY'), MODELL, 8000);
-  const ki = VARIANTE ? varianteClient(kiRoh, VARIANTE) : kiRoh;
+  const ki = kiRoh;
   let macAusfaelle = 0, macAbbruch = '';
   const messung = (z: Record<string, unknown>) => { if (LOKAL && !NUR_MESSEN) fs.appendFileSync(path.join(REGRESSION_ABLAGE, 'lokal-messung.jsonl'), `${JSON.stringify({ zeit: new Date().toISOString(), modell: KENNUNG, stand, ...z })}\n`); };
   const korrekturen = ladeKorrekturen(Z);

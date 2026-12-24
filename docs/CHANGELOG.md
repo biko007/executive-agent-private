@@ -4,6 +4,19 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 24.12.2026 — Keine Sonderbehandlung nach Datenart, Folgepost-Grundsatz produktiv
+
+Auftrag sekretariat-offen-und-folgepost (Owner, Claude-Chat sekretariat; Klarstellung Lesbarkeit 16:40).
+Teil A: Maskierung, Kürzung, Sperren und Hinweistexte für Gesundheit, Finanzen, Personendaten und persönliche Dokumente
+entfernt (Wochencheck, Banking-Meldung/Laufprotokoll, Audit, Wiki, Memory, Reise-Import, Reiseteilnehmer, Dokumentenspiegel,
+Familienreiter, Sekretariat-Vermerke, Abschlussprompt, Casameta); Kontobezeichnung „…1234“ bleibt Standardanzeige, volle IBAN bei
+Konten ohne Namen, im Laufprotokoll und als Tooltip. Geschützt bleiben nur Zugangsdaten (Passwort, PIN, TAN, Codes) und
+Kartennummer/CVV. Teil B: sechster Grundsatz „Folgepost gehört zur Sache, nicht zum Status“ im Bewertungsprompt
+(KI-Stand 6acf7702ab260272, Pflichtfälle 50/50); Messvariante `--variante folgepost` entfernt. Nebenbei: IMAP-Abruf sucht nach
+Verbindungsabbruch mit neuer Verbindung weiter (GMX, `original.ts`).
+
+---
+
 ## 19.12.2026 — Rückstand „zu prüfen“ von der KI abgearbeitet
 
 Owner-Freigabe 19.12.2026 06:54: „Freigegeben, bauen – Rückstand „zu prüfen“ von der KI abarbeiten, mir nur echt offene Fälle zeigen“.

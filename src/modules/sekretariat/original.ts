@@ -112,6 +112,8 @@ const adressen = (l: any[] = []) => l.map((x) => x?.emailAddress?.address).filte
 interface ImapOrt { pfad: string; uid: string }
 /** Fundort je Element — die Suche über alle Ordner dauert, das Ergebnis ändert sich selten. */
 const imapOrte = new Map<string, ImapOrt>();
+/** Ordner, die für eine Mail schon ohne Treffer durchsucht sind — gilt nur bis zum Ende einer Suche (Neuverbindung, s. mitImap). */
+const imapOhneTreffer = new Map<string, Set<string>>();
 /** Ort einer Mail vormerken (Massenlesen, KI-first-Probe 17.12.2026): `imapFinde` prüft dann zuerst nur diesen Ordner,
     statt bis zu 38 Ordner zu durchsuchen. Ein falscher Eintrag schadet nicht — dann wird wie bisher gesucht. */
 export function merkeImapOrt(kennung: string, pfad: string, uid: string): void { imapOrte.set(kennung, { pfad, uid }); }
@@ -126,10 +128,18 @@ function imapZugang(quelle: string) {
 export async function mitImap<T>(quelle: string, f: (c: ImapFlow) => Promise<T>): Promise<T> {
   const z = imapZugang(quelle);
   if (!z.user || !z.pass) throw new OriginalFehler(503, 'NICHT_KONFIGURIERT', `${quelle} nicht konfiguriert`);
-  const c = new ImapFlow({ host: z.host, port: z.port, secure: true, auth: { user: z.user, pass: z.pass }, logger: false, socketTimeout: 60_000 });
-  c.on('error', () => { /* der laufende Befehl wirft selbst */ });
-  await c.connect();
-  try { return await f(c); } finally { await c.logout().catch(() => {}); }
+  /* GMX trennt die Verbindung nach rund zehn Ordnersuchen (Befund 24.12.2026, Pflichtfall m-364ca73c: jede weitere
+     Ordnersuche scheiterte, die Mail galt als „vorübergehend nicht erreichbar“ statt „nicht gefunden“). Bricht die
+     Verbindung mitten in der Suche weg, beginnt f mit neuer Verbindung erneut; schon ohne Treffer durchsuchte Ordner
+     überspringt imapFinde dann (höchstens zwei neue Verbindungen). */
+  for (let versuch = 0; ; versuch++) {
+    const c = new ImapFlow({ host: z.host, port: z.port, secure: true, auth: { user: z.user, pass: z.pass }, logger: false, socketTimeout: 60_000 });
+    c.on('error', () => { /* der laufende Befehl wirft selbst */ });
+    await c.connect();
+    try { return await f(c); } catch (x: any) {
+      if (x?.code !== 'VERBINDUNG_WEG' || versuch >= 2) throw x;
+    } finally { await c.logout().catch(() => {}); }
+  }
 }
 
 /** Ordner, in denen gesucht wird — Posteingang und Ablagen zuerst, Gmail nur „Alle Nachrichten“. */
@@ -175,20 +185,26 @@ async function imapFinde(c: ImapFlow, e: ElementStand): Promise<ImapOrt> {
      Pflichtmails galten als „nicht gefunden“, lagen aber in INBOX bzw. Ablage/2026). Ein solcher Ordnerfehler wird
      zweimal wiederholt; bleibt er, heißt das Ergebnis „vorübergehend nicht erreichbar“ (503), nie „nicht gefunden“. */
   let ordnerFehler = 0;
+  const geprueft = imapOhneTreffer.get(e.kennung) ?? new Set<string>();
+  imapOhneTreffer.set(e.kennung, geprueft);
   const versuche = async (pfad: string): Promise<string | null> => {
     for (let i = 0; i < 3; i++) {
-      try { return await pruefe(pfad); } catch {
+      try { const uid = await pruefe(pfad); if (!uid) geprueft.add(pfad); return uid; } catch {
+        if (!c.usable) throw new OriginalFehler(503, 'VERBINDUNG_WEG', 'Postfach vorübergehend nicht erreichbar (Verbindung unterbrochen)');
         if (i < 2) await new Promise((r) => setTimeout(r, 1500 * (i + 1)));
       }
     }
     ordnerFehler++;
     return null;
   };
-  if (bekannt && await versuche(bekannt.pfad)) return bekannt;
+  const fertig = <T>(x: T): T => { imapOhneTreffer.delete(e.kennung); return x; };
+  if (bekannt && !geprueft.has(bekannt.pfad) && await versuche(bekannt.pfad)) return fertig(bekannt);
   for (const pfad of await suchOrdner(c, e.quelle)) {
+    if (geprueft.has(pfad)) continue;
     const uid = await versuche(pfad);
-    if (uid) { const ort = { pfad, uid }; imapOrte.set(e.kennung, ort); return ort; }
+    if (uid) { const ort = { pfad, uid }; imapOrte.set(e.kennung, ort); return fertig(ort); }
   }
+  imapOhneTreffer.delete(e.kennung);
   if (ordnerFehler) throw new OriginalFehler(503, 'POSTFACH_FEHLER', `Postfach vorübergehend nicht erreichbar (${ordnerFehler} Ordner mit Serverfehler)`);
   throw new OriginalFehler(404, 'NICHT_GEFUNDEN', 'Mail im Postfach nicht (mehr) gefunden');
 }

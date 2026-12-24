@@ -17,8 +17,8 @@
  *   1. Nur eine Whitelist benannter Dateien und Verzeichnisse, und darin
  *      ausschliesslich `*.md`. Nichts wird rekursiv eingesammelt, kein `.env`,
  *      keine Laufzeitdatei, kein Verzeichnis `memory/`.
- *   2. Dateien mit einer Datenklassifizierung `sensitive` werden uebersprungen
- *      — dieselbe Regel, die der Report-Watcher fuer Reports anwendet (C5).
+ *   2. (bis 24.12.2026: Datenklassifizierung `sensitive` uebersprungen; entfernt, Owner — keine Sonderbehandlung
+ *      nach Datenart, nur Geheimnismuster bleiben gesperrt)
  *   3. Ein Inhalt, der wie ein Zugangsschluessel aussieht, wird uebersprungen
  *      und dabei WARNEND protokolliert. Lieber eine Datei sichtbar nicht
  *      spiegeln als ein Secret still hochladen.
@@ -267,11 +267,8 @@ export async function mirrorDocsOnce(opts: MirrorDocsOptions): Promise<DocsMirro
       }
 
       const inhalt = body.toString('utf-8');
-      if (istSensitivMarkiert(inhalt)) {
-        result.skipped.push({ repoKey: repo.key, relPath: datei.relPath, grund: 'sensitive' });
-        log?.warn(`[docs-mirror] uebersprungen (sensitive): ${repo.key}/${datei.relPath}`);
-        continue;
-      }
+      /* Die Markierung `Datenklassifizierung: sensitive` sperrt seit 24.12.2026 nicht mehr (Owner: keine Sonderbehandlung
+         nach Datenart); übersprungen wird nur, was ein Geheimnismuster trägt. */
       const muster = findeSecretMuster(inhalt);
       if (muster) {
         result.skipped.push({ repoKey: repo.key, relPath: datei.relPath, grund: 'secret_muster', detail: muster });

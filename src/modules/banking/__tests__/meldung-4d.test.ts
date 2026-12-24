@@ -20,15 +20,15 @@ const fehler9340 = () => new SidecarError(
   401, '{"error":"pin_error","detail":"Bank lehnt die Anmeldung ab (9340) – bitte Kennung und PIN prüfen"}');
 
 describe('Meldungsbausteine', () => {
-  test('Kontokennung nur mit Endziffern', () => {
+  test('Kontokennung als lesbare Kurzbezeichnung (Owner 24.12.2026, Klarstellung Lesbarkeit)', () => {
     expect(kontoKurz('DE12 6439 0130 0000 0000 28')).toBe('…0028');
     expect(kontoKurz(null)).toBe('…????');
   });
   test('Bankcode mit Klartext aus dem Sidecar-Fehler', () => {
     expect(fehlerGrund(fehler9340())).toEqual({ codes: ['9340'], text: '9340 Auftrag abgelehnt' });
     expect(fehlerGrund(new Error('Bank meldet 9050 Die Nachricht enthält Fehler')).text).toBe('9050 Nachricht enthält Fehler');
-    // ohne Code: Detail, Kontonummern maskiert
-    expect(fehlerGrund(new SidecarError('x', 400, '{"detail":"Account DE89370400440532013000 not found"}')).text).toBe('Account [IBAN] not found');
+    // ohne Code: Detail im Klartext, auch die Kontonummer
+    expect(fehlerGrund(new SidecarError('x', 400, '{"detail":"Account DE89370400440532013000 not found"}')).text).toBe('Account DE89370400440532013000 not found');
   });
   test('Volksbank: Hinweis auf „Bank verbinden", KSK ohne', () => {
     expect(abgleichNurUeberVerbinden('64390130')).toBe(true);
@@ -42,7 +42,7 @@ describe('Meldungsbausteine', () => {
 /* Seit 4e (07.11.2026) stößt der Montagslauf die Volksbank nicht mehr an; der
    Fehlerweg gilt weiter für „Abgleich jetzt“ (manual). */
 describe('Abgleich jetzt mit 9340 (Trockenlauf der Meldung)', () => {
-  test('Telegram ohne volle IBAN, mit Grund und Link; error_message gefüllt', async () => {
+  test('Telegram mit Kurzbezeichnung, Grund und Link; error_message gefüllt', async () => {
     const { upsertInstitution, createSession, upsertAccount } = await import('../store.js');
     const { query } = await import('../../../shared/db/index.js');
     const inst = await upsertInstitution('64390130', 'Volksbank Test', null, 'https://example.com/fints');
@@ -67,7 +67,7 @@ describe('Abgleich jetzt mit 9340 (Trockenlauf der Meldung)', () => {
     const bericht = gesendet.join('\n');
     expect(bericht).toContain('Sync-Fehler Konto …0028: 9340 Auftrag abgelehnt');
     expect(bericht).toContain(BANK_VERBINDEN_LINK);
-    expect(VOLLE_IBAN.test(bericht)).toBe(false);
+    expect(VOLLE_IBAN.test(bericht)).toBe(false);   // Kurzbezeichnung aus Lesbarkeit, kein Schutz (Owner 24.12.2026)
     expect(bericht).not.toContain('{"error"');
     expect(r.errorMessage).toContain('9340 Auftrag abgelehnt (1 von 1 Konten)');
     expect(r.errorMessage).toContain('„Bank verbinden“');
@@ -97,17 +97,17 @@ describe('„Bank verbinden" als Lauf', () => {
     expect(Number(rows[0].transactions_new)).toBe(8);
     expect(rows[0].finished_at).not.toBeNull();
   });
-  test('Fehler eines Kontos → IMPORT_FAILED mit Grund (Endziffern)', async () => {
+  test('Fehler eines Kontos → IMPORT_FAILED mit Grund (volle IBAN, wenn bekannt)', async () => {
     const { upsertInstitution } = await import('../store.js');
     const { query } = await import('../../../shared/db/index.js');
     const inst = await upsertInstitution('64390998', 'Bank verbinden Test 2', null, 'https://example.com/fints');
     const { protokolliereLauf } = await import('../abruf-nach-verbinden.js');
     await protokolliereLauf(inst.id, 35, [
       { konto: '…0028', status: 'ok', umsaetze: 1, neu: 1, umgeschluesselt: 0, pdfVerknuepft: 0, saldenprobe: 0 },
-      { konto: '…0010', status: 'tan_noetig', umsaetze: 0, neu: 0, umgeschluesselt: 0, pdfVerknuepft: 0, saldenprobe: null },
+      { konto: '…0010', iban: 'DE12643901300000000010', status: 'tan_noetig', umsaetze: 0, neu: 0, umgeschluesselt: 0, pdfVerknuepft: 0, saldenprobe: null },
     ] as any);
     const { rows } = await query(`SELECT status, error_message FROM banking_sync_runs WHERE institution_id = $1 ORDER BY id DESC LIMIT 1`, [inst.id]);
     expect(rows[0].status).toBe('IMPORT_FAILED');
-    expect(rows[0].error_message).toBe('Abruf nach Verbinden: …0010 tan_noetig');
+    expect(rows[0].error_message).toBe('Abruf nach Verbinden: DE12643901300000000010 tan_noetig');
   });
 });

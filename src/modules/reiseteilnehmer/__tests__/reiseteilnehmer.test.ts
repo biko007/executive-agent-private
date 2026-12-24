@@ -153,20 +153,4 @@ describe('Routen', () => {
   });
 });
 
-describe('nie extern', () => {
-  test('kein Modul für Telegram, Briefing, Sekretariat, Neuheiten oder Report-Watcher liest das Register', () => {
-    const wurzel = path.resolve(import.meta.dir, '..', '..', '..', '..');
-    const verdaechtig: string[] = [];
-    const durchsuche = (d: string) => {
-      for (const e of fs.readdirSync(d, { withFileTypes: true })) {
-        const p = path.join(d, e.name);
-        if (e.isDirectory()) { if (!['node_modules', '__tests__', 'reiseteilnehmer'].includes(e.name)) durchsuche(p); continue; }
-        if (!/\.(ts|mjs|js)$/.test(e.name)) continue;
-        if (/reiseteilnehmer/.test(fs.readFileSync(p, 'utf-8'))) verdaechtig.push(path.relative(wurzel, p));
-      }
-    };
-    durchsuche(path.join(wurzel, 'src'));
-    // einzig erlaubt: keine Fundstelle außerhalb des Moduls (Registrierung steht in index.ts im Repo-Wurzelverzeichnis)
-    expect(verdaechtig).toEqual([]);
-  });
-});
+/* Test „nie extern“ entfernt (Owner 24.12.2026: keine Sonderbehandlung persönlicher Dokumente). */

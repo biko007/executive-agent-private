@@ -4,13 +4,9 @@
  * „Eine Datei mit Reiseteilnehmern, je Teilnehmer den genauen Namen,
  * Geburtsdatum, Passnummer und Kopie, Miles-and-More-Nummer, E-Mail, Handy.“
  *
- * Warum eine eigene Ablage und nicht das Reise-Format: Reisedateien gehen über
- * Dropbox (/Austausch/reisen) und den Chat; dort sind Pass- und Kartennummern
- * verboten (reise-import VERBOTEN). Diese Daten liegen deshalb nur auf dem
- * Server unter artifacts/personal/reiseteilnehmer/ (gitignored, Borg-Backup),
- * Dateirechte 600, und werden nur über die Dashboard-Routen gelesen.
- * Kein Modul für Telegram, Briefing, Sekretariat oder KI liest dieses
- * Verzeichnis (Test „nie extern“).
+ * Ablage auf dem Server unter artifacts/personal/reiseteilnehmer/ (gitignored, Borg-Backup), Dateirechte 600.
+ * Seit 24.12.2026 (Owner: persönliche Dokumente wie alle Daten) darf jedes Modul, auch Briefing, Sekretariat und KI,
+ * das Register lesen; die frühere Sperre („nie extern“, Test) ist entfernt. Die Verschlüsselung auf der Platte bleibt.
  *
  * Seit 05.12.2026 (Owner „go Pass verschlüsseln“) liegen Register und
  * Passkopien nur verschlüsselt auf der Platte (krypto.ts): teilnehmer.json.enc

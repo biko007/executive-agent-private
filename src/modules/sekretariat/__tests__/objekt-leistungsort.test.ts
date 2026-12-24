@@ -53,9 +53,9 @@ describe('Bausteine', () => {
   test('NEGATIV: zwei Verträge verschiedener Objekte im selben Text → kein Vorrang (KI entscheidet)', () => {
     expect(vertragImText('5627980708 und 865104201', [ABC, VODA])).toBeNull();
   });
-  test('Merkmale in Ausgaben nur gekürzt', () => {
-    expect(kurzMerkmal('5627980708')).toBe('…0708');
-    expect(kurzMerkmal('133224-339065')).toBe('…9065');
+  test('Merkmale in Ausgaben im Klartext (Owner 24.12.2026)', () => {
+    expect(kurzMerkmal('5627980708')).toBe('5627980708');
+    expect(kurzMerkmal('133224-339065')).toBe('133224-339065');
   });
   test('Titel und Kurzname auf neues Objekt, Postanschrift raus', () => {
     expect(titelMitObjekt('ZZ5 Telekom Festnetz-Rechnungen Zelterweg 5', 'ZZ5', 'abc-raum', 'Zelterweg 5')).toBe('abc-raum Telekom Festnetz-Rechnungen');
@@ -86,7 +86,7 @@ describe('Bausteine', () => {
 // ── A: Lauf ───────────────────────────────────────────────────────────────────────────────────
 
 describe('A — Vertrag vor KI im Stundenlauf', () => {
-  test('KI sagt ZZ5 (Postanschrift) → Vorgang abc-raum, Titel und Kurzname ohne ZZ5, Vermerk mit gekürzter Nummer', async () => {
+  test('KI sagt ZZ5 (Postanschrift) → Vorgang abc-raum, Titel und Kurzname ohne ZZ5, Vermerk mit voller Nummer', async () => {
     const z = fs.mkdtempSync(path.join(os.tmpdir(), 'sek-leistungsort-'));
     const ki: KiClient = async () => ({ text: JSON.stringify(bew('ZZ5 Telekom Festnetz-Rechnungen Zelterweg 5', 'ZZ5', null, 'ZZ5-Festnetz-Telekom')), tokensEin: 1, tokensAus: 1 });
     const vermerke: Array<[string, string]> = [];
@@ -100,8 +100,7 @@ describe('A — Vertrag vor KI im Stundenlauf', () => {
     expect(`${vs[0].objekt} ${vs[0].titel} ${vs[0].kurz}`).not.toMatch(/ZZ5|Zelterweg/);
     expect(vermerke).toHaveLength(1);
     expect(vermerke[0][0]).toBe(vs[0].kennung);
-    expect(vermerke[0][1]).toContain('…0708');
-    expect(vermerke[0][1]).not.toContain('5627980708');
+    expect(vermerke[0][1]).toContain('5627980708');   // Klartext seit 24.12.2026
   });
 
   test('KI hängt an einen ZZ5-Vorgang → neuer abc-raum-Vorgang; zweite Rechnung geht zum offenen Vertragsvorgang', async () => {

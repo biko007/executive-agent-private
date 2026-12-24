@@ -155,7 +155,7 @@ export async function bewegungenOhneVorgang(zustand: string, jetzt = new Date())
     }
     const e = einordnen(b, { ...z, kontoKennung: r.kennung });
     zaehler[e]++;
-    if (e === 'offen') offen.push({ ...b, ibanGegen: b.ibanGegen ? `…${b.ibanGegen.slice(-4)}` : '', tageAlt: Math.round((jetzt.getTime() - new Date(`${datum}T12:00:00Z`).getTime()) / 86400000) });
+    if (e === 'offen') offen.push({ ...b, /* volle IBAN seit 24.12.2026 (Owner) */ ibanGegen: b.ibanGegen ?? '', tageAlt: Math.round((jetzt.getTime() - new Date(`${datum}T12:00:00Z`).getTime()) / 86400000) });
   }
   /* Rückwärtsprüfung (Baustein 4): Zu jeder offenen Bewegung der passende Vorgang, falls erkennbar —
      zuerst ein Beinahe-Treffer des Abgleichs (≥ 3 Merkmale), sonst ein eindeutiger Namenstreffer. */

@@ -178,13 +178,10 @@ const SENSITIVE_PATTERNS: RegExp[] = [
   /\bpin\b/i,
   /\bpuk\b/i,
   /\btan\b/i,
-  /kontonummer/i,
-  /kreditkart/i,
+  /* Kontonummer, Kreditkarte (ohne Prüfnummer), IBAN, BIC und Seriennummer sind seit 24.12.2026 kein Grund mehr
+     zum Sperren (Owner: Finanzdaten wie alle Daten); gesperrt bleibt nur, was Zugang gewährt. */
   /\bcvc\b|\bcvv\b/i,
-  /\bIBAN\b/i,
-  /\bBIC\b/i,
   /lizenzschl/i,
-  /seriennummer/i,
   // Netzzugänge
   /wlan[\s-]*(key|schl|passw)/i,
   /wpa2?[\s-]*(key|psk)/i,
@@ -205,7 +202,7 @@ const SENSITIVE_PATTERNS: RegExp[] = [
   /benutzername\s*[|:=]/i,
 ];
 
-/** True, wenn Titel oder Inhalt auf Geheimnisse hindeuten. */
+/** True, wenn Titel oder Inhalt auf Zugangsdaten hindeuten (Passwort, PIN, TAN, Schlüssel, Netzzugang). */
 export function detectSensitive(title: string, body: string): boolean {
   const haystack = `${title}\n${body}`;
   return SENSITIVE_PATTERNS.some((p) => p.test(haystack));

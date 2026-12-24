@@ -88,7 +88,8 @@ describe('regression-lokal', () => {
       if (e.isDirectory()) lauf(p); else if (/\.ts$/.test(e.name) && /regression-lokal/.test(fs.readFileSync(p, 'utf-8'))) treffer.push(path.relative(repo, p));
     } };
     lauf(path.join(repo, 'src')); lauf(path.join(repo, 'scripts'));
-    expect(treffer.sort()).toEqual(['scripts/sekretariat-regression.ts', 'src/modules/sekretariat/regression-lokal.ts']);
+    /* zwillingssuche.ts (24.12.2026): reines Lese-/Messskript für die Zwillingssuche, kein produktiver Weg. */
+    expect(treffer.sort()).toEqual(['scripts/sekretariat-regression.ts', 'scripts/zwillingssuche.ts', 'src/modules/sekretariat/regression-lokal.ts']);
     expect(fs.readFileSync(path.join(repo, 'src/modules/sekretariat/regression-lokal.ts'), 'utf-8')).not.toMatch(/anthropic|openai/i);
   });
 });

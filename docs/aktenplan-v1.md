@@ -11,7 +11,7 @@ Ablage: SharePoint-Site „bikolino GmbH“ (`/sites/dms`), Bibliothek „Dokume
 - **Bestand** wird nur im Register zugeordnet, **nicht verschoben, nicht umbenannt**.
 - **Eingang:** `Scans/` bleibt der einzige Eingang. Neue Scans werden **nur nach Freigabewort** einsortiert (verschieben, nie kopieren oder löschen).
 - **Dateiname:** `jjjj-mm-tt_<Kürzel> <Inhalt>.pdf`.
-- **`P R I V A T/Health`** (Gesundheitsdaten) bleibt außerhalb jeder KI-Verarbeitung (kein Modellaufruf, kein Vorschlag).
+- **`P R I V A T/Health`** (Gesundheitsdaten) wird wie jede andere Ablage verarbeitet (seit 22./24.12.2026, Owner: keine Sonderbehandlung nach Datenart).
 - Historie (nur lesen, keine Sachgruppen): `4-B&S BauKult GmbH`, `7-Schloss Bronnen`, `9-Heubergweg 22`, `P R I V A T`, `Scans/ScannerPro`, `P R I V A T/SCANS`.
 
 ## Ebene 1 → Mandant, Kürzel

@@ -166,8 +166,8 @@ Dashboard: Abruf im offen gehaltenen Verbindungsdialog (`abruf-nach-verbinden.ts
   (Spalte `status` ist VARCHAR ohne CHECK — keine Migration). Der Wochencheck
   (Mo 13:45) führt sie als „Erinnerung", nicht als Fehler. KSK und
   „Abgleich jetzt" (`manual`) bleiben unverändert.
-- **4d Meldungen** (`meldung.ts`): Fehlerzeilen nur mit Endziffern (`…0028`),
-  nie `account.iban` (C5). Fehlergrund mit Bankcode und Klartext je Institut in
+- **4d Meldungen** (`meldung.ts`): Fehlerzeilen mit der Kurzbezeichnung `…0028` (lesbar, kein Schutz; volle IBAN bei Konten ohne Namen und im Laufprotokoll, Owner 24.12.2026),
+  Fehlergrund mit Bankcode und Klartext je Institut in
   `banking_sync_runs.error_message` und in beiden Telegram-Meldungen, bei
   Abruffehlern Link „Bank verbinden". Kein Knopf „Abgleich jetzt" für Institute,
   bei denen der Weg nachweislich nicht trägt.
@@ -343,8 +343,8 @@ die Funktionen rein und pruefbar bleiben.
 - **Stadtwerke:** `swtRechnungenAusText()` liest die Rechnungszeilen
   (Kundennummer, Rechnungseinheit, ARV-Nummer, Datum, Betrag) aus dem
   Mailtext — im Betreff stehen sie nicht.
-- **Geheimhaltung:** `nummerGekuerzt()` laesst von Vertrags-, Schein- und
-  Kontonummern nur die letzten vier Ziffern stehen.
+- **Klartext (seit 24.12.2026):** Vertrags-, Schein- und
+  Kontonummern stehen vollständig (früher `nummerGekuerzt()`, entfernt).
 - **Rein lesend:** Ein statischer Waechter im Test haelt veraendernde
   IMAP-Operationen (`messageFlagsAdd`, `messageMove`, `messageDelete` und
   weitere) aus der Datei heraus.
@@ -565,7 +565,7 @@ data@ und `+bikosoc`.
   `/bikosoc-reports/` (Kopie unter `artifacts/personal/mail-register/stunden/`).
   Bewusst nicht über `~/bikosoc-spec/`: der Watcher würde dieselbe Meldung ein
   zweites Mal in die Dev-Gruppe schicken und an seinem Rate-Limit hängen.
-  IBAN und Kontonummern werden auf die letzten vier Stellen gekürzt.
+  IBAN und Kontonummern stehen im Klartext (Owner 22./24.12.2026).
 - **Erstlauf:** `scripts/neuheiten-stunde.ts --nur mail --nachlauf` bewertet
   alles seit 18.10.2026 und schreibt `~/bikosoc-spec/report-mail-nachlauf-<datum>.md`
   (ohne DM).
@@ -654,10 +654,9 @@ Spec: `docs/projekt/Spec-Neuheiten-Sekretariat-v1.md`. Stufe 1 des Baus = Spec-S
   System-Prompt (Prompt-Caching) mit Objekten, Kontakten (Regeldatei, Mieter mit Einheit
   ohne Mailadresse, Lieferanten), Fristen (NK, Objektfristen), offenen Vorgängen und Owner-Vorgaben
   (Privatkäufe, Vereine, Eltern, ZZ5). Antwort JSON, geprüft mit `pruefeBewertung`;
-  ungültig → ein zweiter Versuch. IBAN/Kontonummern werden vor dem Senden und in der
-  Modellantwort maskiert. Kostenzeile je Element sofort nach dem Aufruf in `kosten.jsonl`;
+  ungültig → ein zweiter Versuch. IBAN/Kontonummern gehen im Klartext an das Modell (seit 22.12.2026); nur Zugangsdaten werden entfernt. Kostenzeile je Element sofort nach dem Aufruf in `kosten.jsonl`;
   der Deckel zählt API-Aufrufe (kaputte Zeilen werden übersprungen, nicht als 0 gezählt).
-  Reports und Telegram laufen durch `mieterErsetzer` (Mietername → „Mieter <Objekt> <Einheit>“).
+  Reports und Telegram nennen Mieter mit Namen (`mieterErsetzer` entfernt).
 - **Vorgänge**: Thread-Regel hart und vor der Relevanz — verweist In-Reply-To/References
   direkt auf die Message-ID eines Elements in einem Vorgang, kommt die Mail dazu (auch
   wenn die KI sie allein unwichtig fände; der nächste Schritt bleibt dann); eine bloß
@@ -831,12 +830,10 @@ liest.
 - **Pflicht ist wenig:** `schema`, `id` (Form `JJMMTT-trip-<ort>`), `titel`,
   `von`, `bis`. Alles andere darf fehlen und wird dann nicht angezeigt — eine
   Reise in der Planungsphase kommt mit fuenf Zeilen durch.
-- **Keine Ausweis- und Kartendaten:** Das Schema sieht kein Feld dafuer vor,
-  und `verboteneFelder` weist eine Datei ab, in der ein Feldname
-  `passnummer`, `ausweisnummer`, `kartennummer`, `card_number`, `iban`, `cvv`
-  oder `pin` enthaelt — rekursiv, auch tief verschachtelt. Von der
-  Vielfliegerkarte nur `karte_letzte4`. In den PDFs duerfen solche Nummern
-  stehen; sie werden nur auf Klick geoeffnet.
+- **Keine Kartendaten (seit 24.12.2026 nur noch Zahlungs-Zugangsdaten):** `verboteneFelder` weist eine Datei ab, in der ein Feldname
+  `kartennummer`, `card_number`, `cvv`, `cvc` oder `pin` enthaelt — rekursiv, auch tief verschachtelt.
+  Pass-, Ausweisnummer und IBAN sind erlaubt (Owner 24.12.2026).
+  In den PDFs duerfen solche Nummern stehen.
 - **Versionsregel:** Ersetzt wird nur bei hoeherer `version`. Dieselbe Datei
   zweimal abzulegen schadet nicht. Beim Ersetzen bleiben `created_at` und die
   Kalenderkennungen der Segmente erhalten, soweit Titel und Abflugzeit gleich
@@ -1005,7 +1002,7 @@ Automatisierte Report-Zustellung und Betriebs-Überwachung für cc-Läufe:
   `docs/*.md`; `workspace` → `CLAUDE.md`, `README.md`. Damit bleiben `docs/workpackages/`,
   `prompts/**`, `memory/**`, `DREAMS.md` und alle Laufzeitdateien draußen.
   **Drei Schranken:** (1) nur `*.md` aus der Whitelist, keine Punktdateien;
-  (2) Dokumente mit Datenklassifizierung `sensitive` werden übersprungen (C5);
+  (2) (bis 24.12.2026: Datenklassifizierung `sensitive` übersprungen; entfernt, nur Geheimnismuster sperren);
   (3) Inhalte, die wie ein echter Zugangsschlüssel aussehen (`sk-…`, `ghp_…`, `xox…`,
   Bot-Token, PRIVATE KEY, `AKIA…`), werden übersprungen und **warnend** protokolliert —
   Platzhalter wie `<DASHBOARD_TOKEN>` oder `KEY=CHANGEME` sind bewusst kein Treffer.
@@ -1435,8 +1432,9 @@ man den Filter, fallen 7 Tests um (nachgewiesen). Der Test darf nicht gelöscht 
 vorhandene Seite; aus der Fehlermeldung ist die Existenz nicht ableitbar.
 
 `sensitive` wird beim Import und bei jedem Speichern automatisch aus Mustern
-abgeleitet (Passwort, Kennwort, PIN, PUK, TAN, WLAN-Schlüssel, IBAN/BIC, Kontonummer,
-Kreditkarte, CVC, Zugangsdaten, API-Key, Lizenz-/Seriennummer). Die Erkennung ist
+abgeleitet (Passwort, Kennwort, PIN, PUK, TAN, WLAN-Schlüssel, CVC, Zugangsdaten, API-Key,
+Lizenzschlüssel; seit 24.12.2026 nicht mehr IBAN/BIC, Kontonummer, Kreditkarte, Seriennummer — Owner:
+„sensitive“ heißt nur noch Zugangsdaten). Die Erkennung ist
 absichtlich breit: ein Fehlalarm verbirgt eine Seite nur vor dem Agenten, ein
 verpasster Treffer gäbe ein Geheimnis an das Modell. Einmal gesetzt bleibt die
 Markierung beim Speichern erhalten; nur eine ausdrückliche Angabe im Request hebt sie auf.

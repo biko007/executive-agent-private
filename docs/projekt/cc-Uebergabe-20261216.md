@@ -150,8 +150,7 @@ buchbarer Schritt im Vorgang.
   kurz bestätigen, **kein** zweiter Report.
 - **Korrekturen gehören in einen neuen Report**, nie in einen bereits zugestellten.
 - **Fremde Originalnamen bleiben** (z. B. „Badhaus“ in Betreffzeilen Dritter); intern nur Kürzel.
-- **Keine vollständigen Konto-, Depot- oder Steuernummern in Reports**, höchstens die letzten vier Stellen;
-  in Mailentwürfen an das jeweilige Haus sind volle Nummern erlaubt.
+- **Konto-, Depot- und Steuernummern im Klartext**, auch in Reports (Owner 22./24.12.2026; früher nur die letzten vier Stellen).
 - **Recherchereihenfolge** vollständig: bikosoc-DB → SharePoint-Index → Postfach M365 → Dropbox; Zeile
   „durchsuchte Quellen“ mit Datenstand im Reportkopf (Projekt-Overlay).
 

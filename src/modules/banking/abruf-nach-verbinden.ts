@@ -36,7 +36,9 @@ import { nimmAbgleichSperre, gibAbgleichSperreFrei } from './sync-engine.js';
 import { ladeFamilie, kontoZuBankId, speichereFamilienAbruf } from '../familie/index.js';
 
 export interface KontoErgebnis {
-  konto: string;            // nur Endziffern
+  konto: string;            // Schlüssel „…1234“ (Abgleich mit früheren Läufen im Audit), nicht die Anzeige
+  /** Volle IBAN — angezeigt bei Konten ohne Namen (neu, unbekannt) und im Laufprotokoll. */
+  iban?: string;
   // unbekannt: Bank liefert ein Konto, das bikosoc nicht (aktiv) führt
   // neu: von der Bank erstmals gemeldet, Zuordnung offen — nicht abgerufen (23.10.2026)
   // familie / familie_fehler: Konto der Familie (29.11.2026) — Umsätze NUR in die Familienablage,
@@ -164,7 +166,7 @@ export async function protokolliereLauf(institutionId: number, sessionId: number
       status: fehl.length === 0 ? 'SUCCESS_FULL' : 'IMPORT_FAILED',
       accountsSynced: ok.length,
       transactionsNew: ok.reduce((n, e) => n + e.neu, 0),
-      ...(fehl.length ? { errorMessage: `Abruf nach Verbinden: ${fehl.map(e => `${e.konto} ${e.status}`).join(', ')}`.slice(0, 300) } : {}),
+      ...(fehl.length ? { errorMessage: `Abruf nach Verbinden: ${fehl.map(e => `${e.iban ? String(e.iban).replace(/\s/g, '') : e.konto} ${e.status}`).join(', ')}`.slice(0, 300) } : {}),
     });
   } catch (e: any) {
     console.warn('[banking] Lauf nach Verbinden nicht protokolliert:', String(e?.message || e).slice(0, 160));
@@ -221,7 +223,7 @@ export async function rufeUmsaetzeNachVerbindenAb(sessionId: number, institution
       if (neuGemeldet.includes(k.iban)) continue;
       if (familienIban.has(k.iban)) {
         const fk = kontoZuBankId(familie, familienIban.get(k.iban)!);
-        if (!fk) { ergebnisse.push({ konto: `${kurz(k.iban)} (Familie)`, status: 'familie_fehler', umsaetze: 0, neu: 0, umgeschluesselt: 0, pdfVerknuepft: 0, saldenprobe: null }); continue; }
+        if (!fk) { ergebnisse.push({ konto: `${kurz(k.iban)} (Familie)`, iban: k.iban, status: 'familie_fehler', umsaetze: 0, neu: 0, umgeschluesselt: 0, pdfVerknuepft: 0, saldenprobe: null }); continue; }
         /* Ein Fehler der Familienablage (Platte, Rechte) darf den Abruf des Owners nicht abbrechen. */
         let neu = 0;
         let gespeichert = true;
@@ -233,7 +235,7 @@ export async function rufeUmsaetzeNachVerbindenAb(sessionId: number, institution
           gespeichert = false;
           console.warn('[banking] Familienablage nicht geschrieben:', String(e?.message || e).slice(0, 160));
         }
-        ergebnisse.push({ konto: `${kurz(k.iban)} (Familie)`, status: k.status === 'ok' && gespeichert ? 'familie' : 'familie_fehler', umsaetze: k.status === 'ok' ? (k.transactions?.length ?? 0) : 0, neu, umgeschluesselt: 0, pdfVerknuepft: 0, saldenprobe: null });
+        ergebnisse.push({ konto: `${kurz(k.iban)} (Familie)`, iban: k.iban, status: k.status === 'ok' && gespeichert ? 'familie' : 'familie_fehler', umsaetze: k.status === 'ok' ? (k.transactions?.length ?? 0) : 0, neu, umgeschluesselt: 0, pdfVerknuepft: 0, saldenprobe: null });
         continue;
       }
       // Kontostand und Zeitpunkt VOR dem Abruf — Bezug für die Bezugsprobe
@@ -242,13 +244,13 @@ export async function rufeUmsaetzeNachVerbindenAb(sessionId: number, institution
         [k.iban, institutionId],
       )).rows[0];
       if (!konto) {
-        ergebnisse.push({ konto: kurz(k.iban), status: 'unbekannt', umsaetze: 0, neu: 0, umgeschluesselt: 0, pdfVerknuepft: 0, saldenprobe: null });
+        ergebnisse.push({ konto: kurz(k.iban), iban: k.iban, status: 'unbekannt', umsaetze: 0, neu: 0, umgeschluesselt: 0, pdfVerknuepft: 0, saldenprobe: null });
         continue;
       }
       if (k.status !== 'ok') {
         // Saldo kommt aus einem eigenen Auftrag und kann trotz Umsatzfehler da sein
         if (k.balance != null) await updateAccountBalance(Number(konto.id), k.balance, new Date().toISOString());
-        ergebnisse.push({ konto: kurz(k.iban), status: k.status, umsaetze: 0, neu: 0, umgeschluesselt: 0, pdfVerknuepft: 0, saldenprobe: null });
+        ergebnisse.push({ konto: kurz(k.iban), iban: k.iban, status: k.status, umsaetze: 0, neu: 0, umgeschluesselt: 0, pdfVerknuepft: 0, saldenprobe: null });
         continue;
       }
       const vorherSaldo = konto.current_balance == null ? null : Number(konto.current_balance);
@@ -269,7 +271,7 @@ export async function rufeUmsaetzeNachVerbindenAb(sessionId: number, institution
       if (k.balance != null) await updateAccountBalance(Number(konto.id), k.balance, new Date().toISOString());
       await speichereAuszuege(Number(konto.id), k.auszuege, 'verbinden');
       ergebnisse.push({
-        konto: kurz(k.iban),
+        konto: kurz(k.iban), iban: k.iban,
         status: 'ok',
         ab: k.ab ?? null,
         umsaetze: k.transactions.length,
@@ -287,7 +289,7 @@ export async function rufeUmsaetzeNachVerbindenAb(sessionId: number, institution
     }
 
     for (const iban of neuGemeldet) {
-      ergebnisse.push({ konto: kurz(iban), status: 'neu', umsaetze: 0, neu: 0, umgeschluesselt: 0, pdfVerknuepft: 0, saldenprobe: null });
+      ergebnisse.push({ konto: kurz(iban), iban, status: 'neu', umsaetze: 0, neu: 0, umgeschluesselt: 0, pdfVerknuepft: 0, saldenprobe: null });
     }
 
     await protokolliereLauf(institutionId, sessionId, ergebnisse);
@@ -305,28 +307,35 @@ export async function rufeUmsaetzeNachVerbindenAb(sessionId: number, institution
 
 const euro = (x: number) => `${x.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
 
-/** Fehlertext für Telegram: lange Ziffernfolgen (Konto-, Kundennummern) maskiert (C5). */
+/** Fehlertext für Telegram: im Klartext, nur gekürzt (Owner 24.12.2026: Konto- und Kundennummern nicht mehr maskiert). */
 export function maskiereFehlertext(t: string): string {
-  return String(t).replace(/[A-Z]{2}\d{2}[\d ]{8,}/g, '[IBAN]').replace(/\d{6,}/g, m => '…' + m.slice(-4)).slice(0, 160);
+  return String(t).slice(0, 160);
+}
+
+/** Anzeige eines Kontos (Owner 24.12.2026, Klarstellung Lesbarkeit): bekannte Konten mit der Kurzbezeichnung „…1234“,
+    ein Konto ohne Namen (neu, unbekannt — Zuordnung offen) mit voller IBAN, damit man es zuordnen kann. */
+function kontoAnzeige(x: KontoErgebnis): string {
+  return x.iban && (x.status === 'neu' || x.status === 'unbekannt') ? String(x.iban).replace(/\s/g, '') : x.konto;
 }
 
 /** Eine Detailzeile je Konto (nur bei Abweichung gebraucht). */
 function kontoZeile(x: KontoErgebnis, inhaberAbweichung: boolean): string | null {
+  const konto = kontoAnzeige(x);
   const inhaber = inhaberAbweichung ? ', Inhaber laut Bank weicht ab (Wochencheck)' : '';
   if (x.status === 'ok') {
     const bezug = x.saldenprobeBezug ? ` (gegen Stand ${x.saldenprobeBezug.split('-').reverse().join('.')})` : '';
     const probe = x.saldenprobe === null ? 'Saldenprobe –' : x.saldenprobe === 0 ? `Saldenprobe ✓${bezug}` : `Saldenprobe ${euro(x.saldenprobe)}${bezug}`;
     const zeitraum = x.ab ? ` ab ${x.ab.split('-').reverse().join('.')}` : '';
     const luecke = x.abrufprobe ? `, Lieferung lückenhaft (${euro(x.abrufprobe)})` : '';
-    return `${x.konto}: ${x.umsaetze} Umsätze${zeitraum}, ${x.neu} neu, ${probe}${luecke}${inhaber}`;
+    return `${konto}: ${x.umsaetze} Umsätze${zeitraum}, ${x.neu} neu, ${probe}${luecke}${inhaber}`;
   }
-  if (x.status === 'tan_noetig') return `${x.konto}: Bank verlangt weitere Freigabe — übersprungen`;
-  if (x.status === 'uebersprungen') return `${x.konto}: nicht angefragt (Bank verlangt Freigaben)`;
-  if (x.status === 'fehler') return `${x.konto}: Abruf fehlgeschlagen`;
-  if (x.status === 'unbekannt') return `${x.konto}: neu gemeldetes Konto — nicht übernommen, bitte zuordnen`;
-  if (x.status === 'neu') return `${x.konto}: neu – Zuordnung offen (ausgeblendet, nicht abgerufen, nicht in Summen)`;
-  if (x.status === 'familie_fehler') return `${x.konto}: kein Umsatzabruf (Bereich Familie)`;
-  if (x.status === 'familie' && inhaberAbweichung) return `${x.konto}: Bereich Familie${inhaber}`;
+  if (x.status === 'tan_noetig') return `${konto}: Bank verlangt weitere Freigabe — übersprungen`;
+  if (x.status === 'uebersprungen') return `${konto}: nicht angefragt (Bank verlangt Freigaben)`;
+  if (x.status === 'fehler') return `${konto}: Abruf fehlgeschlagen`;
+  if (x.status === 'unbekannt') return `${konto}: neu gemeldetes Konto — nicht übernommen, bitte zuordnen`;
+  if (x.status === 'neu') return `${konto}: neu – Zuordnung offen (ausgeblendet, nicht abgerufen, nicht in Summen)`;
+  if (x.status === 'familie_fehler') return `${konto}: kein Umsatzabruf (Bereich Familie)`;
+  if (x.status === 'familie' && inhaberAbweichung) return `${konto}: Bereich Familie${inhaber}`;
   return null;
 }
 
@@ -341,7 +350,7 @@ function istAbweichung(x: KontoErgebnis, inhaber: Set<string>): boolean {
 }
 
 /**
- * Telegram-Text — nur Endziffern, keine Namen (C5).
+ * Telegram-Text — Kurzbezeichnung je Konto, volle IBAN nur bei Konten ohne Namen (Owner 24.12.2026).
  *
  * TELEGRAM-DIÄT (Owner-Freigabe 29.11.2026 22:05): Am 29.11. kamen je „Bank
  * verbinden" rund 20 Kontozeilen, davon 12 der Familie. Jetzt eine Zeile je

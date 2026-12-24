@@ -285,3 +285,16 @@ describe('Guthaben-Alarm – Sekretariat-Lauf', () => {
     void d;
   });
 });
+
+/* Grundsatz 6 (Owner 24.12.2026, Auftrag sekretariat-offen-und-folgepost): Folgepost gehört zur Sache, nicht zum Status. */
+describe('Grundsatz 6 Folgepost', () => {
+  test('steht im produktiven Systemprompt direkt hinter Grundsatz 5', async () => {
+    const quelle = fs.readFileSync(path.join(import.meta.dir, '..', 'ki.ts'), 'utf-8');
+    const i5 = quelle.indexOf('(5) Werbung, Newsletter');
+    const i6 = quelle.indexOf('(6) Folgepost gehört zur Sache, nicht zum Status des Vorgangs');
+    expect(i5).toBeGreaterThan(0);
+    expect(i6).toBeGreaterThan(i5);
+    expect(quelle).toContain('auch wenn er erledigt ist oder ruht');
+    expect(quelle).toContain('Einen neuen Vorgang legst du nur an, wenn die Sache selbst neu ist.');
+  });
+});

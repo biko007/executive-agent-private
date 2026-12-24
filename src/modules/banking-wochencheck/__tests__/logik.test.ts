@@ -3,55 +3,36 @@
  */
 import { describe, expect, test } from 'bun:test';
 import {
-  anfangswert, ausgebliebeneSerien, faelligeAbschlaege, gegenparteiAnzeige, GESUNDHEIT_ANZEIGE,
-  kontoKurz, offeneAbschlaege, saldenUrteil, zweckAnzeige, zweckErlaubt, type Umsatz,
+  anfangswert, ausgebliebeneSerien, faelligeAbschlaege, gegenparteiAnzeige, istPrivatperson,
+  kontoKurz, offeneAbschlaege, saldenUrteil, zweckAnzeige, type Umsatz,
 } from '../logik.js';
 
-describe('Datenschutz im Report (C5)', () => {
-  test('Konto nur mit den letzten vier Stellen', () => {
-    expect(kontoKurz('DE19643500700008618621')).toBe('…8621');
+describe('Klartext im Report (Owner 22./24.12.2026: keine Maskierung)', () => {
+  /* Lesbare Kurzbezeichnung und Schlüssel für Anfangswerte/Mieterstrom (Owner 24.12.2026, Klarstellung Lesbarkeit). */
+  test('Konto als Kurzbezeichnung „…1234“', () => {
     expect(kontoKurz('DE19 6435 0070 0008 6186 21')).toBe('…8621');
+    expect(kontoKurz('')).toBe('–');
   });
 
-  test('Privatpersonen werden nicht genannt, Firmen schon', () => {
-    expect(gegenparteiAnzeige('Max Mustermann')).toBe('Privatperson');
-    expect(gegenparteiAnzeige('Stadtwerke Tuttlingen GmbH')).toBe('Stadtwerke Tuttlingen GmbH');
-    expect(gegenparteiAnzeige('NEW Niederrhein Energie und Wasser GmbH')).toContain('NEW');
+  test('Privatpersonen und Gesundheitsanbieter erscheinen mit Namen', () => {
+    expect(gegenparteiAnzeige('Max Mustermann')).toBe('Max Mustermann');
+    expect(gegenparteiAnzeige('AOK Baden-Wuerttemberg')).toBe('AOK Baden-Wuerttemberg');
+    expect(gegenparteiAnzeige('Zahnarztpraxis Dr. Muster')).toBe('Zahnarztpraxis Dr. Muster');
+    expect(gegenparteiAnzeige('DE19643500700008618621')).toBe('DE19643500700008618621');
     expect(gegenparteiAnzeige('')).toBe('(ohne Gegenpartei)');
   });
 
-  test('Gesundheitsanbieter erscheinen nie mit Namen, auch mit Rechtsform', () => {
-    for (const g of ['AOK Baden-Wuerttemberg', 'MVZ Muster GmbH', 'PVS Abrechnungsstelle GmbH',
-      'Stadt-Apotheke OHG', 'Zahnarztpraxis Dr. Muster', 'IKK classic']) {
-      expect(gegenparteiAnzeige(g)).toBe(GESUNDHEIT_ANZEIGE);
-    }
-    expect(zweckErlaubt(GESUNDHEIT_ANZEIGE)).toBe(false);
+  test('Privatperson nur noch für den Vorschlag erkannt; „Bankowski" ist keine Bank', () => {
+    expect(istPrivatperson('Anna Bankowski')).toBe(true);
+    expect(istPrivatperson('Stadtwerke Tuttlingen GmbH')).toBe(false);
+    expect(istPrivatperson('Stadt-Apotheke OHG')).toBe(false);
+    expect(istPrivatperson('')).toBe(false);
   });
 
-  test('Fahrzeugpflege ist keine Gesundheit, „Bankowski" keine Bank', () => {
-    expect(gegenparteiAnzeige('Autopflege Bertelmann GmbH')).toBe('Autopflege Bertelmann GmbH');
-    expect(gegenparteiAnzeige('Anna Bankowski')).toBe('Privatperson');
-  });
-
-  test('Zweck nur bei erkennbaren Firmen', () => {
-    expect(zweckErlaubt('Privatperson')).toBe(false);
-    expect(zweckErlaubt('(Kennung entfernt)')).toBe(false);
-    expect(zweckErlaubt('Stadtwerke Tuttlingen GmbH')).toBe(true);
-  });
-
-  test('Gegenpartei, die nur aus einer Kennung besteht, wird entfernt', () => {
-    expect(gegenparteiAnzeige('DE19643500700008618621')).toBe('(Kennung entfernt)');
-  });
-
-  test('Steuernummern verschwinden aus dem Zweck', () => {
-    expect(zweckAnzeige('STEUERNR 021/101/55659 UMS.ST 4VJ.25')).not.toMatch(/55659/);
-  });
-
-  test('IBAN und lange Ziffernfolgen verschwinden aus dem Zweck', () => {
-    const z = zweckAnzeige('Miete IBAN: DE19643500700008618621 Ref 12345678901234');
-    expect(z).not.toMatch(/DE19\d/);
-    expect(z).not.toMatch(/\d{10,}/);
-    expect(z).toContain('(IBAN entfernt)');
+  test('Zweck mit IBAN, Steuernummer und langen Nummern im Klartext', () => {
+    const z = zweckAnzeige('Miete  IBAN: DE19643500700008618621 Ref 12345678901234', 200);
+    expect(z).toBe('Miete IBAN: DE19643500700008618621 Ref 12345678901234');
+    expect(zweckAnzeige('STEUERNR 021/101/55659 UMS.ST 4VJ.25')).toContain('021/101/55659');
   });
 });
 

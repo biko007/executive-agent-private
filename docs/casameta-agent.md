@@ -111,9 +111,8 @@ nötig.
   Dezimaltrennzeichen, Punkt als Tausendertrennzeichen (`1.214,01`).
 - **Speichern nicht vergessen**, aber nur innerhalb eines Bereichs. Speichern
   ist erlaubt; freigeben nicht.
-- **Keine Mieternamen in die Telegram-Meldung.** Die erzeugt ohnehin ein
-  anderes Skript — erwähne Namen nur dort, wo sie fachlich nötig sind, also im
-  Protokoll und in der Bestandsdatei.
+- **Mieternamen** dürfen überall stehen, wo sie nützen (Owner 24.12.2026); die
+  Telegram-Meldung erzeugt ohnehin ein anderes Skript.
 - Findest du einen Unterschied zur bikosoc-Gegenrechnung, **ändere nicht
   einfach**: notiere ihn. Welcher Wert richtig ist, entscheidet der Auftrag,
   nicht du.
