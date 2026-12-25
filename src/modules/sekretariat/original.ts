@@ -62,6 +62,19 @@ export const MAIL_GRAPH: Record<string, () => string> = {
 };
 const env = (k: string) => process.env[k] ?? '';
 
+/** Quelle (m365, data, rechnung, hans-dampf, yahoo, gmail, gmx) zu einer Postfachadresse, sonst null. Für gesendete Mails
+    ohne Element (gesendet-offen.json), die „Nicht zugeordnet“ zeigt (Owner 25.12.2026, Mail-Vorschau). */
+export function quelleVonPostfach(adresse: string): string | null {
+  const a = String(adresse ?? '').trim().toLowerCase();
+  if (!a) return null;
+  for (const [q, f] of Object.entries(MAIL_GRAPH)) if (f().toLowerCase() === a) return q;
+  for (const [q, k] of [['yahoo', 'YAHOO_USER'], ['gmail', 'GMAIL_USER'], ['gmx', 'GMX_USER']] as const) if (env(k).toLowerCase() === a) return q;
+  if (/@yahoo\./.test(a)) return 'yahoo';
+  if (/@(gmail|googlemail)\./.test(a)) return 'gmail';
+  if (/@gmx\./.test(a)) return 'gmx';
+  return null;
+}
+
 const TYPEN: Record<string, string> = {
   pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', heic: 'image/heic',
   txt: 'text/plain; charset=utf-8', csv: 'text/csv; charset=utf-8', md: 'text/plain; charset=utf-8', eml: 'message/rfc822',
@@ -72,6 +85,11 @@ export function typVon(name: string, vorgabe = 'application/octet-stream'): stri
   return TYPEN[(name.split('.').pop() ?? '').toLowerCase()] ?? vorgabe;
 }
 
+/** Gibt es das Element in sek_elemente? (Gesendete Mails aus gesendet-offen.json haben keins.) */
+export async function elementBekannt(id: string): Promise<boolean> {
+  const { rows } = await query('SELECT 1 FROM sek_elemente WHERE id = $1', [id]);
+  return rows.length > 0;
+}
 async function element(id: string): Promise<ElementStand> {
   if (!/^[md]-[0-9a-f]{6,16}$/.test(id)) throw new OriginalFehler(400, 'ELEMENT_UNGUELTIG', 'Element-Kennung ungültig');
   const { rows } = await query<{ daten: ElementStand }>('SELECT daten FROM sek_elemente WHERE id = $1', [id]);

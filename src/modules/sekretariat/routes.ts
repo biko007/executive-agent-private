@@ -50,7 +50,8 @@ import { zuordnungsVorschlag, vorgangSuche, elementEntscheiden, entscheidungZuru
 import { spamListeAnsicht } from './spam.js';
 import { bewegungenOhneVorgang, bewegungZuordnen, vorschlagEntscheiden } from './bewegungen.js';
 import { privatausgaben, regelSetzen } from './privatausgaben.js';
-import { originalAnsicht, originalDatei } from './original.js';
+import { originalAnsicht, originalDatei, quelleVonPostfach, elementBekannt } from './original.js';
+import { ladeOffeneEigene } from './gesendet.js';
 import { delegieren, DELEGATION_SCHLUESSEL } from './delegation.js';
 import { hansDampfAuftrag } from './hans-dampf.js';
 import { log as auditLog } from '../../shared/audit/index.js';
@@ -148,8 +149,14 @@ export function registerSekretariatHttpRoutes(api: any) {
         /* Original eines Elements öffnen (Owner 03.12.2026) — nur lesend aus der Quelle. */
         const om = pfad.match(/^\/api\/sekretariat\/elemente\/([md]-[0-9a-f]{6,16})\/(original|datei)$/);
         if (methode === 'GET' && om) {
-          if (om[2] === 'original') { json(res, 200, await originalAnsicht(om[1])); return true; }
-          const d = await originalDatei(om[1], Number(url.searchParams.get('anhang')) || undefined);
+          /* Gesendete Owner-Mails in „Nicht zugeordnet“ haben kein Element, nur einen Eintrag in gesendet-offen.json
+             (Owner 25.12.2026, Mail-Vorschau): dann dieser Eintrag als Mail-Element, sonst wie bisher. */
+          const g = ladeOffeneEigene(u.zustand).find((x) => x.element === om[1]);
+          const q = g ? quelleVonPostfach(g.postfach) : null;
+          const quelle: any = g && q && !(await elementBekannt(om[1])) ? { kennung: g.element, typ: 'mail', quelle: q, datum: g.zeit, titel: g.betreff,
+            von: g.postfach, messageId: g.mailId } : om[1];
+          if (om[2] === 'original') { json(res, 200, await originalAnsicht(quelle)); return true; }
+          const d = await originalDatei(quelle, Number(url.searchParams.get('anhang')) || undefined);
           /* Dateiname nach RFC 5987; Fremdinhalt nie als HTML ausliefern. */
           const typ = /html|javascript|xml/i.test(d.typ) ? 'application/octet-stream' : d.typ;
           res.writeHead(200, { 'Content-Type': typ, 'Content-Length': String(d.inhalt.length), 'Cache-Control': 'no-store',

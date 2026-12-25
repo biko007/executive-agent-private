@@ -4,6 +4,13 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 25.12.2026 — Sekretariat: Spam unten, Mail-Vorschau auch für gesendete Mails
+
+Auftrag sekretariat-spam-unten-mailvorschau (Owner 25.12.2026 08:59). Dashboard: Kasten „Spam“ ganz unten im Reiter;
+„Mail öffnen“ in „Nicht zugeordnet“ jetzt auch bei gesendeten Mails (dieselbe Ansicht wie im Vorgang), fehlende Mail
+als verständlicher Satz. Agent: `GET /api/sekretariat/elemente/<id>/original|datei` nimmt für eine gesendete Mail ohne
+Element den Eintrag aus `gesendet-offen.json` (`quelleVonPostfach`, Test `original-postfach.test.ts`).
+
 ## 24.12.2026 — Keine Sonderbehandlung nach Datenart, Folgepost-Grundsatz produktiv
 
 Auftrag sekretariat-offen-und-folgepost (Owner, Claude-Chat sekretariat; Klarstellung Lesbarkeit 16:40).
