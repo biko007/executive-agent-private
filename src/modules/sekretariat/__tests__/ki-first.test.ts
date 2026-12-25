@@ -168,6 +168,12 @@ describe('Kandidatensuche', () => {
     const o = await sucheKandidaten({ typ: 'mail', quelle: 'm365', titel: 'Rente Bescheid DRV' }, vorgaenge, {});
     expect(o.map((x) => x.kennung)).not.toContain('v-fam00001');
   });
+  test('gleiche Nummer auch mit Bezeichnung im gespeicherten Wert (Zwilling Maurer 26115558, 25.12.2026)', async () => {
+    const vg: any[] = [...vorgaenge, { kennung: 'v-maurer01', kurz: 'D4-Maurer', titel: 'D4 Kesselregelung', objekt: 'D4', status: 'offen', elemente: ['m-x'] }];
+    const el: any = { 'm-x': { titel: 'Freigabe Rechnung', bewertung: { fakten: { nummern: ['RE 26115558'] } } } };
+    const k = await sucheKandidaten({ typ: 'dokument', quelle: 'sharepoint', titel: '2026-11-03_D4_Maurer_26115558.pdf' }, vg, el);
+    expect(k.find((x) => x.kennung === 'v-maurer01')?.gruende).toContain('gleiche Nummer 26115558');
+  });
   test('Vektor optional: ohne Dienst bleibt die Volltextsuche', async () => {
     const k = await sucheKandidaten({ typ: 'mail', quelle: 'm365', titel: 'Dachsanierung MG24' }, vorgaenge, {}, { vektor: async () => null });
     expect(k.length).toBeGreaterThan(0);

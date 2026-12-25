@@ -61,51 +61,81 @@ export function vorgangPerNummer(neu: { titel?: string | null; nummern?: string[
   return liste.find((v) => status(v) !== 'erledigt') ?? liste[0] ?? null;
 }
 
+/** Art einer Nummer aus ihrer Bezeichnung („RE 2611…“, „Kundennummer …“, „Aktenzeichen …“); ohne Bezeichnung „Nummer“. */
+export function nummernArt(bezeichnung: string): string {
+  const b = String(bezeichnung ?? '').toLowerCase();
+  const regeln: Array<[RegExp, string]> = [
+    [/gutschrift|credit/, 'Gutschrift'], [/rechnung|^re\b|\bre[\s:#.-]*\d|invoice|\binv\b|\brg\b|beleg/, 'Rechnung'],
+    [/aktenzeichen|\baz\b|forderung|geschäftszeichen|urkunde/, 'Aktenzeichen'], [/kunden|customer|account|konto/, 'Kundennummer'],
+    [/vertrag|contract|police|versicherungs/, 'Vertragsnummer'], [/auftrag|bestell|order|retoure|lieferung/, 'Auftrag/Bestellung'],
+    [/buchung|booking|reservat|confirmation|bestätigung|ticket/, 'Buchung'], [/zähler|zaehler|messstelle|marktlokation|malo/, 'Zähler'],
+    [/angebot|an\s?\d|projekt/, 'Angebot/Projekt'], [/mandat|gläubiger/, 'Mandat'],
+  ];
+  return regeln.find(([r]) => r.test(b))?.[1] ?? 'Nummer';
+}
+
+/** Aussteller eines Elements: Absenderdomain einer Mail, sonst „Dokument“. */
+function aussteller(von: string | null | undefined): string {
+  const m = String(von ?? '').match(/@([a-z0-9.-]+)/i);
+  if (m) return m[1].toLowerCase().replace(/^(mail|email|e|noreply|no-reply|info|news|notification[s]?|service)\./, '');
+  return String(von ?? '').startsWith('/') ? 'Dokument' : (String(von ?? '').slice(0, 40) || '–');
+}
+
+const DATEIENDUNG = /\.(pdf|jpe?g|png|heic|docx?|xlsx?|eml|msg|txt|md|json|zip)\b/gi;
+
 /**
- * Erledigte und ruhende Vorgänge, deren Belege eine Nummer tragen, die auch in der neuen Post steht (Owner 09.12.2026:
- * „erledigte Vorgänge mit gleicher Nummer einbauen“). Anlass Modelltest 09.12.2026: Bogner-Retoure, Heizöl Sambale,
- * Ski-Mojo, Booking-Storno bekamen neue Vorgänge, weil die KI nur offene Vorgänge sieht.
- *
- * Verglichen wird gegen die von der KI erkannten Nummern der alten Belege (Rechnungs-, Bestell-, Retouren-, Vertrags-,
- * Buchungsnummern) und deren Titel — nicht gegen deren Volltext, sonst verbänden Telefonnummern aus Signaturen alles.
- * Höchstens 5 Kandidaten, jüngste zuerst, nur aus den letzten 365 Tagen. Die KI entscheidet; sie sieht die Liste
- * nur in der Nutzernachricht (der zwischengespeicherte Systemteil bleibt gleich).
+ * Nummerntreffer als ausdrücklicher Beleg für die KI (Owner 25.12.2026, Zwillinge-Ursache): jeder Vorgang — gleich
+ * welcher Status, auch offen, wartend, ruhend, erledigt —, in dem eine Nummer dieser Post schon liegt, mit Art der
+ * Nummer, Aussteller, Element und Datum. Kein Automatismus: 4 von 15 Nummerntreffern der Zwillingssuche waren
+ * Querverweise (Sammelbeleg, Antwort nennt fremde Rechnung, Kundennummer über viele Sachen); die KI entscheidet.
+ * Bis 24.12.2026 nur erledigte/ruhende der letzten 365 Tage — darum fehlte der offene Erstvorgang (coeo, SWT 21568).
+ * Zusammengeführte Vorgänge zählen nicht (ihr Ziel trägt die Elemente). Höchstens 8 Zeilen; trägt eine Nummer mehr
+ * als 3 Vorgänge, steht das dabei (meist eine Kunden- oder Vertragsnummer, kein Zwilling).
  */
 export function kandidatenNachNummer(
   neu: { titel?: string | null; text?: string | null },
-  vorgaenge: Array<{ kennung: string; kurz?: string | null; titel: string; objekt?: string | null; status: string; aktualisiert?: string }>,
-  elemente: Record<string, { vorgang?: string | null; titel?: string | null; datum?: string | null; bewertung?: { fakten?: { nummern?: string[] } } | null }>,
+  vorgaenge: Array<{ kennung: string; kurz?: string | null; titel: string; objekt?: string | null; status: string; aktualisiert?: string; mandant?: string | null; zusammengefuehrtIn?: string | null; testdaten?: boolean }>,
+  elemente: Record<string, { vorgang?: string | null; titel?: string | null; datum?: string | null; von?: string | null; bewertung?: { fakten?: { nummern?: string[] } } | null }>,
   jetzt = new Date(),
 ): string[] {
   const NUMMER = /\b[A-Z]{0,4}[-_/]?\d[\dA-Z\-_/.]{4,}\b/gi;
   const ziffern = (n: string) => (n.match(/\d/g) ?? []).length;
-  const tauglich = (n: string) => n.length >= 6 && ziffern(n) >= 5 && !/^20\d{6}$/.test(n) && !/^\d{1,2}\d{2}20\d{2}$/.test(n);
+  /* Datum („20261126“) auch mit Dateinamen-Kürzel („2026-11-26_YY“ → 20261126YY) ist keine Nummer (25.12.2026). */
+  const tauglich = (n: string) => n.length >= 6 && ziffern(n) >= 5 && !/^20\d{6}[A-Z]{0,4}$/.test(n) && !/^\d{1,2}\d{2}20\d{2}$/.test(n);
   const inNeu = new Set<string>();
-  for (const m of `${neu.titel ?? ''}\n${String(neu.text ?? '').slice(0, 6000)}`.matchAll(NUMMER)) {
+  const eingabe = `${neu.titel ?? ''}\n${String(neu.text ?? '').slice(0, 40000)}`;
+  /* Dateinamen zusätzlich an „_“ getrennt („…_Maurer_26115558.pdf“), „DE_01984872“ bleibt über die erste Form. */
+  for (const m of [...eingabe.matchAll(NUMMER), ...eingabe.replace(/_/g, ' ').replace(DATEIENDUNG, ' ').matchAll(NUMMER)]) {
     const n = nummerNorm(m[0]);
     if (tauglich(n)) inNeu.add(n);
   }
   if (!inNeu.size) return [];
-  const grenze = new Date(jetzt.getTime() - 365 * 86_400_000).toISOString();
-  const alt = new Map(vorgaenge.filter((v) => ['erledigt', 'ruhend', 'abgelegt'].includes(v.status) && (v.aktualisiert ?? '') >= grenze)
-    .map((v) => [v.kennung, v]));
-  const treffer = new Map<string, { nummer: string; datum: string }>();
+  const grenze = new Date(jetzt.getTime() - 2 * 365 * 86_400_000).toISOString();
+  const aktiv = new Map(vorgaenge.filter((v) => !v.zusammengefuehrtIn && !v.testdaten && (v.aktualisiert ?? '9') >= grenze).map((v) => [v.kennung, v]));
+  type Treffer = { nummer: string; art: string; datum: string; element: string; aussteller: string };
+  const treffer = new Map<string, Treffer>();
+  const vorgaengeJeNummer = new Map<string, Set<string>>();
   for (const e of Object.values(elemente)) {
-    const v = e.vorgang ? alt.get(e.vorgang) : undefined;
+    const v = e.vorgang ? aktiv.get(e.vorgang) : undefined;
     if (!v) continue;
     const quellen = [...(e.bewertung?.fakten?.nummern ?? []).map(String), String(e.titel ?? '')];
     for (const q of quellen) {
-      for (const m of q.matchAll(NUMMER)) {
+      for (const m of [...q.matchAll(NUMMER), ...(q.includes('_') ? q.replace(/_/g, ' ').replace(DATEIENDUNG, ' ').matchAll(NUMMER) : [])]) {
         const n = nummerNorm(m[0]);
-        if (tauglich(n) && inNeu.has(n)) {
-          const d = String(e.datum ?? '');
-          if (!treffer.has(v.kennung) || d > treffer.get(v.kennung)!.datum) treffer.set(v.kennung, { nummer: m[0], datum: d });
+        if (!tauglich(n) || !inNeu.has(n)) continue;
+        vorgaengeJeNummer.set(n, (vorgaengeJeNummer.get(n) ?? new Set()).add(v.kennung));
+        const d = String(e.datum ?? '');
+        if (!treffer.has(v.kennung) || d > treffer.get(v.kennung)!.datum) {
+          treffer.set(v.kennung, { nummer: n, art: nummernArt(q === e.titel ? '' : q), datum: d, element: String(e.titel ?? '').slice(0, 70), aussteller: aussteller(e.von) });
         }
       }
     }
   }
-  return [...treffer].sort((a, b) => b[1].datum.localeCompare(a[1].datum)).slice(0, 5).map(([k, t]) => {
-    const v = alt.get(k)!;
-    return `${v.kennung} | ${v.kurz ?? '–'} | ${v.titel} | ${v.objekt ?? '–'} | ${v.status} | gleiche Nummer ${t.nummer}`;
-  });
+  const offenZuerst = (st: string) => (['offen', 'wartet'].includes(st) ? 0 : 1);
+  return [...treffer].sort((a, b) => offenZuerst(aktiv.get(a[0])!.status) - offenZuerst(aktiv.get(b[0])!.status) || b[1].datum.localeCompare(a[1].datum))
+    .slice(0, 8).map(([k, t]) => {
+      const v = aktiv.get(k)!;
+      const viele = (vorgaengeJeNummer.get(t.nummer)?.size ?? 0);
+      return `${v.kennung} | ${v.kurz ?? '–'} | ${v.titel} | ${v.objekt ?? (v.mandant === 'familie' ? 'Familie' : '–')} | ${v.status} | gleiche Nummer ${t.nummer} (${t.art}) in „${t.element}“ vom ${t.datum.slice(0, 10)}, Aussteller ${t.aussteller}${viele > 3 ? ` — diese Nummer steht in ${viele} Vorgängen` : ''}`;
+    });
 }

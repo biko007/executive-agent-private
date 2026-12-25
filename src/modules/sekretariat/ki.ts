@@ -174,9 +174,10 @@ export function nutzerPrompt(e: Element): string {
 /** Eine Neuheit bewerten. Ungültiges JSON → ein zweiter Versuch mit Hinweis. */
 export async function bewerteMitKi(e: Element, k: Kontext, client: KiClient, kandidaten: string[] = [], passende: string[] = [], beispiele: string[] = []): Promise<KiAntwort> {
   const system = systemBloecke(k);
-  /* Erledigte/ruhende Vorgänge mit gleicher Nummer (nummern.ts) — in der Nutzernachricht, der Systemteil bleibt im Cache. */
+  /* Nummerntreffer aus Vorgängen jedes Status (nummern.ts, seit 25.12.2026 auch offene und wartende) — in der
+     Nutzernachricht, der Systemteil bleibt im Cache. Starker Hinweis, kein Automatismus (Querverweise). */
   const zusatz = kandidaten.length
-    ? `\n\n## Erledigte oder ruhende Vorgänge mit gleicher Nummer wie in dieser Post — Kennung | Kurzbezeichnung | Titel | Objekt | Status | Nummer\nGeht es um dieselbe Sache, diese Kennung als „bestehend“ wählen (der Vorgang wird dann wieder geöffnet); sonst ignorieren.\n${kandidaten.join('\n')}`
+    ? `\n\n## Nummerntreffer: Vorgänge (jeder Status), in denen eine Nummer dieser Post schon liegt — Kennung | Kurzbezeichnung | Titel | Objekt | Status | welche Nummer, welche Art, in welchem Element, Aussteller\nDieselbe Rechnungs-, Buchungs-, Auftrags- oder Aktenzeichennummer beim selben Aussteller ist ein starker Hinweis auf dieselbe Sache — dann diese Kennung als „bestehend“ wählen (ein erledigter oder ruhender Vorgang wird dann wieder geöffnet), auch wenn die Post über einen anderen Eingangsweg kommt (Mail und abgelegtes Dokument desselben Belegs). Kein Beweis: Nennt die Post die Nummer nur als Querverweis (Sammelbeleg, Antwort auf eine andere Sache, Kunden-, Vertrags- oder Zählernummer, die viele Sachen tragen), gilt sie nicht.\n${kandidaten.join('\n')}`
     : '';
   /* Offene Vorgänge mit gleichem Gegenüber oder Objekt (kandidaten.ts, Owner 14.12.2026): auch die, die in der
      auf 120 Zeilen gekürzten Liste im Systemteil fehlen. */

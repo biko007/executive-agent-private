@@ -166,6 +166,25 @@ export function nurOwnerFaelle(faelle: Fall[], elemente: Record<string, { ownerE
 export const ORIGINAL_WEG = /nicht \(mehr\) gefunden/;
 
 /**
+ * Eingabe je Fall (Owner 25.12.2026, Teil 3): Titel, Absender, Mailtext und Text der Anhänge werden beim Lesen des
+ * Originals unter `eingaben/<kennung>.json` mitgespeichert. Ist die Mail später gelöscht (Spam, Abmeldung, Papierkorb
+ * geleert), prüft der Lauf mit der gespeicherten Eingabe weiter — der Fall entfällt nicht mehr.
+ */
+export interface FallEingabe { kennung: string; titel: string; von: string | null; datum: string | null; text: string; anhaenge: string[]; gelesen: string; herkunft: 'original' | 'zwillingssuche' }
+const eingabeDatei = (ablage: string, kennung: string) => path.join(ablage, 'eingaben', `${kennung.replace(/[^a-zA-Z0-9-]/g, '_')}.json`);
+export function ladeEingabe(kennung: string, ablage = REGRESSION_ABLAGE): FallEingabe | null {
+  try { return JSON.parse(fs.readFileSync(eingabeDatei(ablage, kennung), 'utf-8')) as FallEingabe; } catch { return null; }
+}
+export function speichereEingabe(e: FallEingabe, ablage = REGRESSION_ABLAGE): void {
+  const d = eingabeDatei(ablage, e.kennung);
+  fs.mkdirSync(path.dirname(d), { recursive: true });
+  const alt = ladeEingabe(e.kennung, ablage);
+  if (alt && alt.text === e.text && alt.titel === e.titel) return;
+  fs.writeFileSync(`${d}.tmp`, JSON.stringify(e));
+  fs.renameSync(`${d}.tmp`, d);
+}
+
+/**
  * Ergebnis je Fall (Owner 22.12.2026 16:12, Prüfkosten): Die Antwort des Modells wird mit KI-Stand, Modell, Kennung und
  * Fallinhalt (Titel) gespeichert. Ein späterer Lauf desselben Stands bewertet nur Fälle ohne gültiges Ergebnis neu;
  * eine Korrektur am Prüfsatz (Soll) kostet so nichts, `pruefeAntwort` läuft mit dem aktuellen Soll erneut.

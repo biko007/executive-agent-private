@@ -31,7 +31,7 @@ import { query, closePool } from '../src/shared/db/index.js';
 import { vergleichsClient, vergleichsKosten, vergleichsModell } from '../src/modules/sekretariat/regression-cloud.js';
 import { istLokal, lokalClient, lokalUrl, lokalModell, pruefeMac, MacNichtErreichbar, FREMDE_SCHRIFT, englischeEinsprengsel, type LokalAntwort } from '../src/modules/sekretariat/regression-lokal.js';
 import {
-  REGRESSION_ABLAGE, ladeFaelle, speichereFaelle, ausModelltest, faelleAusKorrekturen, faelleAusOwnerEntscheidungen, pflichtFaelle, nurOwnerFaelle, ORIGINAL_WEG, ladeErgebnisse, merkeErgebnis, gespeichert, fallInhalt, KOSTEN_JE_FALL_USD, imGateUmfang, hintergrundAuswahl, HINTERGRUND_JE_TAG, ladePruefkosten, merkePruefkosten, berlinDatum, summePruefkosten, pruefeAntwort, kiStand, haengeLauf, gate, ladeLaeufe,
+  REGRESSION_ABLAGE, ladeFaelle, speichereFaelle, ausModelltest, faelleAusKorrekturen, faelleAusOwnerEntscheidungen, pflichtFaelle, nurOwnerFaelle, ORIGINAL_WEG, ladeEingabe, speichereEingabe, type FallEingabe, ladeErgebnisse, merkeErgebnis, gespeichert, fallInhalt, KOSTEN_JE_FALL_USD, imGateUmfang, hintergrundAuswahl, HINTERGRUND_JE_TAG, ladePruefkosten, merkePruefkosten, berlinDatum, summePruefkosten, pruefeAntwort, kiStand, haengeLauf, gate, ladeLaeufe,
   type Fall, type Herkunft,
 } from '../src/modules/sekretariat/regression.js';
 
@@ -109,11 +109,16 @@ async function main() {
      `--hintergrund` (Timer regression-hintergrund, täglich): 25 übrige Fälle ohne Ergebnis für den KI-Stand; zählt nicht
      fürs Gate, hält kein Ausrollen auf, Report nur bei Abweichungen. */
   const hintergrund = process.argv.includes('--hintergrund');
+  /* `--zusatz <datei>` (25.12.2026): zu den Pflichtfällen gezielt weitere Fälle (JSON-Liste oder -Objekt mit Kennungen),
+     etwa frühere Fehlfälle und die S-Liste. Zählt wie jeder Lauf; der Gate-Lauf danach ohne Zusatz bleibt maßgeblich. */
+  const zusatzDatei = arg('--zusatz');
+  const zusatzRoh = zusatzDatei ? JSON.parse(fs.readFileSync(zusatzDatei, 'utf-8')) : [];
+  const zusatz = new Set<string>(Array.isArray(zusatzRoh) ? zusatzRoh : Object.keys(zusatzRoh));
   const voll = !hintergrund && (process.argv.includes('--voll') || KENNUNG !== SEK_MODELL);
   const stand = kiStand(path.join(import.meta.dir, '../src/modules/sekretariat'));
   const speicher = process.argv.includes('--alle-neu') ? new Map() : ladeErgebnisse(stand, KENNUNG);
   const faelle = hintergrund ? hintergrundAuswahl(alleFaelle, speicher, Number(arg('--anzahl') ?? HINTERGRUND_JE_TAG))
-    : voll ? alleFaelle : alleFaelle.filter(imGateUmfang);
+    : voll ? alleFaelle : alleFaelle.filter((f) => imGateUmfang(f) || zusatz.has(f.kennung));
   const AUFTRAG = arg('--auftrag');
   if (hintergrund && !faelle.length) { console.error(`Hintergrund: alle übrigen Fälle für KI-Stand ${stand} geprüft`); return; }
 
@@ -147,6 +152,7 @@ async function main() {
   const objekte = ((basis as any).objekte ?? []).map((o: any) => o.kuerzel);
 
   let kosten = 0, objektOk = 0, vorgangOk = 0, bewertet = 0, fehler = 0, relevanzFaelle = 0, relevanzOk = 0;
+  let gespeicherteEingaben = 0; // Fälle, deren Original weg ist, geprüft mit gespeicherter Eingabe (25.12.2026)
   const entfallen: string[] = [];   // Pflichtfälle, deren Mail nicht mehr im Postfach liegt
   /* Prüfkosten (Owner 22.12.2026 16:12): Ergebnisse desselben KI-Stands weiterverwenden, nur der Rest geht an die KI.
      `--alle-neu` erzwingt einen Volllauf (Modellwechsel, ausdrücklicher Auftrag). */
@@ -156,9 +162,13 @@ async function main() {
   console.error(`Prüfkosten geschätzt: ${offen} Fälle neu × ${KOSTEN_JE_FALL_USD} $ ≈ ${geschaetztUsd} $ (${faelle.length - offen} aus dem Ergebnisspeicher)`);
   const abweichungen: string[] = [];
   let n = 0;
+  const vNach = new Map<string, any>(s.vorgaenge.map((v: any) => [v.kennung, v]));
+  const zielVon = (k: string) => { const seen = new Set<string>(); let z = k; while (vNach.get(z)?.zusammengefuehrtIn && !seen.has(z)) { seen.add(z); z = vNach.get(z).zusammengefuehrtIn; } return z; };
   async function eine(f: Fall) {
     const st = s.elemente[f.kennung];
-    const auswerten = (a: { objekt: string | null; bestehend: string | null; relevant?: boolean }) => {
+    const auswerten = (a0: { objekt: string | null; bestehend: string | null; relevant?: boolean }) => {
+      /* Ein inzwischen zusammengeführter Vorgang zählt als sein Ziel (Zwillingsbereinigung 25.12.2026). */
+      const a = { ...a0, bestehend: a0.bestehend ? zielVon(a0.bestehend) : a0.bestehend };
       const p = pruefeAntwort(f, a);
       if (p.relevanzOk !== null) {
         relevanzFaelle++;
@@ -176,12 +186,22 @@ async function main() {
     const nicht = (g: string) => { fehler++; if (typeof f.soll.relevant === 'boolean' && ORIGINAL_WEG.test(g)) entfallen.push(f.kennung);
       console.error(`nicht prüfbar ${f.kennung}${typeof f.soll.relevant === 'boolean' ? ' (Pflicht)' : ''}: ${g}`); };
     if (!st || st.typ !== 'mail') { nicht(!st ? 'Element fehlt' : 'kein Mail-Fall'); return; }
-    let ans;
-    try { ans = await originalAnsicht(st as any); } catch (x: any) { nicht(`Original: ${String(x?.message ?? x).slice(0, 80)}`); return; }
-    const pdf = ans.anhaenge.some((a: any) => /\.pdf$/i.test(a.name)) ? await pdfAnhaengeText(st as any, { maxDateien: 20, seiten: 40 }).catch(() => '') : '';
-    /* Eingabe wie im Stundenlauf seit KI-first: voller Text bis KI_TEXT_MAX (bis 17.12.2026: 3.000 Zeichen). */
-    const e: any = { typ: 'mail', kennung: st.kennung, quelle: st.quelle, datum: st.datum, titel: ans.titel ?? st.titel, von: ans.von ?? st.von,
-      text: `${String(ans.text ?? '')}${pdf ? `\n\n${pdf}` : ''}`.slice(0, KI_TEXT_MAX), anhaenge: ans.anhaenge.map((a: any) => a.name), messageId: st.messageId, threadIds: st.threadIds };
+    /* Eingabe wie im Stundenlauf seit KI-first: voller Text bis KI_TEXT_MAX (bis 17.12.2026: 3.000 Zeichen). Seit 25.12.2026
+       wird sie je Fall gespeichert; ist das Original weg, prüft der Lauf mit der gespeicherten Eingabe (Teil 3). */
+    let ein: FallEingabe | null = null;
+    try {
+      const ans = await originalAnsicht(st as any);
+      const pdf = ans.anhaenge.some((a: any) => /\.pdf$/i.test(a.name)) ? await pdfAnhaengeText(st as any, { maxDateien: 20, seiten: 40 }).catch(() => '') : '';
+      ein = { kennung: st.kennung, titel: ans.titel ?? st.titel, von: ans.von ?? st.von ?? null, datum: st.datum ?? null, text: `${String(ans.text ?? '')}${pdf ? `\n\n${pdf}` : ''}`.slice(0, KI_TEXT_MAX),
+        anhaenge: ans.anhaenge.map((a: any) => a.name), gelesen: new Date().toISOString(), herkunft: 'original' };
+      speichereEingabe(ein);
+    } catch (x: any) {
+      ein = ladeEingabe(st.kennung);
+      if (!ein) { nicht(`Original: ${String(x?.message ?? x).slice(0, 80)}`); return; }
+      gespeicherteEingaben++;
+    }
+    const e: any = { typ: 'mail', kennung: st.kennung, quelle: st.quelle, datum: st.datum, titel: ein.titel, von: ein.von,
+      text: ein.text, anhaenge: ein.anhaenge, messageId: st.messageId, threadIds: st.threadIds };
     try {
       /* Kandidaten wie im Stundenlauf (lauf.ts): Nummer, Gegenüber, Hybridsuche über alle Vorgänge, passende Korrekturen. */
       const vg: any[] = OHNE_EIGENES ? s.vorgaenge.map((x: any) => (x.elemente.includes(f.kennung) ? { ...x, elemente: x.elemente.filter((k: string) => k !== f.kennung) } : x)) : s.vorgaenge;
@@ -265,6 +285,7 @@ async function main() {
     '# Sekretariat-Regressionslauf', '', `AUTO · Fälle in \`${REGRESSION_ABLAGE}\``, '', `Gate: ${g.grund}`, '',
     '## Abweichungen', '', ...(abweichungen.length ? abweichungen.map((x) => `- ${x}`) : ['- keine']), '',
     `Prüfkosten: dieser Lauf ${lauf.kostenUsd} $ (geschätzt ${geschaetztUsd} $), heute gesamt ${summePruefkosten(ladePruefkosten(), (k) => k.datum === berlinDatum())} $${AUFTRAG ? `, Auftrag ${AUFTRAG}: ${summePruefkosten(ladePruefkosten(), (k) => k.auftrag === AUFTRAG)} $` : ''}`, '',
+    ...(gespeicherteEingaben ? [`Mit gespeicherter Eingabe geprüft (Original nicht mehr im Postfach): ${gespeicherteEingaben}`, ''] : []),
     ...(entfallen.length ? ['## Pflichtfälle entfallen (Mail nicht mehr im Postfach)', '', ...entfallen.map((x) => `- ${x}`), ''] : []),
     'Push: entfällt (kein Code)', 'Rote Zone berührt: nein', 'Rückweg: entfällt (nur lesend; Laufzeile in laeufe.jsonl)', '',
   ].join('\n'));

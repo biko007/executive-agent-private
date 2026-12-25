@@ -71,25 +71,66 @@ describe('grosse Themen (Owner 09.12.2026: TobaGrown, alle Themen)', () => {
   });
 });
 
-import { kandidatenNachNummer } from '../nummern.js';
-describe('Erledigte Vorgänge mit gleicher Nummer (Owner 09.12.2026)', () => {
+import { kandidatenNachNummer, nummernArt } from '../nummern.js';
+describe('Nummerntreffer als Beleg für die KI (Owner 09.12.2026, erweitert 25.12.2026)', () => {
   const vorgaenge = [
-    { kennung: 'v-bogner', kurz: 'Privat-Bogner-Retoure', titel: 'privat Bogner Retoure DE_01984872', objekt: null, status: 'erledigt', aktualisiert: '2026-11-20T00:00:00Z' },
-    { kennung: 'v-offen', kurz: 'X', titel: 'offen', objekt: null, status: 'offen', aktualisiert: '2026-11-20T00:00:00Z' },
-    { kennung: 'v-alt', kurz: 'Y', titel: 'uralt', objekt: null, status: 'erledigt', aktualisiert: '2025-01-01T00:00:00Z' },
+    { kennung: 'v-bogner', kurz: 'Privat-Bogner-Retoure', titel: 'privat Bogner Retoure DE_01984872', objekt: 'privat', status: 'erledigt', aktualisiert: '2026-11-20T00:00:00Z' },
+    { kennung: 'v-offen', kurz: 'Privat-Bogner-Bestellung', titel: 'offen', objekt: 'privat', status: 'offen', aktualisiert: '2026-11-20T00:00:00Z' },
+    { kennung: 'v-alt', kurz: 'Y', titel: 'uralt', objekt: null, status: 'erledigt', aktualisiert: '2024-01-01T00:00:00Z' },
+    { kennung: 'v-zus', kurz: 'Z', titel: 'zusammengeführt', objekt: null, status: 'erledigt', aktualisiert: '2026-11-20T00:00:00Z', zusammengefuehrtIn: 'v-bogner' },
   ];
   const elemente = {
-    'm-1': { vorgang: 'v-bogner', titel: 'Ihre Bestellung', datum: '2026-11-10', bewertung: { fakten: { nummern: ['Auftrag DE_01984872'] } } },
-    'm-2': { vorgang: 'v-offen', titel: 'x', datum: '2026-11-10', bewertung: { fakten: { nummern: ['DE_01984872'] } } },
-    'm-3': { vorgang: 'v-alt', titel: 'x', datum: '2025-01-01', bewertung: { fakten: { nummern: ['DE_01984872'] } } },
+    'm-1': { vorgang: 'v-bogner', titel: 'Ihre Bestellung', datum: '2026-11-10', von: 'service@bogner.com', bewertung: { fakten: { nummern: ['Auftrag DE_01984872'] } } },
+    'm-2': { vorgang: 'v-offen', titel: 'x', datum: '2026-11-12', von: '/Scans/Buchhaltung', bewertung: { fakten: { nummern: ['DE_01984872'] } } },
+    'm-3': { vorgang: 'v-alt', titel: 'x', datum: '2024-01-01', bewertung: { fakten: { nummern: ['DE_01984872'] } } },
+    'm-4': { vorgang: 'v-zus', titel: 'x', datum: '2026-11-11', bewertung: { fakten: { nummern: ['DE_01984872'] } } },
   };
   const jetzt = new Date('2026-12-09T00:00:00Z');
-  test('nur erledigte/ruhende der letzten 365 Tage mit derselben Nummer', () => {
+  test('jeder Status, offene zuerst; zu alte und zusammengeführte nicht (Zwillinge coeo/SWT 21568)', () => {
     const k = kandidatenNachNummer({ titel: 'Ihre Retoure ist eingetroffen', text: 'Retoure zu Auftrag DE-01984872 gutgeschrieben' }, vorgaenge, elemente, jetzt);
-    expect(k).toHaveLength(1);
-    expect(k[0]).toStartWith('v-bogner | Privat-Bogner-Retoure');
+    expect(k.map((z) => z.split(' | ')[0])).toEqual(['v-offen', 'v-bogner']);
+  });
+  test('Zeile nennt Nummer, Art, Element, Datum und Aussteller', () => {
+    const k = kandidatenNachNummer({ titel: 'Retoure', text: 'Auftrag DE-01984872' }, vorgaenge, elemente, jetzt);
+    expect(k[1]).toStartWith('v-bogner | Privat-Bogner-Retoure | privat Bogner Retoure DE_01984872 | privat | erledigt | gleiche Nummer DE01984872 (Auftrag/Bestellung) in „Ihre Bestellung“ vom 2026-11-10, Aussteller bogner.com');
+    expect(k[0]).toContain('Aussteller Dokument');
+  });
+  test('Bezeichnung im gespeicherten Wert stört nicht (Maurer „RE 26115558“, coeo „Aktenzeichen 3176029474“)', () => {
+    const v = [{ kennung: 'v-a', kurz: 'A', titel: 'a', objekt: 'D4', status: 'offen', aktualisiert: '2026-11-20T00:00:00Z' }];
+    const e = { 'd-1': { vorgang: 'v-a', titel: 'Maurer.pdf', datum: '2026-11-01', bewertung: { fakten: { nummern: ['RE 26115558', 'coeo Aktenzeichen 3176029474'] } } } };
+    expect(kandidatenNachNummer({ titel: 'Rechnung 26115558', text: '' }, v, e, jetzt)[0]).toContain('gleiche Nummer 26115558 (Rechnung)');
+    expect(kandidatenNachNummer({ titel: 'Ihre Zahlung', text: 'Az. 3176029474' }, v, e, jetzt)[0]).toContain('(Aktenzeichen)');
+  });
+  test('Nummer in vielen Vorgängen wird so benannt (Kunden-/Vertragsnummer)', () => {
+    const v = [1, 2, 3, 4].map((i) => ({ kennung: `v-${i}`, kurz: `K${i}`, titel: 't', objekt: 'L19', status: 'erledigt', aktualisiert: '2026-11-20T00:00:00Z' }));
+    const e = Object.fromEntries(v.map((x, i) => [`m-${i}`, { vorgang: x.kennung, titel: 'x', datum: `2026-11-0${i + 1}`, bewertung: { fakten: { nummern: ['Kundennummer 5318015'] } } }]));
+    const k = kandidatenNachNummer({ titel: 'Abschlag', text: 'Kundennr. 5318015' }, v, e, jetzt);
+    expect(k).toHaveLength(4);
+    expect(k[0]).toContain('(Kundennummer)');
+    expect(k[0]).toContain('diese Nummer steht in 4 Vorgängen');
   });
   test('keine Nummer, Datum oder kurze Zahl → keine Kandidaten', () => {
     expect(kandidatenNachNummer({ titel: 'Rechnung Heizöl', text: 'vom 20261104, Tel. 1234' }, vorgaenge, elemente, jetzt)).toEqual([]);
+  });
+  test('Art aus der Bezeichnung', () => {
+    expect(nummernArt('RE 26115817')).toBe('Rechnung');
+    expect(nummernArt('Booking 5315411599')).toBe('Buchung');
+    expect(nummernArt('26115817')).toBe('Nummer');
+  });
+});
+
+describe('Nummer im Dateinamen (Zwillinge 25.12.2026)', () => {
+  test('„…_Maurer_26115558.pdf“ trifft die gespeicherte Rechnung', () => {
+    const v = [{ kennung: 'v-m', kurz: 'D4-Maurer', titel: 'm', objekt: 'D4', status: 'offen', aktualisiert: '2026-11-20T00:00:00Z' }];
+    const e = { 'm-1': { vorgang: 'v-m', titel: 'Freigabe', datum: '2026-11-01', bewertung: { fakten: { nummern: ['RE 26115558'] } } } };
+    expect(kandidatenNachNummer({ titel: '2026-11-03_D4_Maurer_26115558.pdf', text: '' }, v, e, new Date('2026-12-09T00:00:00Z'))).toHaveLength(1);
+  });
+});
+
+describe('Datum im Dateinamen ist keine Nummer (25.12.2026)', () => {
+  test('„2026-11-26_YY …“ trifft nichts', () => {
+    const v = [{ kennung: 'v-m', kurz: 'X', titel: 'x', objekt: null, status: 'offen', aktualisiert: '2026-11-20T00:00:00Z' }];
+    const e = { 'd-1': { vorgang: 'v-m', titel: '2026-11-26_YY Franz Haas Belegliste.csv', datum: '2026-11-26', bewertung: { fakten: { nummern: [] } } } };
+    expect(kandidatenNachNummer({ titel: '2026-11-26_YY Franz Haas Reifen.pdf', text: '' }, v, e, new Date('2026-12-09T00:00:00Z'))).toEqual([]);
   });
 });

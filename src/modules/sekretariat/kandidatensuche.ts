@@ -61,12 +61,19 @@ function abdeckung(anfrage: Set<string>, ziel: Set<string>): number {
   return gemein / anfrage.size;
 }
 
+const DATEIENDUNG = /\.(pdf|jpe?g|png|heic|docx?|xlsx?|eml|msg|txt|md|json|zip)\b/gi;
 const NUMMER = /\b[A-Z]{0,4}[-_/]?\d[\dA-Z\-_/.]{4,}\b/gi;
 /** Nummern ≥ 6 Zeichen mit ≥ 5 Ziffern, kein Datum — wie nummern.ts kandidatenNachNummer. */
 export function nummernAus(t: string): string[] {
-  return [...new Set((t.match(NUMMER) ?? []).map((n) => n.toUpperCase().replace(/[.\-_/]+$/, ''))
-    .filter((n) => n.length >= 6 && (n.match(/\d/g) ?? []).length >= 5 && !/^(19|20)\d{2}[-./]?\d{2}[-./]?\d{2}$/.test(n)))];
+  /* Dateinamen („2026-11-03_D4_Maurer_26115558.pdf“): zusätzlich an „_“ getrennt, sonst verschmilzt die Nummer mit dem Rest. */
+  const roh = [...(t.match(NUMMER) ?? []), ...(t.includes('_') ? t.replace(/_/g, ' ').replace(DATEIENDUNG, ' ').match(NUMMER) ?? [] : [])];
+  return [...new Set(roh.map((n) => n.toUpperCase().replace(/[.\-_/]+$/, ''))
+    .filter((n) => n.length >= 6 && (n.match(/\d/g) ?? []).length >= 5 && !/^(19|20)\d{2}[-./]?\d{2}[-./]?\d{2}([-_ ]?[A-Z]{1,4})?$/.test(n)))];
 }
+/** Vergleichsform ohne Bezeichnung und Trennzeichen (25.12.2026: gespeichert „RE 26115558“, in der Post „26115558“). */
+export const nummerKern = (n: string) => String(n ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^RE(?=\d)/, '');
+/** Eine gespeicherte Nummer mit Bezeichnung („coeo Aktenzeichen 3176029474“) → ihre Nummernteile in Vergleichsform. */
+export const nummernNorm = (n: string): string[] => { const teile = nummernAus(String(n ?? '')).map(nummerKern); return teile.length ? teile : [nummerKern(n)].filter((x) => x.length >= 6); };
 const ALLERWELT = /@(gmail|googlemail|yahoo|gmx|web|t-online|outlook|hotmail|icloud|me|live|aol|freenet|posteo|mail)\.[a-z.]+$/i;
 const domainVon = (von?: string | null) => {
   const a = String(von ?? '').toLowerCase().trim();
@@ -127,7 +134,7 @@ export async function sucheKandidaten(p: SuchPost, vorgaenge: SuchVorgang[], ele
   const zulaessig = vorgaenge.filter((v) => v.status !== 'abgelegt' && (familie ? v.mandant === 'familie' : v.mandant !== 'familie'));
   const anfrageT = trigramme(postText(p));
   const titelT = trigramme(p.titel);
-  const nummern = new Set([...(p.nummern ?? []).map((n) => n.toUpperCase()), ...nummernAus(`${p.titel}\n${p.text ?? ''}`)]);
+  const nummern = new Set([...(p.nummern ?? []).flatMap(nummernNorm), ...nummernAus(`${p.titel}\n${p.text ?? ''}`).map(nummerKern)]);
   const domain = domainVon(p.von);
   const texte = new Map(zulaessig.map((v) => [v.kennung, vorgangsText(v, elemente)] as const));
 
@@ -154,7 +161,7 @@ export async function sucheKandidaten(p: SuchPost, vorgaenge: SuchVorgang[], ele
     const gruende: string[] = [];
     let wert = 0;
     const els = v.elemente.map((k) => elemente[k]).filter(Boolean) as SuchElement[];
-    const vNummern = new Set(els.flatMap((x) => [...(x.bewertung?.fakten?.nummern ?? []).map((n) => n.toUpperCase()), ...nummernAus(x.titel ?? '')]));
+    const vNummern = new Set(els.flatMap((x) => [...(x.bewertung?.fakten?.nummern ?? []).flatMap(nummernNorm), ...nummernAus(x.titel ?? '').map(nummerKern)]));
     const gleich = [...nummern].filter((n) => vNummern.has(n));
     if (gleich.length) { wert += 2; gruende.push(`gleiche Nummer ${gleich[0]}`); }
     if (domain && els.some((x) => domainVon(x.von) === domain)) { wert += 0.25; gruende.push(`gleicher Absender ${domain}`); }

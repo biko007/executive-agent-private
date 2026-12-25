@@ -4,6 +4,13 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 25.12.2026 — Sekretariat: Zwillinge zusammengeführt, Nummerntreffer als Beleg für die KI
+
+- Bestand: 34 Zwillingsvorgänge zusammengeführt, 48 Elemente umgehängt (Modellurteil je Einheit, `scripts/zwillinge-aufraeumen.ts`), Rückweg `sekretariat/zwillinge/rueckweg-20261225T0838.json`, Sicherung `openclaw-20261225-083824-zwillinge.dump`.
+- Ursache behoben: `kandidatenNachNummer` zeigt Vorgänge jedes Status (vorher nur erledigt/ruhend) mit Nummer, Art, Element, Datum und Aussteller; Nummernvergleich ohne Bezeichnung, Dateinamen an „_“ getrennt, Datum kein Treffer.
+- 151 von 191 gekürzten Altnummern aus dem Original vervollständigt (`scripts/nummern-nachtragen.ts`).
+- Regression: Eingaben je Fall gespeichert (`regression/eingaben/`), `--zusatz`, Antworten auf zusammengeführte Vorgänge zählen als Ziel; Soll von 7 Fällen auf die neuen Ziele gezogen.
+
 ## 25.12.2026 — Sekretariat: Spam unten, Mail-Vorschau auch für gesendete Mails
 
 Auftrag sekretariat-spam-unten-mailvorschau (Owner 25.12.2026 08:59). Dashboard: Kasten „Spam“ ganz unten im Reiter;
