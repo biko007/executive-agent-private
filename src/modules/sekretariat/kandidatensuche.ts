@@ -24,6 +24,7 @@ export interface SuchVorgang {
   kennung: string; kurz?: string | null; titel: string; objekt?: string | null; mandant?: string; status: string;
   kurzfassung?: string | null; naechsterSchritt?: string; elemente: string[]; aktualisiert?: string;
   warten?: { worauf?: string; termin?: string } | null; ruhen?: { bedingung?: string; wiedervorlage?: string } | null;
+  zusammengefuehrtIn?: string | null;
 }
 export interface SuchElement { vorgang?: string | null; titel?: string | null; von?: string | null; datum?: string | null; bewertung?: { fakten?: { nummern?: string[] } } | null }
 export interface SuchPost { typ: string; quelle: string; titel: string; von?: string | null; text?: string | null; nummern?: string[]; familie?: boolean }
@@ -98,6 +99,23 @@ function zeile(v: SuchVorgang, gruende: string[]): string {
   return `${v.kennung} | ${v.kurz ?? '–'} | ${v.titel} | ${v.objekt ?? (v.mandant ? `Mandant ${v.mandant}` : '–')} | ${st} | ${gruende.join(', ')}`;
 }
 
+/**
+ * Was ein Kandidat schon enthält (Restfehler-Klassen 25.12.2026): Anzahl, Zeitraum und die drei Elemente, deren Titel der
+ * neuen Post am ähnlichsten sind. Titel und Kurzbezeichnung sagen oft nicht, dass ein Vorgang eine laufende Reihe trägt
+ * (Monatsrechnungen, Gutschriften, Reisebelege, Terminserien, Portalmitteilungen); die Elemente zeigen es. Die Post selbst
+ * zählt nicht mit (Regression: sie liegt dort schon).
+ */
+export function vorgangsInhalt(v: { elemente: string[] } | undefined, elemente: Record<string, SuchElement | undefined>, post: { kennung?: string; titel: string }): string {
+  if (!v) return '';
+  const els = v.elemente.filter((k) => k !== post.kennung).map((k) => elemente[k]).filter((e): e is SuchElement => !!e);
+  if (!els.length) return 'enthält sonst nichts';
+  const daten = els.map((e) => String(e.datum ?? '').slice(0, 10)).filter(Boolean).sort();
+  const pt = trigramme(post.titel);
+  const top = els.map((e) => ({ t: String(e.titel ?? '').slice(0, 60), d: String(e.datum ?? '').slice(0, 10), w: aehnlichkeit(pt, trigramme(String(e.titel ?? ''))) }))
+    .sort((a, b) => b.w - a.w || b.d.localeCompare(a.d)).slice(0, 3);
+  return `enthält ${els.length} ${els.length === 1 ? 'Element' : 'Elemente'}${daten.length ? ` (${daten[0]} bis ${daten[daten.length - 1]})` : ''}, am ähnlichsten: ${top.map((x) => `„${x.t}“ (${x.d})`).join('; ')}`;
+}
+
 export type Vektorisierer = (texte: string[]) => Promise<number[][] | null>;
 
 /** Zwischenspeicher der Vorgangsvektoren je Kennung + Texthash (Datei im Zustand). */
@@ -131,7 +149,8 @@ const cos = (a: number[], b: number[]) => {
 export async function sucheKandidaten(p: SuchPost, vorgaenge: SuchVorgang[], elemente: Record<string, SuchElement | undefined>,
   o: { vektor?: Vektorisierer | null; speicher?: VektorSpeicher; max?: number; log?: (m: string) => void } = {}): Promise<Kandidat[]> {
   const familie = p.familie ?? p.quelle === 'gmx';
-  const zulaessig = vorgaenge.filter((v) => v.status !== 'abgelegt' && (familie ? v.mandant === 'familie' : v.mandant !== 'familie'));
+  /* Zusammengeführte Zwillinge sind keine Kandidaten mehr (sonst sieht die KI dieselbe Sache zweimal, Restfehler 25.12.2026). */
+  const zulaessig = vorgaenge.filter((v) => v.status !== 'abgelegt' && !v.zusammengefuehrtIn && (familie ? v.mandant === 'familie' : v.mandant !== 'familie'));
   const anfrageT = trigramme(postText(p));
   const titelT = trigramme(p.titel);
   const nummern = new Set([...(p.nummern ?? []).flatMap(nummernNorm), ...nummernAus(`${p.titel}\n${p.text ?? ''}`).map(nummerKern)]);

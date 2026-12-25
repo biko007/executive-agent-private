@@ -4,6 +4,13 @@ Sprint-Historie und Feature-Narrative. Aktuelle Regeln und Betriebsstatus: CLAUD
 
 ---
 
+## 25.12.2026 — Sekretariat: Restfehler klassenweise abgestellt
+
+- Kandidatenzeilen zeigen, was der Vorgang schon enthält (Anzahl, Zeitraum, drei ähnlichste Elementtitel); zusammengeführte Zwillinge keine Kandidaten mehr; Grundsatz 6 um wiederkehrende Reihen geschärft.
+- Regression: Soll-Objekt folgt späterer Owner-Objektentscheidung (Telekom Festnetz Zelterweg 5: ZZ5 → abc-raum).
+- Daten: Witwenrente Waltraud (ZAS/SAK Genf) zusammengeführt und Mandant familie; La-Perla-Offenlegung und „Fwd: Share Reports“ umgehängt (Rückweg `zwillinge/rueckweg-20261225T1137.json`, Sicherung `openclaw-20261225-113700-restfehler.dump`).
+- 78 Prüffälle: Vorgang 71 → 77, Objekt 74 → 73 (ein Zufallskipper, Wiederholung 3/3 richtig), Pflicht 46/46; KI-Stand 575798ff47f23bca.
+
 ## 25.12.2026 — Sekretariat: Zwillinge zusammengeführt, Nummerntreffer als Beleg für die KI
 
 - Bestand: 34 Zwillingsvorgänge zusammengeführt, 48 Elemente umgehängt (Modellurteil je Einheit, `scripts/zwillinge-aufraeumen.ts`), Rückweg `sekretariat/zwillinge/rueckweg-20261225T0838.json`, Sicherung `openclaw-20261225-083824-zwillinge.dump`.

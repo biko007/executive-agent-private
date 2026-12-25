@@ -123,6 +123,26 @@ export function faelleAusOwnerEntscheidungen(korr: Array<{ art: string; zeit: st
 }
 
 /** Antwort des Modells gegen das Soll (rein). „privat“ und kein Objekt gelten als gleich (wie im Modelltest). */
+/**
+ * Soll-Objekt folgt einer späteren Objektentscheidung des Owners (Restfehler-Klassen 25.12.2026): Hat der Owner das
+ * Objekt eines Vorgangs nach Entstehen des Falls umgestellt („Objekt X → Y (Owner-Zuordnung)“), gilt Y. Sonst prüft die
+ * Regression gegen ein überholtes Soll (Telekom-Festnetz Zelterweg 5: ZZ5 → abc-raum am 14.12.2026).
+ */
+export function sollNachObjektwechsel(faelle: Fall[], wechsel: Array<{ vorgang: string; von: string; nach: string; zeit: string }>): { faelle: Fall[]; geaendert: string[] } {
+  const n = (o: string | null | undefined) => (!o || /^(leer|privat|–)$/i.test(o) ? null : o.toUpperCase());
+  const geaendert: string[] = [];
+  const raus = faelle.map((f) => {
+    if (!f.soll.vorgang) return f;
+    const w = wechsel.filter((x) => x.vorgang === f.soll.vorgang && x.zeit > f.zeit).sort((a, b) => a.zeit.localeCompare(b.zeit));
+    let o = f.soll.objekt ?? null;
+    for (const x of w) if (n(o) === n(x.von)) o = n(x.nach) === null ? (/^privat$/i.test(x.nach) ? 'privat' : null) : x.nach;
+    if (n(o) === n(f.soll.objekt)) return f;
+    geaendert.push(`${f.kennung}: ${f.soll.objekt ?? '–'} → ${o ?? '–'}`);
+    return { ...f, soll: { ...f.soll, objekt: o } };
+  });
+  return { faelle: raus, geaendert };
+}
+
 export function pruefeAntwort(f: Fall, a: { objekt: string | null; bestehend: string | null; relevant?: boolean }): { objektOk: boolean; vorgangOk: boolean; relevanzOk: boolean | null } {
   const norm = (o: string | null) => (!o || /^privat$/i.test(o) ? null : o.toUpperCase());
   const relevanzOk = f.soll.relevant === undefined ? null : a.relevant === f.soll.relevant;

@@ -21,7 +21,7 @@ import { originalAnsicht, pdfAnhaengeText } from '../src/modules/sekretariat/ori
 import { anthropicClient, bewerteMitKi, ladeKorrekturen, korrekturZeilen, passendeKorrekturen, vorgangsListe } from '../src/modules/sekretariat/index.js';
 import { SEK_MODELL, KI_TEXT_MAX, kostenUsd } from '../src/modules/sekretariat/ki.js';
 import { kandidatenNachGegenueber } from '../src/modules/sekretariat/kandidaten.js';
-import { sucheKandidaten, VektorSpeicher, vektorDatei } from '../src/modules/sekretariat/kandidatensuche.js';
+import { sucheKandidaten, vorgangsInhalt, VektorSpeicher, vektorDatei } from '../src/modules/sekretariat/kandidatensuche.js';
 import { einbetten } from '../src/modules/hans-dampf/einbettung.js';
 import { kandidatenNachNummer } from '../src/modules/sekretariat/nummern.js';
 import { ladeKontext } from '../src/modules/sekretariat/kontext.js';
@@ -31,7 +31,7 @@ import { query, closePool } from '../src/shared/db/index.js';
 import { vergleichsClient, vergleichsKosten, vergleichsModell } from '../src/modules/sekretariat/regression-cloud.js';
 import { istLokal, lokalClient, lokalUrl, lokalModell, pruefeMac, MacNichtErreichbar, FREMDE_SCHRIFT, englischeEinsprengsel, type LokalAntwort } from '../src/modules/sekretariat/regression-lokal.js';
 import {
-  REGRESSION_ABLAGE, ladeFaelle, speichereFaelle, ausModelltest, faelleAusKorrekturen, faelleAusOwnerEntscheidungen, pflichtFaelle, nurOwnerFaelle, ORIGINAL_WEG, ladeEingabe, speichereEingabe, type FallEingabe, ladeErgebnisse, merkeErgebnis, gespeichert, fallInhalt, KOSTEN_JE_FALL_USD, imGateUmfang, hintergrundAuswahl, HINTERGRUND_JE_TAG, ladePruefkosten, merkePruefkosten, berlinDatum, summePruefkosten, pruefeAntwort, kiStand, haengeLauf, gate, ladeLaeufe,
+  REGRESSION_ABLAGE, sollNachObjektwechsel, ladeFaelle, speichereFaelle, ausModelltest, faelleAusKorrekturen, faelleAusOwnerEntscheidungen, pflichtFaelle, nurOwnerFaelle, ORIGINAL_WEG, ladeEingabe, speichereEingabe, type FallEingabe, ladeErgebnisse, merkeErgebnis, gespeichert, fallInhalt, KOSTEN_JE_FALL_USD, imGateUmfang, hintergrundAuswahl, HINTERGRUND_JE_TAG, ladePruefkosten, merkePruefkosten, berlinDatum, summePruefkosten, pruefeAntwort, kiStand, haengeLauf, gate, ladeLaeufe,
   type Fall, type Herkunft,
 } from '../src/modules/sekretariat/regression.js';
 
@@ -75,6 +75,13 @@ async function nachziehen(s: any): Promise<Fall[]> {
     if (i >= 0) faelle[i] = { ...faelle[i], soll: { ...faelle[i].soll, relevant: p.soll.relevant }, herkunft: faelle[i].herkunft };
     else faelle.push(p);
   }
+  /* Soll-Objekt nach späterer Owner-Objektentscheidung (25.12.2026). */
+  const { rows: ow } = await query<{ vorgang: string; zeit: Date; text: string }>(
+    `SELECT vorgang, zeit, text FROM sek_ereignisse WHERE (akteur = 'owner' OR akteur LIKE 'dashboard:%') AND text ~ '^Objekt \\S+ → \\S+ \\(Owner-Zuordnung\\)'`);
+  const wechsel = ow.map((r) => { const m = r.text.match(/^Objekt (\S+) → (\S+) \(Owner-Zuordnung\)/)!; return { vorgang: r.vorgang, von: m[1], nach: m[2], zeit: new Date(r.zeit).toISOString() }; });
+  const nachObjekt = sollNachObjektwechsel(faelle, wechsel);
+  if (nachObjekt.geaendert.length) console.error(`Soll-Objekt nach Owner-Objektwechsel: ${nachObjekt.geaendert.join('; ')}`);
+  faelle.splice(0, faelle.length, ...nachObjekt.faelle);
   const owner = nurOwnerFaelle(faelle, s.elemente);
   if (owner.length < faelle.length) console.error(`cc-eigene Entscheidungen entfernt: ${faelle.length - owner.length}`);
   speichereFaelle(owner);
@@ -212,7 +219,9 @@ async function main() {
         { vektor: async (t) => (await einbetten(t))?.vektoren ?? null, speicher: vektorSpeicher })).filter((k) => !gesehen.has(k.kennung)).map((k) => k.zeile);
       const beispiele = passendeKorrekturen(korrekturen, { titel: e.titel, text: e.text, von: e.von });
       antworten = []; aktuell = f.kennung;
-      const a: any = await bewerteMitKi(e, kontext as any, ki, kNummer, [...passend, ...hybrid], beispiele);
+      const vgK = new Map<string, any>(vg.map((x: any) => [x.kennung, x]));
+      const a: any = await bewerteMitKi(e, kontext as any, ki, kNummer, [...passend, ...hybrid], beispiele,
+        (k: string) => vorgangsInhalt(vgK.get(k), s.elemente as any, { kennung: e.kennung, titel: e.titel }));
       if (!LOKAL) kosten += (VERGLEICH ? vergleichsKosten(vergleichsModell(MODELL).modell, a.tokensEin, a.tokensAus, a.cacheLesen ?? 0, a.cacheSchreiben ?? 0) : null)
         ?? kostenUsd(a.tokensEin, a.tokensAus, a.cacheLesen ?? 0, a.cacheSchreiben ?? 0, MODELL);
       if (LOKAL) {

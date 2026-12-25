@@ -112,7 +112,12 @@ export function systemBloecke(k: Kontext): string[] {
     + '(6) Folgepost gehört zur Sache, nicht zum Status des Vorgangs: Neue Post zur selben Sache wie ein bestehender '
     + 'Vorgang ordnest du diesem Vorgang zu, auch wenn er erledigt ist oder ruht — etwa ein Folgebeleg oder eine Folgerechnung, '
     + 'eine Zahlungs-, Versand- oder Eingangsbestätigung, die Absage oder Änderung eines Termins, eine Rückfrage zur selben Sache. '
-    + 'Einen neuen Vorgang legst du nur an, wenn die Sache selbst neu ist.',
+    + 'Einen neuen Vorgang legst du nur an, wenn die Sache selbst neu ist. '
+    /* Schärfung (Restfehler-Klassen 25.12.2026; Owner 25.12.2026: wiederkehrende Reihen gehören in einen Vorgang). */
+    + 'Das gilt auch für wiederkehrende Post einer Reihe — Monats- oder Abo-Rechnung samt Gutschrift, Stundenliste, '
+    + 'Kontoauszug, Bericht an Beteiligte, Terminserie, Portalmitteilung derselben Stelle, Belege derselben Reise: Sie gehört '
+    + 'in den Vorgang, der die Reihe trägt, auch wenn dessen Titel nur einen früheren Monat oder Anlass nennt. Was ein '
+    + 'Kandidat schon enthält, steht in seiner Zeile („enthält …“).',
     'Relevant ist, was eine Handlung, Entscheidung, Zahlung, Frist oder Ablage verlangt oder Fakten zu Objekten, Verträgen, Behörden, Banken, Versicherungen enthält. Nicht relevant: Werbung, Newsletter, reine Information ohne Bezug, Privates ohne Handlungsbedarf.',
     'Quellen (Zeile „Art“): rechnung = Postfach rechnung@bikolino.com, Rechnungseingang aller Gesellschaften und des Owners (meist Vorschlag a: Beleg ablegen + Buchungsvorschlag; Gesellschaft aus dem Empfänger, Objekt aus dem Leistungsort ableiten — Anschluss-, Liefer- oder Verbrauchsstelle, nie aus der Rechnungs- oder Postanschrift); gmail = privates Gmail des Owners (vor allem Buchungsbestätigungen, Reisen, Konferenzen — Termine und Fristen sind wichtig, Werbung nicht); gmx = Postfach der Eltern des Owners (Klaus Bickel, verstorben Oktober 2026, und Waltraud Bickel), das der Owner verwaltet: Nachlass, Umschreibung auf Waltraud, Rente (DRV), Daueraufträge, Bank, Versicherungen, Behörden — Zeile „Adressat“ sagt, wen es betrifft; Objekt immer leer; Titel beginnt mit „Familie Klaus Bickel“ bzw. „Familie Waltraud Bickel“; bestehende Familien-Vorgänge (Bezug Klaus Bickel bzw. Waltraud Bickel) bevorzugen.',
     'Ordne einem BESTEHENDEN Vorgang zu, wenn Objekt und Thema passen (auch bei anderem Absender, z. B. Behörde und Handwerker zum selben Nachweis). Sonst neuer Vorgang mit kurzem Titel „<Objekt> <Thema>".',
@@ -172,8 +177,12 @@ export function nutzerPrompt(e: Element): string {
 }
 
 /** Eine Neuheit bewerten. Ungültiges JSON → ein zweiter Versuch mit Hinweis. */
-export async function bewerteMitKi(e: Element, k: Kontext, client: KiClient, kandidaten: string[] = [], passende: string[] = [], beispiele: string[] = []): Promise<KiAntwort> {
+export async function bewerteMitKi(e: Element, k: Kontext, client: KiClient, kandidaten0: string[] = [], passende0: string[] = [], beispiele: string[] = [],
+  inhalt?: (kennung: string) => string): Promise<KiAntwort> {
   const system = systemBloecke(k);
+  /* Je Kandidat, was er schon enthält (kandidatensuche.ts vorgangsInhalt, 25.12.2026). */
+  const mit = (z: string) => { const x = inhalt?.(z.split(' | ')[0].trim()); return x ? `${z} | ${x}` : z; };
+  const kandidaten = kandidaten0.map(mit); const passende = passende0.map(mit);
   /* Nummerntreffer aus Vorgängen jedes Status (nummern.ts, seit 25.12.2026 auch offene und wartende) — in der
      Nutzernachricht, der Systemteil bleibt im Cache. Starker Hinweis, kein Automatismus (Querverweise). */
   const zusatz = kandidaten.length

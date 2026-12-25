@@ -29,7 +29,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { ladeJson } from '../neuheiten/bericht.js';
 import { vorfilter, zweitesNetz, istFamilie, type Element, type NetzTreffer } from './element.js';
-import { sucheKandidaten, type Vektorisierer, type VektorSpeicher } from './kandidatensuche.js';
+import { sucheKandidaten, vorgangsInhalt, type Vektorisierer, type VektorSpeicher } from './kandidatensuche.js';
 import { kurzfassungKuerzen } from './schema.js';
 import { passendeKorrekturen, type Korrektur } from './korrektur.js';
 import { bewerteMitKi, kostenUsd, SEK_MODELL, KI_TEXT_MAX, type Kontext, type KiClient } from './ki.js';
@@ -642,10 +642,12 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
       const av = s.vorgaenge.find((x) => x.kennung === perAnhangHinweis);
       if (av) hybrid.unshift(`${av.kennung} | ${av.kurz ?? '–'} | ${av.titel} | ${av.objekt ?? '–'} | ${av.status} | gleiche Datei wie Anhang einer eigenen gesendeten Mail (±48 h)`);
     }
+    const vNachK = new Map(s.vorgaenge.map((v) => [v.kennung, v]));
+    const inhalt = (k: string) => vorgangsInhalt(vNachK.get(k), s.elemente as any, { kennung: e.kennung, titel: e.titel });
     const beispiele = d.korrekturen?.length ? passendeKorrekturen(d.korrekturen, { titel: e.titel, text: e.text, von: e.von }) : [];
     let antwort;
     try {
-      antwort = await bewerteMitKi(e, kontext, d.ki, kandidatenNummer, [...passend, ...hybrid], beispiele);
+      antwort = await bewerteMitKi(e, kontext, d.ki, kandidatenNummer, [...passend, ...hybrid], beispiele, inhalt);
     } catch (x: any) {
       antwort = { bewertung: null, fehler: String(x?.message ?? x).slice(0, 200), tokensEin: 0, tokensAus: 0, aufrufe: 1 };
     }
@@ -806,7 +808,7 @@ export async function verarbeite(neu: Element[], d: SekretariatDeps): Promise<La
       const neuGefunden = zweite.filter((k) => !angeboten.has(k.kennung) && k.wert >= ZWEITE_SUCHE_MIN).slice(0, 8);
       if (neuGefunden.length) {
         try {
-          const nochmal = await bewerteMitKi(e, kontext, d.ki, kandidatenNummer, [...passend, ...hybrid, ...neuGefunden.map((k) => k.zeile)], beispiele);
+          const nochmal = await bewerteMitKi(e, kontext, d.ki, kandidatenNummer, [...passend, ...hybrid, ...neuGefunden.map((k) => k.zeile)], beispiele, inhalt);
           aufrufe += nochmal.aufrufe; ergebnis.tokensEin += nochmal.tokensEin; ergebnis.tokensAus += nochmal.tokensAus;
           ergebnis.cacheLesen! += nochmal.cacheLesen ?? 0; ergebnis.cacheSchreiben! += nochmal.cacheSchreiben ?? 0;
           const k2 = nochmal.bewertung?.vorgang.bestehend;
