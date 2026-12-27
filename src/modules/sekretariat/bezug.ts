@@ -322,6 +322,28 @@ export function grossesThema(titel: string, text = ''): string {
   return titel;
 }
 
+/**
+ * Vertragsnummern (Owner-Auftrag 27.12.2026, sekretariat-nachtpruefung-aktenpruefung): Ein Vertragsschlüssel bezeichnet
+ * einen Vertrag — belegt wird er durch seine Nummer, nicht durch den Titel. Befund: Die KI legte am 03.12.2026 aus einer
+ * Zählerstandsmeldung „vertrag: SWT Strom/Gas/Wasser [10707956]“ an (10707956 = Zählernummer); danach hängte der Titel
+ * allein 30 weitere SWT-Vorgänge aus sieben Objekten daran, weil „Strom“ im Text stand. 143 falsche Doppel-Hinweise.
+ * Taugliche Nummern: ungekürzt, keine Domain, mindestens 5 Zeichen Kern.
+ */
+export function vertragsNummern(merkmale: string[] | null | undefined): string[] {
+  return (merkmale ?? []).filter((m) => !m.includes('…') && !m.startsWith('@') && kern(m).length >= 5);
+}
+
+/** Steht eine der Nummern im Text? Auch nur der Ziffernteil („Kunden-Nr. 1048138“ ~ „Kundennummer 1048138“). */
+export function nummerImText(nummern: string[], text: string): boolean {
+  for (const m of nummern) {
+    for (const t of [m, ...(m.match(/\d[\d\s.\-/]{4,}\d/g) ?? [])]) {
+      const re = merkmalMuster(t);
+      if (re && re.test(text)) return true;
+    }
+  }
+  return false;
+}
+
 /** Einen genannten Bezug auf einen bekannten abbilden oder als neuen anlegen. `text` = Text des Vorgangs (Beleg-Prüfung). */
 export function vorschlagAufloesen(p: BezugVorschlag, perId: Map<string, Bezug>, perKern: Map<string, string>,
   mieter: Map<string, string> = new Map(), text = ''): { bezug: string; neu?: Bezug } | null {
@@ -345,7 +367,14 @@ export function vorschlagAufloesen(p: BezugVorschlag, perId: Map<string, Bezug>,
   const ueberMerkmal = merkmal && kern(merkmal).length >= 5 ? perKern.get(`*|${kern(merkmal)}`) : undefined;
   const ueberTitel = perKern.get(`${p.art}|${kern(titel)}`);
   const bekannt = perId.get(ueberMerkmal ?? ueberTitel ?? '');
-  if (bekannt) {
+  /* Vertrag mit Nummer: nur, wenn eine seiner Nummern im Vorgang steht (Titel und Wörter belegen keinen Vertrag).
+     Nennt die KI über denselben Titel eine andere Nummer, die im Vorgang steht, ist das ein eigener Vertrag (unten). */
+  /* Kfz-Vertrag: auch Kennzeichen und FIN des Fahrzeugs belegen ihn (wie bisher). */
+  const nummernBekannt = bekannt?.art === 'vertrag' ? vertragsNummern(istFahrzeugNah(bekannt, perId) ? belegMerkmale(bekannt, perId) : bekannt.merkmale) : [];
+  if (bekannt && nummernBekannt.length && text) {
+    if (nummerImText(nummernBekannt, text)) return { bezug: bekannt.id };
+    if (!(merkmal && !ueberMerkmal && nummerImText([merkmal], text))) return null;
+  } else if (bekannt) {
     /* Fahrzeuge und Kfz-Verträge streng (nur Kennzeichen/FIN/Police oder ein Wort, das nur sie tragen);
        Themen und übrige Verträge wie bisher — dort belegt „Heizung“ das Thema „Heizung/Pellets MG24“ zu Recht. */
     const streng = istFahrzeugNah(bekannt, perId);
@@ -356,6 +385,8 @@ export function vorschlagAufloesen(p: BezugVorschlag, perId: Map<string, Bezug>,
       streng ? (bekannt.art === 'vertrag' ? [] : kennzeichnendeWoerter(bekannt, perId)) : undefined) ? { bezug: bekannt.id } : null;
   }
   if (!belegt(titel, merkmal ? [merkmal] : [], text) && !(titel !== roh && belegt(roh, merkmal ? [merkmal] : [], text))) return null;
+  /* Neuer Vertrag mit Nummer: die Nummer muss im Vorgang stehen, sonst bezeichnet der Schlüssel keinen belegten Vertrag. */
+  if (p.art === 'vertrag' && text && vertragsNummern(merkmal ? [merkmal] : []).length && !nummerImText([merkmal], text)) return null;
   if (p.art === 'fahrzeug') return null;                   // Fahrzeuge nur aus dem Fuhrpark
   const id = bezugId(p.art, merkmal && p.art === 'vertrag' ? `${titel}-${merkmal}` : titel);
   if (perId.has(id)) return { bezug: id };

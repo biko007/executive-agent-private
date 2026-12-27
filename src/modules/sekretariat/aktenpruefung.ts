@@ -29,6 +29,7 @@ import type { Vorgang } from './lauf.js';
 import { bewegungenOhneVorgang } from './bewegungen.js';
 import { ownerDaten, vorgangsFrist, type ElementStand } from './lauf.js';
 import { fristArt } from './fristart.js';
+import { nummerImText, vertragsNummern } from './bezug.js';
 
 export type Regel = 'doppel' | 'objekt' | 'schritt' | 'liegt' | 'titel' | 'fremd' | 'zahlung' | 'familie' | 'frist';
 export interface Befund { vorgang: string; kurz: string | null; titel: string; regel: Regel; text: string; korrigiert: boolean }
@@ -95,6 +96,21 @@ export function objektWiderspruch(v: Vorgang, objektBezuege: string[] = [], obje
   }
   if (!imTitel || !v.objekt || imTitel === v.objekt) return null;
   return befund(`Titel nennt ${imTitel}, Objektfeld ist ${v.objekt}`);
+}
+
+/**
+ * Zählt ein Vertrag für „derselbe Vertrag“? Nur mit Nummer, und nur wenn sie im Vorgang steht (Titel, Kurzbezeichnung,
+ * Belegtitel, Absender, Nummern der Belege); Kundennummern und Kennzeichen zählen nicht. Owner-Auftrag 27.12.2026 (sekretariat-nachtpruefung-aktenpruefung): Ein
+ * Vertragsschlüssel bezeichnet einen Vertrag; eine Zuordnung über den Titel allein oder eine, die nach dem Umhängen eines
+ * Belegs stehen blieb, ist kein Beleg für ein Doppel. Rein, getestet.
+ */
+export function vertragBelegt(v: Pick<Vorgang, 'titel' | 'kurz'> | undefined, belege: BelegKurz[], merkmale: string[]): boolean {
+  /* Eine Kundennummer bezeichnet den Kunden, nicht einen Vertrag: Ein Handwerker führt den Owner unter einer Nummer für
+     mehrere Objekte (Befund Maurer „Kunden-Nr. 1048138“ an N24 und MG24). Sie belegt kein Doppel. */
+  const nummern = vertragsNummern(merkmale).filter((m) => !/kunde|kd\.?-?\s*nr/i.test(m));
+  if (!v || !nummern.length) return false;
+  const text = [v.titel, v.kurz ?? '', ...belege.flatMap((b) => [b.titel, b.von, ...b.nummern])].join('\n');
+  return nummerImText(nummern, text);
 }
 
 /**
@@ -270,14 +286,18 @@ export async function aktenpruefung(o: PruefOptionen): Promise<{ geprueft: numbe
       kennung: d.kennung, typ: d.typ ?? 'datei', titel: String(d.titel ?? ''), von: String(d.von ?? ''), datum: String(d.datum ?? ''),
       nummern: Array.isArray(f.nummern) ? f.nummern.map(String) : [], betraege: [], erwartet: '' });
   }
-  const { rows: bz } = await query<{ vorgang: string; bezug: string; art: string; titel: string }>(
-    `SELECT vb.vorgang, vb.bezug, b.art, b.titel FROM sek_vorgang_bezuege vb JOIN sek_bezuege b ON b.id = vb.bezug
+  /* Nur die eigenen Nummern des Vertrags — ein Kennzeichen belegt das Fahrzeug, nicht seine Versicherung. */
+  const { rows: bz } = await query<{ vorgang: string; bezug: string; art: string; titel: string; nummern: string[] }>(
+    `SELECT vb.vorgang, vb.bezug, b.art, b.titel, coalesce(b.merkmale, '{}') nummern
+       FROM sek_vorgang_bezuege vb JOIN sek_bezuege b ON b.id = vb.bezug
       WHERE vb.entfernt_at IS NULL AND b.art IN ('objekt','vertrag') AND vb.vorgang = ANY($1)`, [[...vorgaenge, ...erledigt].map((v) => v.kennung)]);
   const objektBezuege = new Map<string, string[]>();
+  const alleVorgaenge = new Map([...vorgaenge, ...erledigt].map((v) => [v.kennung, v]));
   const vertraegeVon = new Map<string, Set<string>>();
   for (const r of bz) {
     if (r.art === 'objekt') (objektBezuege.get(r.vorgang) ?? objektBezuege.set(r.vorgang, []).get(r.vorgang)!).push(r.titel);
-    else (vertraegeVon.get(r.vorgang) ?? vertraegeVon.set(r.vorgang, new Set()).get(r.vorgang)!).add(r.bezug);
+    else if (vertragBelegt(alleVorgaenge.get(r.vorgang), belege.get(r.vorgang) ?? [], r.nummern))
+      (vertraegeVon.get(r.vorgang) ?? vertraegeVon.set(r.vorgang, new Set()).get(r.vorgang)!).add(r.bezug);
   }
   const { rows: ob } = await query<{ titel: string }>(`SELECT titel FROM sek_bezuege WHERE art = 'objekt' AND status = 'aktiv'`);
   const objekte = ob.map((r) => r.titel);
