@@ -159,7 +159,7 @@ export function basisDomain(adresse: string): string {
  * Merkmalen bekannter Bezüge und den KI-Vorschlägen der Elemente. Unbekannte Bezüge kommen
  * mit `neu` zurück und werden beim Schreiben angelegt.
  */
-export function erkenne(v: Vorgang, elemente: ElementStand[], bekannt: Bezug[], mieter: Map<string, string> = new Map()): Erkannt[] {
+export function erkenne(v: Vorgang, elemente: ElementStand[], bekannt: Bezug[], mieter: Map<string, string> = new Map(), vk?: VertragsKontext): Erkannt[] {
   const raus = new Map<string, Erkannt>();
   const nimm = (e: Erkannt) => { if (!raus.has(e.bezug)) raus.set(e.bezug, e); };
   const perId = new Map(bekannt.map((b) => [b.id, b]));
@@ -195,6 +195,7 @@ export function erkenne(v: Vorgang, elemente: ElementStand[], bekannt: Bezug[], 
 
   /* Merkmale bekannter Bezüge (Kennzeichen, Vertragsnummern, Domains). */
   for (const b of bekannt) {
+    if (vk?.untauglich.has(b.id)) continue;
     for (const m of b.merkmale) {
       const re = merkmalMuster(m);
       if (re && re.test(text)) { nimm({ bezug: b.id, quelle: 'regel', grund: `Merkmal ${m}` }); break; }
@@ -216,7 +217,7 @@ export function erkenne(v: Vorgang, elemente: ElementStand[], bekannt: Bezug[], 
     for (const p of (e.bewertung as any)?.bezuege ?? []) {
       /* NK-Themen je Jahr („NK-Abrechnung S28 2025“) nicht mehr anlegen — dafür gibt es „Nebenkosten <Objekt>“. */
       if (nk && (p as BezugVorschlag)?.art === 'thema' && NK_MUSTER.test(String((p as BezugVorschlag).titel ?? ''))) continue;
-      const r = vorschlagAufloesen(p as BezugVorschlag, perId, perKern, mieter, text);
+      const r = vorschlagAufloesen(p as BezugVorschlag, perId, perKern, mieter, text, vk);
       if (r) nimm({ ...r, quelle: 'ki', grund: `KI: ${p.titel}` });
     }
   }
@@ -344,9 +345,88 @@ export function nummerImText(nummern: string[], text: string): boolean {
   return false;
 }
 
+/**
+ * Nummern, die nur ein Zähler sind, und Nummern, die einem hinterlegten Vertrag gehören (Owner-Auftrag 28.12.2026,
+ * sekretariat-owner-antworten-gesamtlauf, Teil 3b). Befund nach dem 27.12.: Die KI nennt weiter Sammeltitel wie
+ * „SWT Strom/Gas/Wasser“; die Nummer aus dem Vorgang wurde dann ein eigener Vertragsschlüssel — 339065 ist aber die
+ * Rechnungseinheit des hinterlegten Vertrags „SWT Strom S28“ (133224-339065), 53427431 die Zählernummer der
+ * PV-Einspeisung abc-raum, 10707956 eine Zählernummer. Solche Schlüssel verbanden Vorgänge über Objektgrenzen
+ * („derselbe Vertrag“). Regel: Eine Zählernummer bezeichnet keinen Vertrag; eine Nummer, die genau einem hinterlegten
+ * Vertrag (Stammdaten oder Owner) gehört, bezeichnet diesen; eine Nummer, die mehrere hinterlegte Verträge tragen
+ * (Kundennummer 133224 für alle SWT-Verträge), bezeichnet keinen.
+ */
+const ZAEHLER_WORT = /z(ä|ae)hl(er|punkt)|messstelle|messlokation/i;
+const VERTRAG_WORT = /vertrag|rechnungseinheit|kunde|kd\b|kd\.|konto|police|versicherungsschein|mandat/i;
+/** Kennzeichnende Teile einer Nummer: Ziffern/Buchstaben-Blöcke ab 5 Zeichen mit mindestens einer Ziffer, klein. */
+export const nummernTeile = (s: string): string[] => String(s ?? '').split(/[^A-Za-z0-9]+/).filter((t) => t.length >= 5 && /\d/.test(t)).map((t) => t.toLowerCase());
+
+/** Aus den Nummernzeilen der Belege: Nummern, die nur als Zähler/Zählpunkt bezeichnet werden (nie als Vertrag, Kunde …). */
+export function zaehlerNummern(zeilen: string[]): Set<string> {
+  const zaehler = new Set<string>();
+  const anders = new Set<string>();
+  for (const z of zeilen) {
+    const t = nummernTeile(z);
+    if (VERTRAG_WORT.test(z)) t.forEach((x) => anders.add(x));
+    else if (ZAEHLER_WORT.test(z)) t.forEach((x) => zaehler.add(x));
+  }
+  for (const x of anders) zaehler.delete(x);
+  return zaehler;
+}
+
+export interface VertragsKontext { vertraege: Bezug[]; zaehler: Set<string>; untauglich: Set<string> }
+
+/** Ist die Nummer (Merkmal) nur ein Zähler? Bezeichnung im Merkmal selbst oder im Bestand. */
+export function istZaehler(merkmal: string, zaehler: Set<string>): boolean {
+  if (ZAEHLER_WORT.test(merkmal) && !VERTRAG_WORT.test(merkmal)) return true;
+  const t = nummernTeile(merkmal);
+  return t.length > 0 && t.every((x) => zaehler.has(x));
+}
+
+/** Welchem hinterlegten Vertrag (Stammdaten/Owner) gehört die Nummer? eindeutig → id; nur geteilte Teile → 'geteilt'; sonst null. */
+export function vertragZuNummer(merkmal: string, vertraege: Bezug[]): { id: string } | 'geteilt' | null {
+  const teile = nummernTeile(merkmal);
+  if (!teile.length) return null;
+  const traeger = new Map<string, Set<string>>();
+  for (const b of vertraege) {
+    if (b.art !== 'vertrag' || (b.quelle !== 'stamm' && b.quelle !== 'owner')) continue;
+    for (const m of b.merkmale) for (const x of nummernTeile(m)) (traeger.get(x) ?? traeger.set(x, new Set()).get(x)!).add(b.id);
+  }
+  const ids = new Set<string>();
+  let unbekannt = false;
+  for (const x of teile) {
+    const s = traeger.get(x);
+    if (!s) unbekannt = true;
+    else if (s.size === 1) ids.add([...s][0]);
+  }
+  if (ids.size === 1) return { id: [...ids][0] };
+  if (ids.size > 1) return 'geteilt';
+  return unbekannt ? null : 'geteilt';
+}
+
+/** Automatisch angelegter Vertrag, dessen Nummern alle Zähler sind oder hinterlegten Verträgen gehören: kein eigener Vertrag. */
+export function vertragUntauglich(b: Bezug, vertraege: Bezug[], zaehler: Set<string>): boolean {
+  if (b.art !== 'vertrag' || b.quelle !== 'auto') return false;
+  const n = vertragsNummern(b.merkmale);
+  return n.length > 0 && n.every((m) => istZaehler(m, zaehler) || vertragZuNummer(m, vertraege) !== null);
+}
+
+/** Kontext für erkenne/vorschlagAufloesen/Aktenprüfung aus den aktiven Bezügen und den Nummernzeilen der Belege. */
+export function vertragsKontext(bekannt: Bezug[], nummernZeilen: string[]): VertragsKontext {
+  const zaehler = zaehlerNummern(nummernZeilen);
+  const vertraege = bekannt.filter((b) => b.art === 'vertrag');
+  return { vertraege, zaehler, untauglich: new Set(vertraege.filter((b) => vertragUntauglich(b, vertraege, zaehler)).map((b) => b.id)) };
+}
+
+/** Nummernzeilen aller Belege (für die Zählernummern). */
+export async function ladeVertragsKontext(bekannt: Bezug[], q: Abfrage = q0): Promise<VertragsKontext> {
+  const { rows } = await q(`SELECT n FROM sek_elemente e, jsonb_array_elements_text(
+      CASE WHEN jsonb_typeof(e.daten->'bewertung'->'fakten'->'nummern') = 'array' THEN e.daten->'bewertung'->'fakten'->'nummern' ELSE '[]'::jsonb END) n`);
+  return vertragsKontext(bekannt, rows.map((r: any) => String(r.n)));
+}
+
 /** Einen genannten Bezug auf einen bekannten abbilden oder als neuen anlegen. `text` = Text des Vorgangs (Beleg-Prüfung). */
 export function vorschlagAufloesen(p: BezugVorschlag, perId: Map<string, Bezug>, perKern: Map<string, string>,
-  mieter: Map<string, string> = new Map(), text = ''): { bezug: string; neu?: Bezug } | null {
+  mieter: Map<string, string> = new Map(), text = '', vk?: VertragsKontext): { bezug: string; neu?: Bezug } | null {
   if (!p || !BEZUG_ARTEN.includes(p.art) || !String(p.titel ?? '').trim()) return null;
   /* Die KI übernimmt manchmal das Listenformat „Titel [Merkmal]“ — die Klammer gehört nicht zum Titel. */
   const roh = titelGlaetten(String(p.titel).replace(/\s*\[[^\]]*\]\s*$/, '').trim()).slice(0, 80);
@@ -364,9 +444,18 @@ export function vorschlagAufloesen(p: BezugVorschlag, perId: Map<string, Bezug>,
     return p.art === 'objekt' || !text || einheitImText(b, text) ? { bezug: id } : null;
   }
   const merkmal = p.merkmal ? String(p.merkmal).trim().slice(0, 60) : '';
+  /* Teil 3b (28.12.2026): Zählernummer → kein Vertrag; Nummer eines hinterlegten Vertrags → dieser; geteilte Nummer → keiner. */
+  if (vk && p.art === 'vertrag' && merkmal && kern(merkmal).length >= 5) {
+    if (istZaehler(merkmal, vk.zaehler)) return null;
+    const z = vertragZuNummer(merkmal, vk.vertraege);
+    if (z === 'geteilt') return null;
+    if (z) return text && !nummerImText([merkmal], text) ? null : perId.has(z.id) ? { bezug: z.id } : null;
+  }
   const ueberMerkmal = merkmal && kern(merkmal).length >= 5 ? perKern.get(`*|${kern(merkmal)}`) : undefined;
   const ueberTitel = perKern.get(`${p.art}|${kern(titel)}`);
   const bekannt = perId.get(ueberMerkmal ?? ueberTitel ?? '');
+  /* Ein untauglicher automatischer Vertrag (nur Zähler- oder fremde Vertragsnummern) nimmt keine Vorgänge mehr an. */
+  if (bekannt && vk?.untauglich.has(bekannt.id)) return null;
   /* Vertrag mit Nummer: nur, wenn eine seiner Nummern im Vorgang steht (Titel und Wörter belegen keinen Vertrag).
      Nennt die KI über denselben Titel eine andere Nummer, die im Vorgang steht, ist das ein eigener Vertrag (unten). */
   /* Kfz-Vertrag: auch Kennzeichen und FIN des Fahrzeugs belegen ihn (wie bisher). */
@@ -428,6 +517,7 @@ export async function bezuegeAbgleichen(opt: { quelle?: 'regel' | 'nachzug'; nur
   Promise<{ vorgaenge: number; zuordnungen: number; neueBezuege: number }> {
   const bekannt = await ladeBezuege();
   const mieter = await ladeMieter();
+  const vk = await ladeVertragsKontext(bekannt);
   const { rows: vs } = await query<{ daten: Vorgang }>(
     `SELECT daten FROM sek_vorgaenge${opt.nur ? ' WHERE id = ANY($1::text[])' : ''}`, opt.nur ? [opt.nur] : []);
   const ids = [...new Set(vs.flatMap((r) => r.daten.elemente ?? []))];
@@ -435,7 +525,7 @@ export async function bezuegeAbgleichen(opt: { quelle?: 'regel' | 'nachzug'; nur
   const elemente = new Map(el.map((r) => [r.daten.kennung, r.daten]));
   let zuordnungen = 0;
   let neueBezuege = 0;
-  const alleTreffer = vs.map(({ daten: v }) => ({ v, treffer: erkenne(v, (v.elemente ?? []).map((k) => elemente.get(k)).filter((e): e is ElementStand => !!e), bekannt, mieter) }));
+  const alleTreffer = vs.map(({ daten: v }) => ({ v, treffer: erkenne(v, (v.elemente ?? []).map((k) => elemente.get(k)).filter((e): e is ElementStand => !!e), bekannt, mieter, vk) }));
   /* Owner 07.12.2026: Ein neues Thema legt die Automatik erst an, wenn es mindestens zwei Vorgänge
      nennen — Einzelthemen wie „Bestellung … 6007412724“ sind Belegnummern, keine Themen. Der Abgleich
      läuft stündlich über alle Vorgänge, deshalb entsteht das Thema von selbst, sobald der zweite kommt.
@@ -578,7 +668,7 @@ export async function bezugListe(suche?: string) {
  * Wie `bezuegeAbgleichen`: nur hinzufügen, vom Owner Entferntes bleibt weg.
  */
 export async function vorschlaegeEintragen(kennung: string, vorschlaege: BezugVorschlag[], quelle: 'ki' | 'nachzug',
-  bekannt: Bezug[], mieter: Map<string, string>, text = ''): Promise<{ zuordnungen: number; neu: string[] }> {
+  bekannt: Bezug[], mieter: Map<string, string>, text = '', vk?: VertragsKontext): Promise<{ zuordnungen: number; neu: string[] }> {
   const perId = new Map(bekannt.map((b) => [b.id, b]));
   const perKern = new Map<string, string>();
   for (const b of bekannt) {
@@ -588,7 +678,7 @@ export async function vorschlaegeEintragen(kennung: string, vorschlaege: BezugVo
   let zuordnungen = 0;
   const neu: string[] = [];
   for (const p of vorschlaege) {
-    const r = vorschlagAufloesen(p, perId, perKern, mieter, text);
+    const r = vorschlagAufloesen(p, perId, perKern, mieter, text, vk);
     if (!r) continue;
     /* Einzelvorgang: hier entsteht kein neues Thema (Regel „ab zwei Vorgängen“ prüft der Stundenabgleich). */
     if (r.neu?.art === 'thema') continue;

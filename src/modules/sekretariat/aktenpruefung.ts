@@ -29,7 +29,7 @@ import type { Vorgang } from './lauf.js';
 import { bewegungenOhneVorgang } from './bewegungen.js';
 import { ownerDaten, vorgangsFrist, type ElementStand } from './lauf.js';
 import { fristArt } from './fristart.js';
-import { nummerImText, vertragsNummern } from './bezug.js';
+import { ladeBezuege, ladeVertragsKontext, nummerImText, vertragsNummern } from './bezug.js';
 
 export type Regel = 'doppel' | 'objekt' | 'schritt' | 'liegt' | 'titel' | 'fremd' | 'zahlung' | 'familie' | 'frist';
 export interface Befund { vorgang: string; kurz: string | null; titel: string; regel: Regel; text: string; korrigiert: boolean }
@@ -294,8 +294,13 @@ export async function aktenpruefung(o: PruefOptionen): Promise<{ geprueft: numbe
   const objektBezuege = new Map<string, string[]>();
   const alleVorgaenge = new Map([...vorgaenge, ...erledigt].map((v) => [v.kennung, v]));
   const vertraegeVon = new Map<string, Set<string>>();
+  /* Teil 3b (28.12.2026): automatische Vertragsschlüssel aus Zählernummern oder aus Nummern hinterlegter Verträge belegen
+     kein Doppel (bezug.ts vertragUntauglich) — sie verbanden S28 mit MG22 (Rechnungseinheit 339065) und die
+     Jahresablesung mit der EEG-Abrechnung (Zählernummer 53427431). */
+  const { untauglich } = await ladeVertragsKontext(await ladeBezuege());
   for (const r of bz) {
     if (r.art === 'objekt') (objektBezuege.get(r.vorgang) ?? objektBezuege.set(r.vorgang, []).get(r.vorgang)!).push(r.titel);
+    else if (untauglich.has(r.bezug)) continue;
     else if (vertragBelegt(alleVorgaenge.get(r.vorgang), belege.get(r.vorgang) ?? [], r.nummern))
       (vertraegeVon.get(r.vorgang) ?? vertraegeVon.set(r.vorgang, new Set()).get(r.vorgang)!).add(r.bezug);
   }

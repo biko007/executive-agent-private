@@ -21,7 +21,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { query, closePool } from '../src/shared/db/index.js';
 import { anthropicClient, kostenUsd } from '../src/modules/sekretariat/ki.js';
-import { stammAbgleich, bezuegeAbgleichen, ladeBezuege, ladeMieter, vorschlaegeEintragen, vorgangText, type BezugVorschlag } from '../src/modules/sekretariat/bezug.js';
+import { stammAbgleich, bezuegeAbgleichen, ladeBezuege, ladeMieter, ladeVertragsKontext, vorschlaegeEintragen, vorgangText, type BezugVorschlag } from '../src/modules/sekretariat/bezug.js';
 import { erzeugeAbschluesse, offeneAbschluesse } from '../src/modules/sekretariat/abschluss.js';
 import { pruefeBewertung } from '../src/modules/sekretariat/schema.js';
 import type { ElementStand, Vorgang } from '../src/modules/sekretariat/lauf.js';
@@ -82,6 +82,7 @@ async function main() {
   if (!key) throw new Error('ANTHROPIC_API_KEY fehlt (env laden)');
   const ki = anthropicClient(key);
   const bekannt = await ladeBezuege();
+  const vk = await ladeVertragsKontext(bekannt);
   const mieter = await ladeMieter();
   const ids = [...new Set(vs.flatMap((r) => r.daten.elemente ?? []))];
   const { rows: el } = await query<{ daten: ElementStand }>('SELECT daten FROM sek_elemente WHERE id = ANY($1::text[])', [ids]);
@@ -110,7 +111,7 @@ async function main() {
         const p = pruefeBewertung({ relevant: false, begruendung: 'x', art: 'sonstiges', vorschlag: 'f', bezuege: roh[v.kennung] ?? [] });
         const vorschlaege = (p.ok ? p.wert.bezuege ?? [] : []) as BezugVorschlag[];
         const r = await vorschlaegeEintragen(v.kennung, vorschlaege, 'nachzug', bekannt, mieter,
-          vorgangText(v, (v.elemente ?? []).map((k) => elemente.get(k)).filter((e): e is ElementStand => !!e)));
+          vorgangText(v, (v.elemente ?? []).map((k) => elemente.get(k)).filter((e): e is ElementStand => !!e)), vk);
         zuordnungen += r.zuordnungen; neu += r.neu.length;
         for (const id of r.neu) console.log(`  neuer Bezug ${id} (${v.kurz ?? v.kennung})`);
       }

@@ -67,3 +67,43 @@ describe('Aktenprüfung: „derselbe Vertrag“ nur mit Nummer im Vorgang', () =
     expect(vertragBelegt({ titel: 'Abo Midjourney', kurz: null } as any, [beleg([])], [])).toBe(false);
   });
 });
+
+/* Teil 3b (Owner-Auftrag 28.12.2026, sekretariat-owner-antworten-gesamtlauf): Zählernummern und Nummern hinterlegter Verträge
+   werden keine eigenen Vertragsschlüssel; vorhandene automatische Schlüssel dieser Art belegen nichts mehr. */
+import { erkenne, istZaehler, vertragsKontext, vertragUntauglich, vertragZuNummer, zaehlerNummern } from '../bezug.js';
+describe('Zählernummer und Nummer eines hinterlegten Vertrags', () => {
+  const s28: Bezug = { id: 'vertrag:swt-strom-s28-133224-339065', art: 'vertrag', titel: 'SWT Strom S28', merkmale: ['133224-339065'], quelle: 'stamm', oberbezug: 'objekt:s28' };
+  const mg22: Bezug = { id: 'vertrag:swt-strom-mg22-133224-307014', art: 'vertrag', titel: 'SWT Strom MG22', merkmale: ['133224-307014'], quelle: 'stamm', oberbezug: 'objekt:mg22' };
+  const auto339: Bezug = { id: 'vertrag:swt-strom-gas-wasser-339065', art: 'vertrag', titel: 'SWT Strom/Gas/Wasser', merkmale: ['339065'], quelle: 'auto', oberbezug: null };
+  const pv: Bezug = { id: 'vertrag:swt-pv-abc-raum-53427431', art: 'vertrag', titel: 'SWT PV abc-raum', merkmale: ['53427431'], quelle: 'auto', oberbezug: null };
+  const zeilen = ['Zählernummer 53427431 (Haupt-Einspeisung)', 'Vertrag 112931', 'Zählernummer 69915', 'Vertrag 69915', 'Zählernummer: 10707956'];
+  const vk = vertragsKontext([s28, mg22, auto339, pv, swt], zeilen);
+  const { perId, perKern } = karten([s28, mg22, auto339, pv, swt]);
+  test('Zählernummern nur, wenn nie als Vertrag bezeichnet', () => {
+    const z = zaehlerNummern(zeilen);
+    expect([...z].sort()).toEqual(['10707956', '53427431']);
+    expect(istZaehler('Zähler 124477666', new Set())).toBe(true);
+    expect(istZaehler('Vertrag 69915', z)).toBe(false);
+  });
+  test('Nummer eines hinterlegten Vertrags: eindeutig → dieser, geteilt → keiner, fremd → null', () => {
+    expect(vertragZuNummer('Kd 339065', [s28, mg22])).toEqual({ id: s28.id });
+    expect(vertragZuNummer('Kundennummer 133224', [s28, mg22])).toBe('geteilt');
+    expect(vertragZuNummer('Vertrag 69915, Kd 133224-49267', [s28, mg22])).toBeNull();
+  });
+  test('Sammeltitel mit Rechnungseinheit S28 führt auf den S28-Vertrag, nicht auf einen neuen Schlüssel', () => {
+    expect(vorschlagAufloesen({ art: 'vertrag', titel: 'SWT Strom/Gas/Wasser', merkmal: '339065' }, perId, perKern, new Map(),
+      'S28 Endabrechnung\nRechnungseinheit 339065', vk)).toEqual({ bezug: s28.id });
+    expect(vorschlagAufloesen({ art: 'vertrag', titel: 'SWT PV abc-raum', merkmal: '53427431' }, perId, perKern, new Map(), 'Ableseanleitung 53427431', vk)).toBeNull();
+    expect(vorschlagAufloesen({ art: 'vertrag', titel: 'SWT Strom/Gas/Wasser', merkmal: 'Kundennummer 133224' }, perId, perKern, new Map(), 'Kundennummer 133224', vk)).toBeNull();
+  });
+  test('vorhandene automatische Schlüssel dieser Art sind untauglich und verbinden nichts mehr', () => {
+    expect(vertragUntauglich(auto339, vk.vertraege, vk.zaehler)).toBe(true);
+    expect(vertragUntauglich(pv, vk.vertraege, vk.zaehler)).toBe(true);
+    expect(vertragUntauglich(s28, vk.vertraege, vk.zaehler)).toBe(false);
+    const v: any = { kennung: 'v-1', titel: 'MG22 SWT Rechnungen', kurz: 'MG22-SWT', objekt: 'MG22', elemente: [] };
+    const e: any = { kennung: 'm-1', typ: 'mail', titel: 'Neue Rechnung', von: 'x@swt.de', bewertung: { fakten: { nummern: ['Rechnungseinheit 307014', 'Rechnungseinheit 339065'] } } };
+    const mit = erkenne(v, [e], [s28, mg22, auto339], new Map(), vk).map((x) => x.bezug);
+    expect(mit).not.toContain(auto339.id);
+    expect(erkenne(v, [e], [s28, mg22, auto339], new Map()).map((x) => x.bezug)).toContain(auto339.id);  // ohne Kontext wie bisher
+  });
+});

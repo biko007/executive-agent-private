@@ -40,6 +40,7 @@ import { zahlungsliste, zahlungsZeile, wochentagBerlin } from "./src/modules/sek
 import { quellenStand, quellenZeile } from "./src/modules/banking/quellen.js";
 import { qualitaetsKennzahlen, qualitaetZeile } from "./src/modules/sekretariat/qualitaet.js";
 import { privatausgaben, privatZeile } from "./src/modules/sekretariat/privatausgaben.js";
+import { nachtpruefungZeile, offeneHintergrundfaelle, ladePruefkosten } from "./src/modules/sekretariat/regression.js";
 import { vorwarnungenHeute, vorwarnungZeilen, vermerkeGemeldet, ABBILD as SEK_ABBILD } from "./src/modules/sekretariat/fristinfo.js";
 import { wartetZeile } from "./src/modules/sekretariat/warten.js";
 import { bewegungenOhneVorgang } from "./src/modules/sekretariat/bewegungen.js";
@@ -2413,8 +2414,17 @@ export default function (api: any) {
     const nichtZugeordnetText = await nichtZugeordnet(standardUmgebung().zustand, { jetzt: now })
       .then((l) => (l.length ? `❓ ${nichtZugeordnetZeile(l)} → https://app.bikobickel.de/dashboard/?tab=sekretariat&ansicht=nicht-zugeordnet` : null))
       .catch(() => null);
+    /* Nachtprüfung (Owner 28.12.2026, Variante A): nur wenn sie nicht lief und noch Fälle offen sind. KI-Stand aus dem
+       ausgerollten Baum (dort läuft der Timer), sonst aus der Arbeitskopie. Fehler → ohne Zeile. */
+    const nachtText = (() => {
+      try {
+        const ausgerollt = path.join(os.homedir(), '.openclaw/deployed/executive-agent/src/modules/sekretariat');
+        const modulDir = fs.existsSync(path.join(ausgerollt, 'ki.ts')) ? ausgerollt : path.join(os.homedir(), '.openclaw/workspace/.openclaw/extensions/executive-agent/src/modules/sekretariat');
+        return nachtpruefungZeile(ladePruefkosten(), offeneHintergrundfaelle(modulDir, SEK_MODELL), now);
+      } catch { return null; }
+    })();
     const kurzZeilen = morgenKurzZeilen({
-      vorwarnung: [...(wartetText ? [wartetText] : []), ...(nichtZugeordnetText ? [nichtZugeordnetText] : []), ...vorwarnungZeilen(vorwarnungListe, 'https://app.bikobickel.de/dashboard/?tab=sekretariat&ansicht=fuer-sie')],
+      vorwarnung: [...(nachtText ? [nachtText] : []), ...(wartetText ? [wartetText] : []), ...(nichtZugeordnetText ? [nichtZugeordnetText] : []), ...vorwarnungZeilen(vorwarnungListe, 'https://app.bikobickel.de/dashboard/?tab=sekretariat&ansicht=fuer-sie')],
       datumKurz: datumKurzTag(kurzTag),
       zustellung: eintrag ? zustellText(eintrag) : undefined,
       // Zone wie im Kopf (Reiseplan), nicht die GPS-Zone — sonst wechselt „MEZ −8/−9" (Nachtrag 3)

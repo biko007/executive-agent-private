@@ -295,3 +295,29 @@ export function gate(laeufe: Lauf[], stand: string, modell?: string): { ok: bool
   }
   return { ok: true, grund: `Objekt ${l.objektOk}/${l.bewertet}, Vorgang ${l.vorgangOk}/${l.bewertet}${l.relevanzFaelle ? `, Pflicht-Relevanz ${l.relevanzOk}/${l.relevanzFaelle}` : ''} (${l.zeit.slice(0, 16)})` };
 }
+
+/**
+ * Warnzeile im Morgenbriefing (Owner-Entscheidung 28.12.2026, Variante A aus report-sekretariat-nachtpruefung-
+ * aktenpruefung-20261227.md): eine Zeile nur, wenn die Hintergrundprüfung nicht gelaufen ist, obwohl noch Prüffälle
+ * offen sind. „Gelaufen“ = Eintrag `art: hintergrund` in pruefkosten.jsonl innerhalb der letzten 26 Stunden (der Timer
+ * läuft 03:30 UTC; 26 h decken auch ein Briefing vor 03:30 UTC am Aufenthaltsort ab). Sind alle Fälle für den KI-Stand
+ * gemessen, beendet sich der Timer ohne Modellaufruf und ohne Eintrag — dann `offen = 0`, keine Zeile (kein Leerlauf-Alarm).
+ * Die Regel „Report nur bei Abweichungen“ bleibt unberührt. Rein.
+ */
+export const NACHTPRUEFUNG_FENSTER_STUNDEN = 26;
+export function nachtpruefungFehlt(kosten: Pick<Pruefkosten, 'zeit' | 'art'>[], offen: number, jetzt: Date, stunden = NACHTPRUEFUNG_FENSTER_STUNDEN): boolean {
+  if (offen <= 0) return false;
+  const grenze = jetzt.getTime() - stunden * 3_600_000;
+  return !kosten.some((k) => k.art === 'hintergrund' && Date.parse(k.zeit) >= grenze);
+}
+export function nachtpruefungZeile(kosten: Pick<Pruefkosten, 'zeit' | 'art'>[], offen: number, jetzt: Date): string | null {
+  if (!nachtpruefungFehlt(kosten, offen, jetzt)) return null;
+  const letzte = kosten.filter((k) => k.art === 'hintergrund').map((k) => k.zeit).sort().pop();
+  const seit = letzte ? `zuletzt ${new Date(letzte).toLocaleDateString('de-DE', { timeZone: 'Europe/Berlin', day: '2-digit', month: '2-digit' })}` : 'noch nie gelaufen';
+  return `⚠️ Nachtprüfung Sekretariat nicht gelaufen (${seit}), ${offen} Prüffälle offen`;
+}
+/** Offene Hintergrundfälle für den KI-Stand des Moduls `modulDir` (Lesen der Ablage; keine KI). */
+export function offeneHintergrundfaelle(modulDir: string, modell: string, ablage = REGRESSION_ABLAGE): number {
+  const stand = kiStand(modulDir);
+  return hintergrundAuswahl(ladeFaelle(ablage), ladeErgebnisse(stand, modell, ablage), Number.MAX_SAFE_INTEGER).length;
+}
