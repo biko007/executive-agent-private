@@ -190,6 +190,27 @@ export interface WithingsSyncResult {
  * Execute a Withings sync with advisory lock and retry-on-401.
  * This is the core sync function called by the POST /api/health/withings-sync endpoint.
  */
+/** Erneuerung gescheitert: Zugangsfehler vermerken (Lebenszeichen → Owner-Aktion) und einmal melden. */
+async function withingsAuthVerloren(
+  refreshErr: any,
+  sendTelegram?: (chatId: string, text: string) => Promise<any>,
+  telegramChatId?: string,
+  logger?: { error: (m: string) => void },
+): Promise<void> {
+  const vorher = await dbQuery<{ last_sync_error: string | null }>(
+    'SELECT last_sync_error FROM health_withings_tokens WHERE active = true LIMIT 1').catch(() => ({ rows: [] as any[] }));
+  const schonGemeldet = String(vorher.rows[0]?.last_sync_error ?? '').startsWith('Anmeldung abgelaufen');
+  await updateSyncStatus({ last_sync_error: `Anmeldung abgelaufen (token refresh): ${String(refreshErr?.message ?? refreshErr).slice(0, 200)}` });
+  audit.log({
+    module: 'health', action: 'health.withings_sync_failed',
+    entityType: 'sync', after: { reason: refreshErr?.message },
+  }).catch(() => {});
+  logger?.error(`[withings] Auth lost — refresh failed: ${refreshErr?.message}`);
+  if (!schonGemeldet && sendTelegram && telegramChatId) {
+    sendTelegram(telegramChatId, '⚠️ Withings-Anmeldung abgelaufen – keine Waagen-Daten mehr. Neu verbinden: /withingsauth senden und den Link binnen 5 Minuten öffnen.').catch(() => {});
+  }
+}
+
 export async function executeWithingsSync(
   clientId: string,
   clientSecret: string,
@@ -214,8 +235,15 @@ export async function executeWithingsSync(
     }
 
     // Step 3: Pre-emptive refresh if expiring within 10 minutes
+    /* Wie bei Oura (Befund 29.12.2026): Scheitert die Erneuerung schon hier, wurde der Fehler bisher nicht
+       vermerkt — Lebenszeichen ohne Zugangsfehler, keine Owner-Aktion im Briefing. Withings erneuert alle 3 h. */
     if (tokens.expires_at - Date.now() <= 10 * 60 * 1000) {
-      tokens = await refreshToken(clientId, clientSecret, tokens);
+      try {
+        tokens = await refreshToken(clientId, clientSecret, tokens);
+      } catch (refreshErr: any) {
+        await withingsAuthVerloren(refreshErr, sendTelegram, telegramChatId, logger);
+        throw new Error(`Withings sync failed (refresh failed): ${refreshErr.message}`);
+      }
     }
 
     let result: { total: number; newCount: number };
@@ -230,16 +258,7 @@ export async function executeWithingsSync(
           result = await syncFn(tokens.access_token, sinceMs);
         } catch (refreshErr: any) {
           // Step 7: Refresh failed — fatal error
-          await updateSyncStatus({ last_sync_error: refreshErr.message });
-          audit.log({
-            module: 'health', action: 'health.withings_sync_failed',
-            entityType: 'sync', after: { reason: refreshErr.message },
-          }).catch(() => {});
-          // Journal + Telegram notify
-          logger?.error(`[withings] Auth lost — refresh failed: ${refreshErr.message}`);
-          if (sendTelegram && telegramChatId) {
-            sendTelegram(telegramChatId, '⚠️ Withings Auth verloren. /withingsauth aufrufen.').catch(() => {});
-          }
+          await withingsAuthVerloren(refreshErr, sendTelegram, telegramChatId, logger);
           throw new Error(`Withings sync failed (refresh failed): ${refreshErr.message}`);
         }
       } else {
