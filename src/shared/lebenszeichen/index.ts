@@ -171,7 +171,7 @@ export const INTEGRATIONEN: IntegrationDef[] = [
       const [r] = await z.query(`SELECT last_sync, last_sync_error FROM health_oura_tokens WHERE active = true ORDER BY last_sync DESC NULLS LAST LIMIT 1`);
       return { erfolg: isoVon(r?.last_sync), fehler: r?.last_sync_error ?? null };
     },
-    anleitung: 'Oura neu verbinden: in Telegram /ouraauth senden, den Link öffnen und mit dem Oura-Konto anmelden.',
+    anleitung: 'Oura neu verbinden: in Telegram /ouraauth senden und den Link binnen 5 Minuten öffnen, oder cc „Oura neu verbinden“ beauftragen (Link per Telegram, 24 h gültig, fehlende Tage werden nachgeholt). Oura beendet die Anmeldung nach rund 180 Tagen.',
   },
   {
     name: 'Dropbox', maxTage: STUNDENLAUF_MAX_TAGE,

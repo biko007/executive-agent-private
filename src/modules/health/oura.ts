@@ -193,6 +193,27 @@ export async function ensureFreshOuraToken(clientId: string, clientSecret: strin
 
 // ── Sync-Lock (Spec §4) ───────────────────────────────────────────────────
 
+/** Erneuerung gescheitert: Zugangsfehler vermerken (Lebenszeichen → Owner-Aktion) und einmal melden. */
+async function authVerloren(
+  refreshErr: any,
+  sendTelegram?: (chatId: string, text: string) => Promise<any>,
+  telegramChatId?: string,
+  logger?: { error: (m: string) => void },
+): Promise<void> {
+  const vorher = await dbQuery<{ last_sync_error: string | null }>(
+    'SELECT last_sync_error FROM health_oura_tokens WHERE active = true LIMIT 1').catch(() => ({ rows: [] as any[] }));
+  const schonGemeldet = String(vorher.rows[0]?.last_sync_error ?? '').startsWith('Anmeldung abgelaufen');
+  await updateOuraSyncStatus({ last_sync_error: `Anmeldung abgelaufen (token refresh): ${String(refreshErr?.message ?? refreshErr).slice(0, 200)}` });
+  audit.log({
+    module: 'health', action: 'health.oura_sync_failed',
+    entityType: 'sync', after: { reason: refreshErr?.message },
+  }).catch(() => {});
+  logger?.error(`[oura] Auth lost — refresh failed: ${refreshErr?.message}`);
+  if (!schonGemeldet && sendTelegram && telegramChatId) {
+    sendTelegram(telegramChatId, '⚠️ Oura-Anmeldung abgelaufen – keine Ring-Daten mehr. Neu verbinden: /ouraauth senden und den Link binnen 5 Minuten öffnen, oder cc „Oura neu verbinden“ beauftragen.').catch(() => {});
+  }
+}
+
 export async function executeOuraSync(
   clientId: string,
   clientSecret: string,
@@ -214,8 +235,17 @@ export async function executeOuraSync(
       throw new Error('No active Oura token');
     }
 
+    /* Abgelaufenes Token (29.12.2026): Scheitert die Erneuerung schon hier, wurde der Fehler bisher
+       nirgends vermerkt — das Lebenszeichen sah keinen Zugangsfehler, das Briefing zeigte keine
+       Owner-Aktion, und Oura stand ab 25.12.2026 still (Oura beendet die Anmeldung nach rund 180 Tagen;
+       die Erneuerung antwortet dann mit 400). Jetzt wie beim 401-Pfad: Fehler vermerken, Owner melden. */
     if (tokens.expires_at - Date.now() <= 10 * 60 * 1000) {
-      tokens = await refreshOuraToken(clientId, clientSecret, tokens);
+      try {
+        tokens = await refreshOuraToken(clientId, clientSecret, tokens);
+      } catch (refreshErr: any) {
+        await authVerloren(refreshErr, sendTelegram, telegramChatId, logger);
+        throw new Error(`Oura sync failed (refresh failed): ${refreshErr.message}`);
+      }
     }
 
     let result: { total: number; newCount: number };
@@ -227,15 +257,7 @@ export async function executeOuraSync(
           tokens = await refreshOuraToken(clientId, clientSecret, tokens);
           result = await syncFn(tokens.access_token, sinceMs);
         } catch (refreshErr: any) {
-          await updateOuraSyncStatus({ last_sync_error: refreshErr.message });
-          audit.log({
-            module: 'health', action: 'health.oura_sync_failed',
-            entityType: 'sync', after: { reason: refreshErr.message },
-          }).catch(() => {});
-          logger?.error(`[oura] Auth lost — refresh failed: ${refreshErr.message}`);
-          if (sendTelegram && telegramChatId) {
-            sendTelegram(telegramChatId, '⚠️ Oura Auth verloren. /ouraauth aufrufen.').catch(() => {});
-          }
+          await authVerloren(refreshErr, sendTelegram, telegramChatId, logger);
           throw new Error(`Oura sync failed (refresh failed): ${refreshErr.message}`);
         }
       } else {

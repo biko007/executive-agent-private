@@ -644,7 +644,7 @@ Der Test `src/modules/docs-mirror/__tests__/systemhandbuch.test.ts` prüft bei j
 | Taktgeber | `__ea_kiSperreRegistered` | Guthaben-Alarm Anthropic, jede Minute (4.2, Absatz „Guthaben-Alarm“) |
 | Taktgeber | `__ea_reportWatcherRegistered` | Report-Watcher (3, 4.1) |
 | Taktgeber | `__ea_dailyHealthRegistered` | Tagesprüfung 08:00 (6) |
-| Taktgeber | `__ea_healthSyncTimerRegistered` | Health-Sync Withings/Oura 01:00, 13:00, 19:00 |
+| Taktgeber | `__ea_healthSyncTimerRegistered` | Health-Sync Withings/Oura 01:00, 13:00, 19:00. **Oura-Anmeldung (seit 29.12.2026):** Oura beendet die Anmeldung nach rund 180 Tagen (zuletzt 25.12.2026, Erneuerung antwortet 400). Scheitert die Erneuerung, vermerkt `oura.ts` „Anmeldung abgelaufen“ (Lebenszeichen → Owner-Aktion im Briefing) und meldet einmal per Telegram. Neu verbinden: `/ouraauth` (Rückleitung 5 min) oder `bun run scripts/oura-neu-verbinden.ts --ausfuehren` (Link per Telegram, Rückleitung `app.bikobickel.de/oura/callback` → 127.0.0.1:8081 bis 24 h, holt die fehlenden Tage ab dem letzten Oura-Eintrag nach) |
 | Taktgeber | `__ea_weeklyHealthReportRegistered` | wöchentlicher Gesundheitsbericht |
 | Taktgeber | `__ea_mailScannerRegistered` | Mail-Scanner/Zählerimport alle 30 min |
 | Taktgeber | `__ea_memorySweepRegistered` | Gedächtnis-Extraktion alle 60 s |
