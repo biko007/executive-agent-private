@@ -131,6 +131,12 @@ export function rechne(zeilen: Zeile[], rw: Regelwerk, jahr: number, kontoNamen:
 
 /** Liest die Umsätze eines Jahres aus der Datenbank, mit PayPal-Anreicherung wie in bewegungen.ts. */
 export async function privatausgaben(zustand: string, jahr: number, jetzt = new Date()): Promise<Uebersicht> {
+  const { zeilen, rw, namen } = await ladeZeilen(zustand, jahr);
+  return rechne(zeilen, rw, jahr, namen, jetzt);
+}
+
+/** Umsatzzeilen eines Jahres samt Regelwerk — dieselbe Abfrage für die Übersicht und „Mein Jahr“ (Abos je Händler, 30.12.2026). */
+export async function ladeZeilen(zustand: string, jahr: number): Promise<{ zeilen: Zeile[]; rw: Regelwerk; namen: Map<number, string> }> {
   const rw = ladeRegelwerk(ordner(zustand));
   const { rows } = await query<any>(
     `SELECT t.account_id, t.booking_date, t.amount, coalesce(t.counterparty_name, '') AS g, coalesce(t.reference, '') AS z,
@@ -153,7 +159,7 @@ export async function privatausgaben(zustand: string, jahr: number, jetzt = new 
     konto: Number(r.account_id), datum: new Date(r.booking_date).toISOString().slice(0, 10), betrag: Number(r.amount),
     gegenpartei: r.g, zweck: r.z, code: r.code, eigenesKonto: !!r.iban && eigene.has(r.iban), paypalHaendler: r.pp_name || undefined,
   }));
-  return rechne(zeilen, rw, jahr, namen, jetzt);
+  return { zeilen, rw, namen };
 }
 
 export class PrivatFehler extends Error { constructor(public status: number, public code: string, msg: string) { super(msg); } }

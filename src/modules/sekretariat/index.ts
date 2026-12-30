@@ -36,3 +36,7 @@ export { hansDampfText, HANS_DAMPF_MAX_ZEICHEN } from './hans-dampf.js';
 export { wartegruende, wartegrundVon, type Wartegrund } from './wartegrund.js';
 /* Entwurfsregister und nicht zugeordnete gesendete Mails (Owner 17.12.2026, Erkennung reparieren). */
 export { vermerkeEntwurf, ladeEntwurfRegister, ladeOffeneEigene, type RegistrierterEntwurf, type OffeneEigeneMail } from './gesendet.js';
+/* „Mein Jahr“ (Owner 30.12.2026): dieselben Umsatzzeilen und Regeln wie die Privatausgaben-Auswertung, dieselbe Liste der
+   automatisch gebuchten Belege — nur gelesen, keine zweite Logik. */
+export { privatausgaben, ladeZeilen as privatZeilen, einordnen as privatEinordnen, kategorien as privatKategorien } from './privatausgaben.js';
+export { autoBuchungen } from './belegautomatik.js';

@@ -48,6 +48,7 @@ import { nichtZugeordnet, nichtZugeordnetZeile } from "./src/modules/sekretariat
 import { standardUmgebung } from "./src/modules/sekretariat/akte.js";
 import { briefingStand as sekBriefingStand } from "./src/modules/sekretariat/briefing-stand.js";
 import { registerSnowHttpRoutes, markiereImMorgenbriefing as snowImMorgenbriefing } from "./src/modules/snow/index.js";
+import { registerMeinJahrHttpRoutes } from "./src/modules/mein-jahr/index.js";
 import { registerReiseteilnehmerHttpRoutes } from "./src/modules/reiseteilnehmer/index.js";
 import { registerPECommands } from "./src/modules/pe/index.js";
 import { registerCalendarCommands, initCalendarCommands, createCalendarEventDirect } from "./src/modules/calendar/index.js";
@@ -5942,6 +5943,7 @@ export default function (api: any) {
   // Bereich Familie (Owner-Auftrag 29.11.2026): nur lesen, getrennt von den Zahlen des Owners
   registerFamilieHttpRoutes(api);
   registerSnowHttpRoutes(api);
+  registerMeinJahrHttpRoutes(api);   // Reiter „Mein Jahr“ (Owner 30.12.2026)
   registerReiseteilnehmerHttpRoutes(api);   // Reiseteilnehmer-Register (Owner 05.12.2026), nur Dashboard
   registerSekretariatHttpRoutes(api); // Sekretariat-Akte, Dashboard-Reiter (Owner 03.12.2026)
   registerWikiTools(api);
