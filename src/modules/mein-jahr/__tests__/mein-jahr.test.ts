@@ -4,7 +4,7 @@
 import { describe, expect, test } from 'bun:test';
 import { tageAbleiten, auswerten, ohneAusreisser, nachtpunkt, type Punkt } from '../aufenthalt.js';
 import { aufBodensee, landVon } from '../geo.js';
-import { fahrzeugKm, verbrauchImJahr, bereichBoot, inSaison, zaehlerArt } from '../kennzahlen.js';
+import { fahrzeugKm, verbrauchImJahr, bereichBoot, bereichSport, inSaison, zaehlerArt } from '../kennzahlen.js';
 import { kartenHinweis } from '../quellen.js';
 
 const ZUHAUSE = { lat: 47.98526, lon: 8.84492 };
@@ -107,6 +107,13 @@ describe('Kennzahlen', () => {
     expect(m.wert).toBeNull();
     expect(m.quelle).toBe('noch keine Quelle');
     expect(m.fehlt).toBeTruthy();
+  });
+  test('Skitage ohne Ski-Tracks-Datenfluss: keine Zahl, Aufenthalte im Gebiet getrennt (Owner-Nachtrag 30.12.2026)', () => {
+    const b = bereichSport(2026, [{ id: 'g', name: 'Arlberg', skitage: [['2026-12-19', 'Oura']], aufenthalt: ['2026-12-18', '2026-12-19'] }], { daten: [], fehler: null }, false);
+    const ski = b.kennzahlen.find((k) => k.id === 'ski-tage')!;
+    expect(ski.wert).toBeNull();
+    expect(ski.fehlt).toContain('Ski Tracks');
+    expect(b.kennzahlen.find((k) => k.id === 'ski-gebiet-tage')!.wert).toBe('2');
   });
   test('Kilometer nur aus zwei widerspruchsfreien Ständen im Jahr', () => {
     const fz = { id: 1, current_mileage_km: null, km_datum: null };

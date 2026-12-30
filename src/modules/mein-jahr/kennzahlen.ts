@@ -152,11 +152,16 @@ export function skiTage(punkte: { datum: string; uhr: string; lat: number; lon: 
 }
 export function bereichSport(jahr: number, ski: ReturnType<typeof skiTage>, oura: { daten: { tag: string; art: string; km: number | null }[] | null; fehler: string | null }, jagdrevier: boolean): Bereich {
   const k: Kennzahl[] = [];
-  const skitage = ski.reduce((a, g) => a + g.skitage.length, 0);
-  k.push({ id: 'ski-tage', titel: 'Skitage je Gebiet', wert: zahl0(skitage), zahl: skitage, sub: `${ski.filter((g) => g.skitage.length).length} Gebiete`,
-    quelle: 'Snow-Monitor-Gebiete (12 km Umkreis, in der Saison): Standort ≥ 500 m über dem Tal oder Oura-Training „Ski alpin“', verlaesslich: 'mittel',
-    fehlt: `Ein Skitag ohne hohen Standortpunkt und ohne Oura-Training fehlt.${jahr === 2026 ? ' Standortpunkte gibt es erst ab 26.02.2026 (Ski im Januar/Februar fehlt, z. B. Andermatt, Niseko laut Kartenumsätzen).' : ''}`,
-    liste: ski.map((g) => ({ name: g.name, wert: `${g.skitage.length} Skitage`, sub: `${g.aufenthalt.length} Tage im Gebiet${g.skitage.length ? ' · ' + g.skitage.map(([d]) => kurz(d)).join(', ') : ''}` })) });
+  /* Owner-Nachtrag 30.12.2026: Skitage kommen aus der App „Ski Tracks“. Solange kein Datenfluss besteht, keine Zahl —
+     auch nicht aus Standorthöhe oder Oura (das wäre eine Schätzung). Die Aufenthalte im Gebiet sind eine Tatsache und stehen getrennt. */
+  k.push(ohneQuelle('ski-tage', 'Skitage je Gebiet',
+    'Ski Tracks: in der App „In Health sichern“ einschalten und zum Saisonende den Health-Export (Health-App → Profil → „Alle Gesundheitsdaten exportieren“) in Dropbox /Austausch legen; daraus zählen die Skitage je Gebiet.'));
+  const imGebiet = ski.reduce((a, g) => a + g.aufenthalt.length, 0);
+  k.push({ id: 'ski-gebiet-tage', titel: 'Tage im Skigebiet', wert: zahl0(imGebiet), zahl: imGebiet, sub: `${ski.filter((g) => g.aufenthalt.length).length} Gebiete, in der Saison`,
+    quelle: 'iPhone-Standort: mindestens zwei Punkte im 12-km-Umkreis eines Snow-Monitor-Gebiets in dessen Saison', verlaesslich: 'hoch',
+    fehlt: `Zählt Aufenthalte, nicht Skitage.${jahr === 2026 ? ' Januar bis 25.02.2026 ohne Standortpunkte (laut Kartenumsätzen u. a. Andermatt, Niseko).' : ''}`,
+    liste: ski.filter((g) => g.aufenthalt.length).map((g) => ({ name: g.name, wert: `${g.aufenthalt.length} Tage`,
+      sub: g.aufenthalt.map((d) => kurz(d)).join(', ') + (g.skitage.length ? ` · Standort am Berg/Oura „Ski alpin“: ${g.skitage.map(([d]) => kurz(d)).join(', ')}` : '') })) });
   if (oura.daten) {
     const tage = new Set(oura.daten.map((w) => w.tag)).size;
     const arten = new Map<string, number>(); oura.daten.forEach((w) => arten.set(w.art, (arten.get(w.art) ?? 0) + 1));
