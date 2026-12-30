@@ -56,7 +56,11 @@ export async function meinJahr(jahr: number, jetzt = new Date()) {
   const ouraSki = new Set((oura.daten ?? []).filter((w) => /ski/i.test(w.art)).map((w) => w.tag));
   const bereiche = [
     bereichAufenthalt(tage, stand),
-    bereichBoot(tage, kat('Boot')),
+    bereichBoot(tage, kat('Boot'), (() => {
+      const boote = new Set(fz.fz.filter((f) => /boat/.test(f.typ)).map((f) => f.id));
+      const b = fz.srv.filter((x) => boote.has(x.vehicle_id) && String(x.datum).startsWith(String(jahr)) && Number(x.kosten) > 0);
+      return { summe: b.reduce((a, x) => a + Number(x.kosten), 0), anzahl: b.length };
+    })()),
     bereichFahrzeuge(jahr, fz, { fahrzeuge: kat('Fahrzeuge'), versicherung: kat('Fahrzeuge Versicherung') }),
     bereichSport(jahr, skiTage(punkte, gebiete, ouraSki, jahr), oura, false),
     bereichReisen(jahr, tage, reisen, kat('Reisen/Hotels/Flüge')),

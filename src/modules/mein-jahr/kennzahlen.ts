@@ -55,7 +55,7 @@ export function bereichAufenthalt(tage: Tag[], stand: { erster: string | null })
 }
 
 // ── Boot ────────────────────────────────────────────────────────────────────
-export function bereichBoot(tage: Tag[], bootKosten: number | null): Bereich {
+export function bereichBoot(tage: Tag[], bootKosten: number | null, werft: { summe: number; anzahl: number } | null = null): Bereich {
   const a = auswerten(tage);
   const k: Kennzahl[] = [
     { id: 'boot-tage', titel: 'Tage an Bord', wert: zahl0(a.boot), zahl: a.boot, sub: `${a.naechteBord} Nächte an Bord`,
@@ -69,7 +69,8 @@ export function bereichBoot(tage: Tag[], bootKosten: number | null): Bereich {
   if (bootKosten !== null && a.boot > 0) {
     k.push({ id: 'boot-kosten-tag', titel: 'Kosten je Bootstag', wert: euro(-bootKosten / a.boot), zahl: Math.round(-bootKosten / a.boot),
       sub: `${euro(-bootKosten)} ÷ ${a.boot} Tage`, quelle: 'Privatausgaben, Kategorie „Boot“ (Bankumsätze) ÷ Tage an Bord', verlaesslich: 'mittel',
-      fehlt: 'Werftrechnungen fallen nicht im selben Jahr an wie die Nutzung; Investitionen (z. B. OSPA) sind nicht enthalten.' });
+      fehlt: `Werftrechnungen fallen nicht im selben Jahr an wie die Nutzung; Investitionen (z. B. OSPA) sind nicht enthalten.${werft && werft.summe > 0
+        ? ` Der Reiter Fuhrpark führt für die Boote ${werft.anzahl} Werkstattbelege über ${euro(werft.summe)} in diesem Jahr (${euro(werft.summe / a.boot)} je Bootstag) – woher der Unterschied zu den Bankumsätzen kommt, ist nicht geklärt.` : ''}` });
   } else k.push(ohneQuelle('boot-kosten-tag', 'Kosten je Bootstag', a.boot ? 'Privatausgaben nicht abrufbar' : 'keine Tage an Bord im Jahr'));
   return { id: 'boot', titel: 'Boot (Cranchi T 43)', kennzahlen: k };
 }
